@@ -1757,9 +1757,14 @@ int tycon_cmp(tycon_t t1, tycon_t t2) {
 }
 
 int tqual_cmp(tqual_t tq1, tqual_t tq2) {
-  let i1 = tq1.real_const + (tq1.q_volatile << 1) + (tq1.q_restrict << 2);
-  let i2 = tq2.real_const + (tq2.q_volatile << 1) + (tq2.q_restrict << 2);
-  return intcmp(i1, i2);
+  // The flags are signed one-bit fields, so true is -1: no shifting them.
+  let c = intcmp(tq1.q_restrict, tq2.q_restrict);
+  if (c != 0)
+    return c;
+  c = intcmp(tq1.q_volatile, tq2.q_volatile);
+  if (c != 0)
+    return c;
+  return intcmp(tq1.real_const, tq2.real_const);
 }
 static int tqual_type_cmp($(tqual_t, type_t) @tqt1, $(tqual_t, type_t) @tqt2) {
   let &$(tq1, t1) = tqt1;

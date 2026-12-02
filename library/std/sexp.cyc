@@ -231,10 +231,10 @@ static void file_error<`r1,`r2>(FILE @`r1 f, int ch,
 
 // parse an sexp from a FILE
 Object_t fromfile(FILE @`r f) {
-  struct Parser<FILE @> p = {
-    .env = f, .getc = getc, .ungetc = ungetc, .error = file_error @<`r><>
-  };
   try {
+    struct Parser<FILE @> p = {
+      .env = f, .getc = getc, .ungetc = ungetc, .error = file_error @<`r><>
+    };
     let s = parse(&p);
     fclose(f);
     return s;

@@ -124,9 +124,9 @@ int root_cmp(root_t r1, root_t r2) {
 
   switch ($(r1, r2)) {
     case $(&VarRoot(vd1), &VarRoot(vd2)):
-      return (int)vd1 - (int)vd2;
+      return Core::nptrcmp(vd1, vd2);
     case $(&MallocPt(e1, _), &MallocPt(e2, _)):
-      return (int)e1 - (int)e2;
+      return Core::nptrcmp(e1, e2);
     case $(&InitParam(i1, _), &InitParam(i2, _)):
       return i1 - i2;
 

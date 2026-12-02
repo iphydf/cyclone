@@ -249,11 +249,6 @@ int main(int argc, const char ?`H?argv) {
     }
     input = inp;
   }
-  char filename[1026]@zeroterm = {for i < 1025 : 0};
-  char delta[1026]@zeroterm = {for i < 1025 : 0};
-  int line1 = 0, line2 = 0;
-  int offset1 = 0, offset2 = 0;
-  bool firstspcs = true, inmidspace = false;
   int i            = 0;
   string_t old_str = "";
   string_t new_str = "";
@@ -262,6 +257,11 @@ int main(int argc, const char ?`H?argv) {
   list_t<$(char ?, list_t<rewrite_t>)@> fs = NULL;
 
   try {
+    // In here: we take their addresses, so they can't be in scope at the try.
+    char filename[1026]@zeroterm = {for i < 1025 : 0};
+    char delta[1026]@zeroterm = {for i < 1025 : 0};
+    int line1 = 0, line2 = 0;
+    int offset1 = 0, offset2 = 0;
     while (true) {
       read_filename(input, filename);
       DEBUG(printf("filename: %s\n", filename));
@@ -304,6 +304,7 @@ int main(int argc, const char ?`H?argv) {
   }
   printf("done parsing rewrites (%d total).\n", List::length(fs));
   fflush(stdout);
+  bool firstspcs = true, inmidspace = false;
   for (let xs = fs; xs != NULL; xs = xs->tl) {
     let $(file, rewrites) = *xs->hd;
     let basename          = Filename::chop_extension(file);

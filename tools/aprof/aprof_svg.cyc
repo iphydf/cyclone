@@ -1065,6 +1065,28 @@ finish_rect (unsigned int addr,
 }
 
 static list_t<$(clock_t, unsigned int, unsigned int) @> gc_blocks = NULL;
+// An allocation at addr in the freed region rname. Not inline in proc_event2:
+// it takes the address of addr, so addr can't be in scope at a try there.
+static void reclaim(string_t rname, unsigned int addr, clock_t time) {
+  try {
+    let &$(rname2, start_time, count) = Hashtable::lookup((_ @)allocations_table, addr);
+    Hashtable::remove((_ @)allocations_table, addr);
+    if (strcmp(rname, rname2) != 0)
+      fprintf(stderr,
+              "error: freed region %s seems to contain an allocation "
+              "from another region %s\n",
+              rname, rname2);
+    else {
+      bytes_freed_other += count;
+      add_rect("other", start_time, addr, time, count);
+    }
+  } catch {
+    case &Not_found:
+      fprintf(stderr, "error: reclaim event %x without (remembered) allocation\n", addr);
+      break;
+  }
+}
+
 static bool proc_event2(aprof_event_t event) {
   switch (event) {
     case &AllocE(AllocEvent(time, _, rname, count, *rstats, addr)):
@@ -1146,25 +1168,8 @@ static bool proc_event2(aprof_event_t event) {
         Hashtable::remove((_ @)regionaddresses_table, rname_p);
         let i             = Set::make_iter(Core::heap_region, aset);
         unsigned int addr = 0;
-        while (Iter::next(i, &addr)) {
-          try {
-            let &$(rname2, start_time, count) = Hashtable::lookup((_ @)allocations_table, addr);
-            Hashtable::remove((_ @)allocations_table, addr);
-            if (strcmp(rname, rname2) != 0)
-              fprintf(stderr,
-                      "error: freed region %s seems to contain an allocation "
-                      "from another region %s\n",
-                      rname, rname2);
-            else {
-              bytes_freed_other += count;
-              add_rect("other", start_time, addr, time, count);
-            }
-          } catch {
-            case &Not_found:
-              fprintf(stderr, "error: reclaim event %x without (remembered) allocation\n", addr);
-              break;
-          }
-        }
+        while (Iter::next(i, &addr))
+          reclaim(rname, addr, time);
       } catch {
         case &Not_found:
           fprintf(stderr, "error: free of an unknown region %s\n", rname);

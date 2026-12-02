@@ -581,7 +581,7 @@ Cyc_BansheeIf_constraint2string(c);_T1= Cyc_Hashtable_hash_string(_T0);return _T
 # 811
 static int Cyc_BansheeIf_insert_into_map(void*c){struct Cyc_List_List*_T0;unsigned long long _T1;struct _handler_cons*_T2;int _T3;struct Cyc_Hashtable_Table*_T4;struct Cyc_List_List*_T5;void*_T6;void*_T7;struct Cyc_List_List**_T8;const struct _CycFn*_T9;void*_TA;struct Cyc_List_List**_TB;struct Cyc_List_List*_TC;long _TD;struct Cyc_List_List**_TE;struct Cyc_List_List*_TF;struct Cyc_List_List**_T10;void*_T11;struct Cyc_Core_Not_found_exn_struct*_T12;char*_T13;char*_T14;struct Cyc_List_List*_T15;int*_T16;int _T17;struct _fat_ptr _T18;struct _fat_ptr _T19;struct _fat_ptr _T1A;struct _fat_ptr _T1B;struct Cyc_Hashtable_Table*_T1C;struct Cyc_List_List*_T1D;void*_T1E;struct _tuple16*_T1F;struct Cyc_List_List*_T20;struct Cyc_List_List*_T21;void*_T22;struct Cyc_List_List*_T23;int _T24;
 Cyc_BansheeIf_init_map();{
-int added=0;{
+volatile int added=0;{
 struct Cyc_List_List*cvars=Cyc_BansheeIf_cvars_in_constraint(c);_TL101: _T0= cvars;_T1= (unsigned long long)_T0;if(_T1)goto _TLFF;else{goto _TL100;}
 _TLFF:{struct _handler_cons _T25;_T2= & _T25;_push_handler(_T2);{int _T26=0;_T3= setjmp(_T25.handler);if(!_T3)goto _TL102;_T26= 1;goto _TL103;_TL102: _TL103: if(_T26)goto _TL104;else{goto _TL106;}_TL106: _T4= 
 _check_null(Cyc_BansheeIf_cvarmap);_T5= cvars;_T6= _T5->hd;_T7= Cyc_Hashtable_lookup(_T4,_T6);{struct _tuple16*_T27=(struct _tuple16*)_T7;void*_T28;{struct _tuple16 _T29=*_T27;_T8= & _T27->f1;_T28= (struct Cyc_List_List**)_T8;}{struct Cyc_List_List**oc=(struct Cyc_List_List**)_T28;_T9= & Cyc_BansheeIf_constraint_eq__fn;_TA= c;_TB= oc;_TC= *_TB;_TD= 
@@ -617,7 +617,7 @@ _TL11E: _TF= Cyc_Absyn_compress(c1);return _TF;_TL11C: goto _LL4;}_TL117: goto _
  return 0;}static void Cyc_BansheeIf_reintroduce_cvar(void*);static void Cyc_BansheeIf_reintroduce_cvar__entry(const struct _CycFn*self,void*a0){Cyc_BansheeIf_reintroduce_cvar(a0);}static const struct _CycFn Cyc_BansheeIf_reintroduce_cvar__fn={(void(*)(void))Cyc_BansheeIf_reintroduce_cvar__entry,(void(*)(void))Cyc_BansheeIf_reintroduce_cvar};
 # 859
 static void Cyc_BansheeIf_reintroduce_cvar(void*_cvar){struct _handler_cons*_T0;int _T1;struct Cyc_Hashtable_Table*_T2;void*_T3;void*_T4;void*_T5;struct Cyc_Core_Not_found_exn_struct*_T6;char*_T7;char*_T8;struct Cyc_Warn_String_Warn_Warg_struct _T9;struct Cyc_Warn_Typ_Warn_Warg_struct _TA;struct _fat_ptr _TB;struct _tuple16*_TC;struct _tuple16*_TD;enum Cyc_BansheeIf_CvarRecordState*_TE;enum Cyc_BansheeIf_CvarRecordState*_TF;enum Cyc_BansheeIf_CvarRecordState _T10;int _T11;enum Cyc_BansheeIf_CvarRecordState*_T12;void*_T13;int*_T14;int _T15;void*_T16;void*_T17;void*_T18;struct Cyc_Absyn_Cvar_Absyn_Type_struct*_T19;void**_T1A;void**_T1B;void*_T1C;unsigned long long _T1D;struct _fat_ptr _T1E;struct _fat_ptr _T1F;struct Cyc_List_List*_T20;unsigned long long _T21;struct Cyc_List_List*_T22;void*_T23;int _T24;struct _fat_ptr _T25;struct _fat_ptr _T26;long _T27;struct Cyc_String_pa_PrintArg_struct _T28;struct Cyc_List_List*_T29;void*_T2A;struct Cyc___cycFILE*_T2B;struct _fat_ptr _T2C;struct _fat_ptr _T2D;struct Cyc_List_List*_T2E;void*_T2F;const struct _CycFn*_T30;struct Cyc_List_List*_T31;struct Cyc_List_List*_T32;enum Cyc_BansheeIf_CvarRecordState*_T33;struct _fat_ptr _T34;struct _fat_ptr _T35;
-struct _tuple16*val;{struct _handler_cons _T36;_T0= & _T36;_push_handler(_T0);{int _T37=0;_T1= setjmp(_T36.handler);if(!_T1)goto _TL11F;_T37= 1;goto _TL120;_TL11F: _TL120: if(_T37)goto _TL121;else{goto _TL123;}_TL123: _T2= 
+struct _tuple16*volatile val;{struct _handler_cons _T36;_T0= & _T36;_push_handler(_T0);{int _T37=0;_T1= setjmp(_T36.handler);if(!_T1)goto _TL11F;_T37= 1;goto _TL120;_TL11F: _TL120: if(_T37)goto _TL121;else{goto _TL123;}_TL123: _T2= 
 # 863
 _check_null(Cyc_BansheeIf_cvarmap);_T3= _cvar;_T4= Cyc_Hashtable_lookup(_T2,_T3);val= (struct _tuple16*)_T4;_pop_handler();goto _TL122;_TL121: _T5= Cyc_Core_get_exn_thrown();{void*_T38=(void*)_T5;void*_T39;_T6= (struct Cyc_Core_Not_found_exn_struct*)_T38;_T7= _T6->tag;_T8= Cyc_Core_Not_found;if(_T7!=_T8)goto _TL124;{struct Cyc_Warn_String_Warn_Warg_struct _T3A;_T3A.tag= 0;
 # 866
@@ -718,7 +718,7 @@ _check_null(Cyc_BansheeIf_cvarmap);Cyc_Hashtable_iter(_TE,_TF);}}static int Cyc_
 # 1009
 static void Cyc_BansheeIf_remove_constraint(void*c){struct Cyc_List_List*_T0;unsigned long long _T1;struct _handler_cons*_T2;int _T3;struct Cyc_Hashtable_Table*_T4;struct Cyc_List_List*_T5;void*_T6;void*_T7;struct Cyc_List_List**_T8;struct Cyc_List_List**_T9;const struct _CycFn*_TA;struct Cyc_List_List**_TB;struct Cyc_List_List*_TC;void*_TD;void*_TE;struct Cyc_Core_Not_found_exn_struct*_TF;char*_T10;char*_T11;long _T12;struct _fat_ptr _T13;struct _fat_ptr _T14;struct Cyc_List_List*_T15;
 struct Cyc_List_List*cvars=Cyc_BansheeIf_cvars_in_constraint(c);
-long tabOk=0;
+volatile long tabOk=0;
 # 1013
 _TL161: _T0= cvars;_T1= (unsigned long long)_T0;if(_T1)goto _TL15F;else{goto _TL160;}
 _TL15F: tabOk= 0;{struct _handler_cons _T16;_T2= & _T16;_push_handler(_T2);{int _T17=0;_T3= setjmp(_T16.handler);if(!_T3)goto _TL162;_T17= 1;goto _TL163;_TL162: _TL163: if(_T17)goto _TL164;else{goto _TL166;}_TL166: _T4= 

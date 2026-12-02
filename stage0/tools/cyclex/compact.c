@@ -19,7 +19,7 @@ int max_freq=0;
 int most_freq=0;{
 int i=0;_TL3: _T2= i;_T3= (unsigned)_T2;_T4= v;_T5= _get_fat_size(_T4,sizeof(int));if(_T3 < _T5)goto _TL1;else{goto _TL2;}
 _TL1: _T6= v;_T7= _T6.curr;_T8= (int*)_T7;_T9= _check_null(_T8);_TA= i;{int e=_T9[_TA];
-int*r;{struct _handler_cons _T22;_TB= & _T22;_push_handler(_TB);{int _T23=0;_TC= setjmp(_T22.handler);if(!_TC)goto _TL4;_T23= 1;goto _TL5;_TL4: _TL5: if(_T23)goto _TL6;else{goto _TL8;}_TL8: _TD= frequencies;_TE= e;_TF= (long)_TE;_T10= (void*)_TF;_T11= Cyc_Hashtable_lookup(_TD,_T10);
+int*volatile r;{struct _handler_cons _T22;_TB= & _T22;_push_handler(_TB);{int _T23=0;_TC= setjmp(_T22.handler);if(!_TC)goto _TL4;_T23= 1;goto _TL5;_TL4: _TL5: if(_T23)goto _TL6;else{goto _TL8;}_TL8: _TD= frequencies;_TE= e;_TF= (long)_TE;_T10= (void*)_TF;_T11= Cyc_Hashtable_lookup(_TD,_T10);
 r= (int*)_T11;_pop_handler();goto _TL7;_TL6: _T12= Cyc_Core_get_exn_thrown();{void*_T24=(void*)_T12;void*_T25;_T13= (struct Cyc_Core_Not_found_exn_struct*)_T24;_T14= _T13->tag;_T15= Cyc_Core_Not_found;if(_T14!=_T15)goto _TL9;_T17= rgn;{int*_T26=_region_malloc(_T17,0U,sizeof(int));
 # 36
 *_T26= 0;_T16= (int*)_T26;}r= _T16;_T18= frequencies;_T19= e;_T1A= (long)_T19;_T1B= (void*)_T1A;_T1C= r;_T1D= (void*)_T1C;

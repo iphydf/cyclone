@@ -1,5 +1,7 @@
 #include <cyc_include.h>
- struct Cyc_Core_Opt{void*v;};struct Cyc_List_List{void*hd;struct Cyc_List_List*tl;};
+ struct Cyc_Core_Opt{void*v;};
+# 123 "./cyclone/library/std/core.h"
+int Cyc_Core_nptrcmp(void*,void*);struct Cyc_List_List{void*hd;struct Cyc_List_List*tl;};
 # 64 "./cyclone/library/std/list.h"
 extern int Cyc_List_length(struct Cyc_List_List*);
 # 89
@@ -167,17 +169,17 @@ Cyc_CfFlowInfo_get_field_index_fs(fs,f);return _TB;}default: _LL7:{struct Cyc_St
 # 117
 ({__typeof__(Cyc_Absynpp_typ2string(t))_T14=Cyc_Absynpp_typ2string(t);_T13.f1= _T14;});_TC= _T13;}{struct Cyc_String_pa_PrintArg_struct _T13=_TC;void*_T14[1];_T14[0]= & _T13;_TD= _tag_fat("get_field_index failed: %s",sizeof(char),27U);_TE= _tag_fat(_T14,sizeof(void*),1);Cyc_Warn_impos(_TD,_TE);}};}}struct _tuple13{void*f0;void*f1;};
 # 121
-int Cyc_CfFlowInfo_root_cmp(void*r1,void*r2){void*_T0;int _T1;void*_T2;int _T3;struct _tuple13 _T4;void*_T5;int*_T6;unsigned _T7;void*_T8;int*_T9;int _TA;void*_TB;void*_TC;struct Cyc_Absyn_Vardecl*_TD;int _TE;struct Cyc_Absyn_Vardecl*_TF;int _T10;int _T11;int _T12;void*_T13;int*_T14;unsigned _T15;void*_T16;void*_T17;struct Cyc_Absyn_Exp*_T18;int _T19;struct Cyc_Absyn_Exp*_T1A;int _T1B;int _T1C;int _T1D;void*_T1E;int*_T1F;unsigned _T20;void*_T21;void*_T22;int _T23;_T0= r1;_T1= (int)_T0;_T2= r2;_T3= (int)_T2;
+int Cyc_CfFlowInfo_root_cmp(void*r1,void*r2){void*_T0;int _T1;void*_T2;int _T3;struct _tuple13 _T4;void*_T5;int*_T6;unsigned _T7;void*_T8;int*_T9;int _TA;void*_TB;void*_TC;struct Cyc_Absyn_Vardecl*_TD;void*_TE;struct Cyc_Absyn_Vardecl*_TF;void*_T10;int _T11;int _T12;void*_T13;int*_T14;unsigned _T15;void*_T16;void*_T17;struct Cyc_Absyn_Exp*_T18;void*_T19;struct Cyc_Absyn_Exp*_T1A;void*_T1B;int _T1C;int _T1D;void*_T1E;int*_T1F;unsigned _T20;void*_T21;void*_T22;int _T23;_T0= r1;_T1= (int)_T0;_T2= r2;_T3= (int)_T2;
 if(_T1!=_T3)goto _TLD;
 return 0;_TLD:{struct _tuple13 _T24;
 # 125
-_T24.f0= r1;_T24.f1= r2;_T4= _T24;}{struct _tuple13 _T24=_T4;int _T25;int _T26;struct Cyc_Absyn_Exp*_T27;struct Cyc_Absyn_Exp*_T28;struct Cyc_Absyn_Vardecl*_T29;struct Cyc_Absyn_Vardecl*_T2A;_T5= _T24.f0;_T6= (int*)_T5;_T7= *_T6;switch(_T7){case 0: _T8= _T24.f1;_T9= (int*)_T8;_TA= *_T9;if(_TA!=0)goto _TL10;_TB= _T24.f0;{struct Cyc_CfFlowInfo_VarRoot_CfFlowInfo_Root_struct*_T2B=(struct Cyc_CfFlowInfo_VarRoot_CfFlowInfo_Root_struct*)_TB;_T2A= _T2B->f1;}_TC= _T24.f1;{struct Cyc_CfFlowInfo_VarRoot_CfFlowInfo_Root_struct*_T2B=(struct Cyc_CfFlowInfo_VarRoot_CfFlowInfo_Root_struct*)_TC;_T29= _T2B->f1;}{struct Cyc_Absyn_Vardecl*vd1=_T2A;struct Cyc_Absyn_Vardecl*vd2=_T29;_TD= vd1;_TE= (int)_TD;_TF= vd2;_T10= (int)_TF;_T11= _TE - _T10;
+_T24.f0= r1;_T24.f1= r2;_T4= _T24;}{struct _tuple13 _T24=_T4;int _T25;int _T26;struct Cyc_Absyn_Exp*_T27;struct Cyc_Absyn_Exp*_T28;struct Cyc_Absyn_Vardecl*_T29;struct Cyc_Absyn_Vardecl*_T2A;_T5= _T24.f0;_T6= (int*)_T5;_T7= *_T6;switch(_T7){case 0: _T8= _T24.f1;_T9= (int*)_T8;_TA= *_T9;if(_TA!=0)goto _TL10;_TB= _T24.f0;{struct Cyc_CfFlowInfo_VarRoot_CfFlowInfo_Root_struct*_T2B=(struct Cyc_CfFlowInfo_VarRoot_CfFlowInfo_Root_struct*)_TB;_T2A= _T2B->f1;}_TC= _T24.f1;{struct Cyc_CfFlowInfo_VarRoot_CfFlowInfo_Root_struct*_T2B=(struct Cyc_CfFlowInfo_VarRoot_CfFlowInfo_Root_struct*)_TC;_T29= _T2B->f1;}{struct Cyc_Absyn_Vardecl*vd1=_T2A;struct Cyc_Absyn_Vardecl*vd2=_T29;_TD= vd1;_TE= (void*)_TD;_TF= vd2;_T10= (void*)_TF;_T11= 
 # 127
-return _T11;}_TL10: _T12= - 1;
+Cyc_Core_nptrcmp(_TE,_T10);return _T11;}_TL10: _T12= - 1;
 # 134
-return _T12;case 1: _T13= _T24.f1;_T14= (int*)_T13;_T15= *_T14;switch(_T15){case 1: _T16= _T24.f0;{struct Cyc_CfFlowInfo_MallocPt_CfFlowInfo_Root_struct*_T2B=(struct Cyc_CfFlowInfo_MallocPt_CfFlowInfo_Root_struct*)_T16;_T28= _T2B->f1;}_T17= _T24.f1;{struct Cyc_CfFlowInfo_MallocPt_CfFlowInfo_Root_struct*_T2B=(struct Cyc_CfFlowInfo_MallocPt_CfFlowInfo_Root_struct*)_T17;_T27= _T2B->f1;}{struct Cyc_Absyn_Exp*e1=_T28;struct Cyc_Absyn_Exp*e2=_T27;_T18= e1;_T19= (int)_T18;_T1A= e2;_T1B= (int)_T1A;_T1C= _T19 - _T1B;
+return _T12;case 1: _T13= _T24.f1;_T14= (int*)_T13;_T15= *_T14;switch(_T15){case 1: _T16= _T24.f0;{struct Cyc_CfFlowInfo_MallocPt_CfFlowInfo_Root_struct*_T2B=(struct Cyc_CfFlowInfo_MallocPt_CfFlowInfo_Root_struct*)_T16;_T28= _T2B->f1;}_T17= _T24.f1;{struct Cyc_CfFlowInfo_MallocPt_CfFlowInfo_Root_struct*_T2B=(struct Cyc_CfFlowInfo_MallocPt_CfFlowInfo_Root_struct*)_T17;_T27= _T2B->f1;}{struct Cyc_Absyn_Exp*e1=_T28;struct Cyc_Absyn_Exp*e2=_T27;_T18= e1;_T19= (void*)_T18;_T1A= e2;_T1B= (void*)_T1A;_T1C= 
 # 129
-return _T1C;}case 0: goto _LL9;default: _T1D= - 1;
+Cyc_Core_nptrcmp(_T19,_T1B);return _T1C;}case 0: goto _LL9;default: _T1D= - 1;
 # 138
 return _T1D;};default: _T1E= _T24.f1;_T1F= (int*)_T1E;_T20= *_T1F;switch(_T20){case 2: _T21= _T24.f0;{struct Cyc_CfFlowInfo_InitParam_CfFlowInfo_Root_struct*_T2B=(struct Cyc_CfFlowInfo_InitParam_CfFlowInfo_Root_struct*)_T21;_T26= _T2B->f1;}_T22= _T24.f1;{struct Cyc_CfFlowInfo_InitParam_CfFlowInfo_Root_struct*_T2B=(struct Cyc_CfFlowInfo_InitParam_CfFlowInfo_Root_struct*)_T22;_T25= _T2B->f1;}{int i1=_T26;int i2=_T25;_T23= i1 - i2;
 # 131
@@ -500,7 +502,7 @@ static struct Cyc_Dict_Dict Cyc_CfFlowInfo_escape_these(struct Cyc_CfFlowInfo_Fl
 _TLC1: _T0= pile;_T1= _T0->places;if(_T1!=0)goto _TLC2;else{goto _TLC3;}
 _TLC2: _T2= pile;_T3= _T2->places;_T4= _T3->hd;{struct Cyc_CfFlowInfo_Place*place=(struct Cyc_CfFlowInfo_Place*)_T4;_T5= pile;_T6= pile;_T7= _T6->places;
 _T5->places= _T7->tl;{
-void*oldval;void*newval;{struct _handler_cons _T18;_T8= & _T18;_push_handler(_T8);{int _T19=0;_T9= setjmp(_T18.handler);if(!_T9)goto _TLC4;_T19= 1;goto _TLC5;_TLC4: _TLC5: if(_T19)goto _TLC6;else{goto _TLC8;}_TLC8:
+void*volatile oldval;void*newval;{struct _handler_cons _T18;_T8= & _T18;_push_handler(_T8);{int _T19=0;_T9= setjmp(_T18.handler);if(!_T9)goto _TLC4;_T19= 1;goto _TLC5;_TLC4: _TLC5: if(_T19)goto _TLC6;else{goto _TLC8;}_TLC8:
 # 556
  oldval= Cyc_CfFlowInfo_lookup_place(d,place);_pop_handler();goto _TLC7;_TLC6: _TA= Cyc_Core_get_exn_thrown();{void*_T1A=(void*)_TA;void*_T1B;_TB= (struct Cyc_Dict_Absent_exn_struct*)_T1A;_TC= _TB->tag;_TD= Cyc_Dict_Absent;if(_TC!=_TD)goto _TLC9;goto _TLC1;_TLC9: _T1B= _T1A;{void*exn=_T1B;_rethrow(exn);};}_TLC7:;}}{
 # 562

@@ -180,12 +180,20 @@ static $(datatype exn @, const char *, int) *uncaught_exn = NULL;
 
 extern "C" void CYCALLOCPROFILE_mark(const char *s);
 
+// Get the time by value: do_stage can't take the address of a local in scope
+// at its try.
+static struct timeval now() {
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  return tv;
+}
+
 static `b do_stage(string_t stage_name, list_t<Absyn::decl_t, `H> tds,
           `b f(`a, list_t<Absyn::decl_t, `H>), `a env, `b onfail) {
   CYCALLOCPROFILE_mark((const char *)stage_name);
   struct timeval start, end;
   if (Flags::verbose)
-    gettimeofday(&start, NULL);
+    start = now();
 
   let ans;
   try ans = f(env, tds);
@@ -206,7 +214,7 @@ static `b do_stage(string_t stage_name, list_t<Absyn::decl_t, `H> tds,
     fflush(stderr);
   } else if (Flags::verbose) {
     fprintf(stderr, "%s completed ", stage_name);
-    gettimeofday(&end, NULL);
+    end = now();
     end.tv_sec -= start.tv_sec;
     end.tv_usec -= start.tv_usec;
     if (end.tv_usec < 0) {

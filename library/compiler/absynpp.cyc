@@ -1679,8 +1679,8 @@ static bool is_clean_cast(type_t nt, exp_t e) {
         case &NoInstantiate_e(...):
           return false;
         default:
-          bool br = false;
           try {
+            bool br = false;
             visit_type(may_contain_implicit_regions, &br, nt);
             return true;
           } catch {

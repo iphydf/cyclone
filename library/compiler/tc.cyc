@@ -131,11 +131,12 @@ static void tcVardecl(tc_context_t ctx, tenv_t te, seg_t loc, vardecl_t vd, bool
       // have to look out for an Env_error when the expression
       // is not a valid-toplevel one.
       try {
-        let t2 = Tcexp::tcExpInitializer(ctx, te, &t, initializer);
-        if (!coerce_assign(curr_aquals_bounds(te), initializer, t)) {
+        type_t t1 = t;
+        let t2    = Tcexp::tcExpInitializer(ctx, te, &t1, initializer);
+        if (!coerce_assign(curr_aquals_bounds(te), initializer, t1)) {
           let s0 = Absynpp::qvar2string(vd->name);
           let s1 = " declared with type ";
-          let s2 = Absynpp::typ2string(t);
+          let s2 = Absynpp::typ2string(t1);
           let s3 = " but initialized with type ";
           let s4 = Absynpp::typ2string(t2);
           if (strlen(s0) + strlen(s1) + strlen(s2) + strlen(s3) + strlen(s4) > 70)

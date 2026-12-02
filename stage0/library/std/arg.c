@@ -162,7 +162,7 @@ l= l - 1U;goto _TL58;_TL57: _TL58:
 _TL59: _T8= Cyc_Arg_current;_T9= (unsigned)_T8;_TA= l;if(_T9 < _TA)goto _TL5A;else{goto _TL5B;}
 _TL5A: _TB= Cyc_Arg_args;_TC= Cyc_Arg_current;_TD= _check_fat_subscript(_TB,sizeof(struct _fat_ptr),_TC);_TE= (struct _fat_ptr*)_TD;{struct _fat_ptr s=*_TE;_TF= s;_T10= _TF.curr;_T11= (char*)_T10;
 if(_T11==0)goto _TL5C;_T12= s;_T13= _get_fat_size(_T12,sizeof(char));if(_T13 < 1U)goto _TL5C;_T14= s;_T15= _T14.curr;_T16= (const char*)_T15;_T17= _T16[0];_T18= (int)_T17;if(_T18!=45)goto _TL5C;{
-void*action;{struct _handler_cons _T8E;_T19= & _T8E;_push_handler(_T19);{int _T8F=0;_T1A= setjmp(_T8E.handler);if(!_T1A)goto _TL5E;_T8F= 1;goto _TL5F;_TL5E: _TL5F: if(_T8F)goto _TL60;else{goto _TL62;}_TL62:
+void*volatile action;{struct _handler_cons _T8E;_T19= & _T8E;_push_handler(_T19);{int _T8F=0;_T1A= setjmp(_T8E.handler);if(!_T1A)goto _TL5E;_T8F= 1;goto _TL5F;_TL5E: _TL5F: if(_T8F)goto _TL60;else{goto _TL62;}_TL62:
 # 219
  action= Cyc_Arg_lookup(speclist,s);_pop_handler();goto _TL61;_TL60: _T1B= Cyc_Core_get_exn_thrown();{void*_T90=(void*)_T1B;void*_T91;_T1C= (struct Cyc_Core_Not_found_exn_struct*)_T90;_T1D= _T1C->tag;_T1E= Cyc_Core_Not_found;if(_T1D!=_T1E)goto _TL63;{const struct _CycFn*_T92=anonflagfun;_T20= _T92->call;_T21= (void*(*)(const struct _CycFn*self,struct _fat_ptr))_T20;_T22= _T21(_T92,s);_T23= (long)_T22;_T1F= (long)_T23;}
 # 223

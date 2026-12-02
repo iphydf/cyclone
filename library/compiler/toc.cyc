@@ -4357,6 +4357,312 @@ void do_npop_before(int n, stmt_t s) {  // mutates s as necessary!
     s->r = seq_stmt_r(make_npop_handler(n), new_stmt(s->r, DL));
 }
 
+// A try block becomes a setjmp, and an exception a longjmp back to it. C
+// leaves a local that isn't volatile undefined after the longjmp if it was
+// changed in between, so the locals a try body changes must be volatile.
+struct TryChanges {
+  list_t<vardecl_t> changed;
+  list_t<vardecl_t> declared;  // in the body, so out of scope after it
+};
+
+// The local variable that an lvalue is (part of), if any.
+static vardecl_opt_t local_root(exp_t e) {
+  while (true) {
+    switch (e->r) {
+      case &Var_e(&Param_b(vd)):
+        fallthru(vd);
+      case &Var_e(&Local_b(vd)):
+        fallthru(vd);
+      case &Var_e(&Pat_b(vd)):
+        return vd;
+      case &AggrMember_e(e1, ...):
+        e = e1;
+        continue;
+      case &Subscript_e(e1, _):
+        if (!is_array_type((type_t)e1->topt))
+          return NULL;
+        e = e1;
+        continue;
+      default:
+        return NULL;
+    }
+  }
+}
+
+static void try_changed_lhs(struct TryChanges @tc, exp_t e) {
+  let vd = local_root(e);
+  if (vd != NULL)
+    tc->changed = new List((vardecl_t)vd, tc->changed);
+}
+
+static bool try_changes_exp(struct TryChanges @tc, exp_t e) {
+  switch (e->r) {
+    case &AssignOp_e(e1, ...):
+      fallthru(e1);
+    case &Increment_e(e1, _):
+      try_changed_lhs(tc, e1);
+      break;
+    case &Swap_e(e1, e2):
+      try_changed_lhs(tc, e1);
+      try_changed_lhs(tc, e2);
+      break;
+    default:
+      break;
+  }
+  return true;
+}
+
+static bool try_changes_stmt(struct TryChanges @tc, stmt_t s) {
+  switch (s->r) {
+    case &Decl_s(&Decl{.r = &Var_d(vd), ...}, _):
+      tc->declared = new List(vd, tc->declared);
+      break;
+    case &Decl_s(&Decl{.r = &Letv_d(vds), ...}, _):
+      tc->declared = List::append(vds, tc->declared);
+      break;
+    case &Decl_s(&Decl{.r = &Let_d(_, &Opt(pvs), ...), ...}, _):
+      for (; pvs != NULL; pvs = pvs->tl)
+        if ((*pvs->hd)[0] != NULL)
+          tc->declared = new List(*(*pvs->hd)[0], tc->declared);
+      break;
+    default:
+      break;
+  }
+  return true;
+}
+
+static void make_try_changes_volatile(stmt_t body) {
+  let tc = TryChanges{NULL, NULL};
+  visit_stmt(try_changes_exp, try_changes_stmt, &tc, body);
+  for (let vds = tc.changed; vds != NULL; vds = vds->tl)
+    if (!List::memq(tc.declared, vds->hd))
+      vds->hd->tq.q_volatile = true;
+}
+
+// A change through a pointer can't be made safe that way: accessing a volatile
+// object through a pointer that isn't volatile is undefined too. So taking the
+// address of a local that is in scope at a try is an error. Static and extern
+// locals aren't on the stack, so a longjmp leaves them alone.
+struct Addressed {
+  list_t<vardecl_t, `H> vds;
+  list_t<exp_t, `H> arrays;  // used as arrays, so not turned into pointers
+};
+
+static void add_addressed(struct Addressed @a, exp_t e) {
+  let vd = local_root(e);
+  if (vd != NULL && vd->sc != Static && vd->sc != Extern && vd->sc != ExternC &&
+      !List::memq(a->vds, (vardecl_t)vd))
+    a->vds = new List((vardecl_t)vd, a->vds);
+}
+
+// The type that a local, or a part of one, was declared with. Type-checking
+// turns arrays into pointers, so the expression's own type doesn't show it.
+static type_opt_t declared_type(exp_t e) {
+  switch (e->r) {
+    case &Var_e(&Param_b(vd)):
+      fallthru(vd);
+    case &Var_e(&Local_b(vd)):
+      fallthru(vd);
+    case &Var_e(&Pat_b(vd)):
+      return vd->type;
+    case &AggrMember_e(e1, f, ...):
+      let t = declared_type(e1);
+    loop:
+      if (t == NULL)
+        return NULL;
+      switch (compress((type_t)t)) {
+        case &SubsetType(vd, ...):
+          t = vd->type;
+          goto loop;
+        case &AppType(&AggrCon(AggrInfo{.KnownAggr = adp}), _):
+          let ad = *adp;
+          if (ad->impl == NULL)
+            return NULL;
+          fallthru(ad->impl->fields);
+        case &AnonAggrType(_, _, fs):
+          let field = lookup_field(fs, f);
+          return field == NULL ? NULL : field->type;
+        default:
+          return NULL;
+      }
+    case &Subscript_e(e1, _):
+      let t = declared_type(e1);
+      if (t == NULL)
+        return NULL;
+      switch (compress((type_t)t)) {
+        case &ArrayType(ArrayInfo{.elt_type = et, ...}):
+          return et;
+        default:
+          return NULL;
+      }
+    default:
+      return NULL;
+  }
+}
+
+// Visit parents first, to mark the children that stay arrays.
+static bool addressed_exp(struct Addressed @a, exp_t e) {
+  // Any other use of an array gives a pointer to it.
+  let t = declared_type(e);
+  if (t != NULL && is_array_type((type_t)t) && !List::memq(a->arrays, e))
+    add_addressed(a, e);
+  switch (e->r) {
+    case &Address_e(e1):
+      add_addressed(a, e1);
+      a->arrays = new List(e1, a->arrays);
+      break;
+    case &Subscript_e(e1, _):
+      fallthru(e1);
+    case &Sizeofexp_e(e1):
+      fallthru(e1);
+    case &Primop_e(Numelts, &List{e1, NULL}):
+      a->arrays = new List(e1, a->arrays);
+      break;
+    default:
+      break;
+  }
+  return true;
+}
+
+// A *x pattern needs a pointer pattern above it, so it points into a value
+// that some pointer leads to. A pointer to a local comes from &x or an array,
+// which addressed_exp counts.
+static bool addressed_stmt(struct Addressed @a, stmt_t s) { return true; }
+
+struct TryScope {
+  list_t<vardecl_t, `H> addressed;
+  list_t<vardecl_t, `H> in_scope;
+};
+
+static void try_scope_stmt(list_t<vardecl_t, `H> addressed, list_t<vardecl_t, `H> in_scope,
+                           stmt_t s);
+
+// Statement expressions can contain a try.
+static bool try_scope_exp_f1(struct TryScope @ts, exp_t e) {
+  switch (e->r) {
+    case &StmtExp_e(s):
+      try_scope_stmt(ts->addressed, ts->in_scope, s);
+      return false;
+    default:
+      return true;
+  }
+}
+
+static bool try_scope_exp_f2(struct TryScope @ts, stmt_t s) { return true; }
+
+static void try_scope_exp(list_t<vardecl_t, `H> addressed, list_t<vardecl_t, `H> in_scope,
+                          exp_t e) {
+  let ts = TryScope{addressed, in_scope};
+  visit_exp(try_scope_exp_f1, try_scope_exp_f2, &ts, e);
+}
+
+static list_t<vardecl_t, `H> add_pat_vars(opt_t<list_t<$(vardecl_t *, exp_opt_t) @>> pvs,
+                                          list_t<vardecl_t, `H> in_scope) {
+  if (pvs != NULL)
+    for (let l = pvs->v; l != NULL; l = l->tl)
+      if ((*l->hd)[0] != NULL)
+        in_scope = new List(*(*l->hd)[0], in_scope);
+  return in_scope;
+}
+
+static void try_scope_clauses(list_t<vardecl_t, `H> addressed, list_t<vardecl_t, `H> in_scope,
+                              list_t<switch_clause_t> scs) {
+  for (; scs != NULL; scs = scs->tl) {
+    let scope = add_pat_vars(scs->hd->pat_vars, in_scope);
+    if (scs->hd->where_clause != NULL)
+      try_scope_exp(addressed, scope, (exp_t)scs->hd->where_clause);
+    try_scope_stmt(addressed, scope, scs->hd->body);
+  }
+}
+
+static void try_scope_stmt(list_t<vardecl_t, `H> addressed, list_t<vardecl_t, `H> in_scope,
+                           stmt_t s) {
+  switch (s->r) {
+    case &Exp_s(e):
+      try_scope_exp(addressed, in_scope, e);
+      break;
+    case &Return_s(eo):
+      if (eo != NULL)
+        try_scope_exp(addressed, in_scope, (exp_t)eo);
+      break;
+    case &Seq_s(s1, s2):
+      try_scope_stmt(addressed, in_scope, s1);
+      try_scope_stmt(addressed, in_scope, s2);
+      break;
+    case &IfThenElse_s(e, s1, s2):
+      try_scope_exp(addressed, in_scope, e);
+      try_scope_stmt(addressed, in_scope, s1);
+      try_scope_stmt(addressed, in_scope, s2);
+      break;
+    case &While_s($(e, _), s1):
+      try_scope_exp(addressed, in_scope, e);
+      try_scope_stmt(addressed, in_scope, s1);
+      break;
+    case &Do_s(s1, $(e, _)):
+      try_scope_stmt(addressed, in_scope, s1);
+      try_scope_exp(addressed, in_scope, e);
+      break;
+    case &For_s(e1, $(e2, _), $(e3, _), s1):
+      try_scope_exp(addressed, in_scope, e1);
+      try_scope_exp(addressed, in_scope, e2);
+      try_scope_exp(addressed, in_scope, e3);
+      try_scope_stmt(addressed, in_scope, s1);
+      break;
+    case &Switch_s(e, scs, _):
+      try_scope_exp(addressed, in_scope, e);
+      try_scope_clauses(addressed, in_scope, scs);
+      break;
+    case &Fallthru_s(es, _):
+      for (; es != NULL; es = es->tl)
+        try_scope_exp(addressed, in_scope, es->hd);
+      break;
+    case &Label_s(_, s1):
+      try_scope_stmt(addressed, in_scope, s1);
+      break;
+    case &Decl_s(d, s1):
+      switch (d->r) {
+        case &Var_d(vd):
+          if (vd->initializer != NULL)
+            try_scope_exp(addressed, in_scope, (exp_t)vd->initializer);
+          in_scope = new List(vd, in_scope);
+          break;
+        case &Letv_d(vds):
+          in_scope = List::append(vds, in_scope);
+          break;
+        case &Let_d(_, pvs, e, _):
+          try_scope_exp(addressed, in_scope, e);
+          in_scope = add_pat_vars(pvs, in_scope);
+          break;
+        case &Region_d(_, vd, eo):
+          if (eo != NULL)
+            try_scope_exp(addressed, in_scope, (exp_t)eo);
+          in_scope = new List(vd, in_scope);
+          break;
+        default:
+          break;
+      }
+      try_scope_stmt(addressed, in_scope, s1);
+      break;
+    case &TryCatch_s(body, scs, _):
+      for (let vds = addressed; vds != NULL; vds = vds->tl)
+        if (List::memq(in_scope, vds->hd))
+          Warn::err(s->loc, "%s has its address taken, so it can't be in scope at a try",
+                    Absynpp::qvar2string(vds->hd->name));
+      try_scope_stmt(addressed, in_scope, body);
+      try_scope_clauses(addressed, in_scope, scs);
+      break;
+    default:
+      break;
+  }
+}
+
+static void check_try_scopes(fndecl_t f) {
+  let a = Addressed{NULL, NULL};
+  visit_stmt(addressed_exp, addressed_stmt, &a, f->body);
+  if (a.vds != NULL)
+    try_scope_stmt(a.vds, f->param_vardecls->v, f->body);
+}
+
 void stmt_to_c(env_t nv, stmt_t s) {
   // written to be self-tail recursive
   while (true)
@@ -4578,6 +4884,7 @@ void stmt_to_c(env_t nv, stmt_t s) {
         was_thrown_exp->topt                  = was_thrown_typ;
         // e_exp needs a typ because it'll go through exp_to_c;
         e_exp->topt = e_typ;
+        make_try_changes_volatile(body);
         TOC_RGN(nv, temp) {
           // translate the body
           stmt_to_c(nv, body);
@@ -4669,10 +4976,18 @@ static void fndecl_to_c(env_t nv, fndecl_t f, bool cinclude) {
     f->i.args        = append(f->i.args, new List(new $((var_t)n, tq, t2), NULL));
     f->i.cyc_varargs = NULL;
   }
+  // Before the parameter types become C types: the check needs the Cyclone types.
+  check_try_scopes(f);
   // Tovc would like to use param_vardecls:
   for (let arg_vds = f->param_vardecls->v; arg_vds != NULL; arg_vds = arg_vds->tl)
     arg_vds->hd->type = typ_to_c(ctxt, arg_vds->hd->type);
   stmt_to_c(clear_toplevel(frgn, nv), f->body);
+  // The parameters a try body changes became volatile in their vardecls.
+  let args = f->i.args;
+  for (let arg_vds = f->param_vardecls->v; arg_vds != NULL && args != NULL;
+       arg_vds = arg_vds->tl, args = args->tl)
+    if (arg_vds->hd->tq.q_volatile)
+      (*args->hd)[1].q_volatile = true;
 }
 
 static scope_t scope_to_c(scope_t s) {

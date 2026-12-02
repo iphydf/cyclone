@@ -1,0 +1,8 @@
+
+cyclone/testsuite/compiler/tryaddr.cyc:9:2: x has its address taken, so it can't be in scope at a try
+cyclone/testsuite/compiler/tryaddr.cyc:19:2: x has its address taken, so it can't be in scope at a try
+cyclone/testsuite/compiler/tryaddr.cyc:31:2: x has its address taken, so it can't be in scope at a try
+cyclone/testsuite/compiler/tryaddr.cyc:68:2: a has its address taken, so it can't be in scope at a try
+cyclone/testsuite/compiler/tryaddr.cyc:86:6: s has its address taken, so it can't be in scope at a try
+
+COMPILATION FAILED!

@@ -429,7 +429,7 @@ static struct Cyc_Tctyp_CVTEnv Cyc_Tctyp_i_check_aggr(struct Cyc_Tctyp_CVTEnv en
 # 398
 union Cyc_Absyn_AggrInfo _T5B=*_T3;struct Cyc_Absyn_Aggrdecl*_T5C;struct Cyc_Core_Opt*_T5D;struct _tuple1*_T5E;enum Cyc_Absyn_AggrKind _T5F;_T4= _T5B.UnknownAggr;_T5= _T4.tag;if(_T5!=1)goto _TL66;_T6= _T5B.UnknownAggr;_T7= _T6.val;_T5F= _T7.f0;_T8= _T5B.UnknownAggr;_T9= _T8.val;_T5E= _T9.f1;_TA= _T5B.UnknownAggr;_TB= _TA.val;_T5D= _TB.f2;{enum Cyc_Absyn_AggrKind k=_T5F;struct _tuple1*n=_T5E;struct Cyc_Core_Opt*tgd=_T5D;
 # 400
-struct Cyc_Absyn_Aggrdecl**adp;{struct _handler_cons _T60;_TC= & _T60;_push_handler(_TC);{int _T61=0;_TD= setjmp(_T60.handler);if(!_TD)goto _TL68;_T61= 1;goto _TL69;_TL68: _TL69: if(_T61)goto _TL6A;else{goto _TL6C;}_TL6C:
+struct Cyc_Absyn_Aggrdecl**volatile adp;{struct _handler_cons _T60;_TC= & _T60;_push_handler(_TC);{int _T61=0;_TD= setjmp(_T60.handler);if(!_TD)goto _TL68;_T61= 1;goto _TL69;_TL68: _TL69: if(_T61)goto _TL6A;else{goto _TL6C;}_TL6C:
 # 402
  adp= Cyc_Tcenv_lookup_aggrdecl(te,loc,n);_TE= adp;{
 struct Cyc_Absyn_Aggrdecl*ad=*_TE;_TF= ad;_T10= _TF->kind;_T11= (int)_T10;_T12= k;_T13= (int)_T12;
@@ -463,7 +463,7 @@ static struct Cyc_Tctyp_CVTEnv Cyc_Tctyp_i_check_datatype(struct Cyc_Tctyp_CVTEn
 struct Cyc_List_List*targs=*_T3;_T4= info;{
 union Cyc_Absyn_DatatypeInfo _T34=*_T4;struct Cyc_Absyn_Datatypedecl*_T35;long _T36;struct _tuple1*_T37;_T5= _T34.UnknownDatatype;_T6= _T5.tag;if(_T6!=1)goto _TL7C;_T7= _T34.UnknownDatatype;_T8= _T7.val;_T37= _T8.name;_T9= _T34.UnknownDatatype;_TA= _T9.val;_T36= _TA.is_extensible;{struct _tuple1*n=_T37;long is_x=_T36;
 # 447
-struct Cyc_Absyn_Datatypedecl**tudp;{struct _handler_cons _T38;_TB= & _T38;_push_handler(_TB);{int _T39=0;_TC= setjmp(_T38.handler);if(!_TC)goto _TL7E;_T39= 1;goto _TL7F;_TL7E: _TL7F: if(_T39)goto _TL80;else{goto _TL82;}_TL82:
+struct Cyc_Absyn_Datatypedecl**volatile tudp;{struct _handler_cons _T38;_TB= & _T38;_push_handler(_TB);{int _T39=0;_TC= setjmp(_T38.handler);if(!_TC)goto _TL7E;_T39= 1;goto _TL7F;_TL7E: _TL7F: if(_T39)goto _TL80;else{goto _TL82;}_TL82:
 # 449
  tudp= Cyc_Tcenv_lookup_datatypedecl(te,loc,n);_pop_handler();goto _TL81;_TL80: _TD= Cyc_Core_get_exn_thrown();{void*_T3A=(void*)_TD;void*_T3B;_TE= (struct Cyc_Dict_Absent_exn_struct*)_T3A;_TF= _TE->tag;_T10= Cyc_Dict_Absent;if(_TF!=_T10)goto _TL83;_T11= ctx;_T12= te;_T13= loc;{struct Cyc_Absyn_Datatypedecl*_T3C=_cycalloc(sizeof(struct Cyc_Absyn_Datatypedecl));
 # 454
@@ -1232,7 +1232,7 @@ env= nenv;_T386= a;
 ({__typeof__(Cyc_AssnDef_assnmap2existassnfn(assn,vds))_T3E0=Cyc_AssnDef_assnmap2existassnfn(assn,vds);*_T386= _T3E0;});
 env.te= old_te;goto _LL3;}}}}}}}default:{struct Cyc_Absyn_TypedefType_Absyn_Type_struct*_T3DD=(struct Cyc_Absyn_TypedefType_Absyn_Type_struct*)_T3C4;_T3C5= _T3DD->f1;_T387= (struct Cyc_Absyn_TypedefType_Absyn_Type_struct*)_T3C4;_T388= & _T387->f2;_T3DC= (struct Cyc_List_List**)_T388;_T389= (struct Cyc_Absyn_TypedefType_Absyn_Type_struct*)_T3C4;_T38A= & _T389->f3;_T3DB= (struct Cyc_Absyn_Typedefdecl**)_T38A;_T38B= (struct Cyc_Absyn_TypedefType_Absyn_Type_struct*)_T3C4;_T38C= & _T38B->f4;_T3D9= (void**)_T38C;}{struct _tuple1*tdn=_T3C5;struct Cyc_List_List**targs_ref=(struct Cyc_List_List**)_T3DC;struct Cyc_Absyn_Typedefdecl**tdopt=(struct Cyc_Absyn_Typedefdecl**)_T3DB;void**toptp=(void**)_T3D9;
 # 1468
-struct Cyc_Absyn_Typedefdecl*td;{struct _handler_cons _T3DD;_T38D= & _T3DD;_push_handler(_T38D);{int _T3DE=0;_T38E= setjmp(_T3DD.handler);if(!_T38E)goto _TL248;_T3DE= 1;goto _TL249;_TL248: _TL249: if(_T3DE)goto _TL24A;else{goto _TL24C;}_TL24C:
+struct Cyc_Absyn_Typedefdecl*volatile td;{struct _handler_cons _T3DD;_T38D= & _T3DD;_push_handler(_T38D);{int _T3DE=0;_T38E= setjmp(_T3DD.handler);if(!_T38E)goto _TL248;_T3DE= 1;goto _TL249;_TL248: _TL249: if(_T3DE)goto _TL24A;else{goto _TL24C;}_TL24C:
 # 1470
  td= Cyc_Tcenv_lookup_typedefdecl(te,loc,tdn);_pop_handler();goto _TL24B;_TL24A: _T38F= Cyc_Core_get_exn_thrown();{void*_T3DF=(void*)_T38F;void*_T3E0;_T390= (struct Cyc_Dict_Absent_exn_struct*)_T3DF;_T391= _T390->tag;_T392= Cyc_Dict_Absent;if(_T391!=_T392)goto _TL24D;{struct Cyc_Warn_String_Warn_Warg_struct _T3E1;_T3E1.tag= 0;
 # 1473

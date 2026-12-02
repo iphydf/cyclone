@@ -1,5 +1,7 @@
 #include <cyc_include.h>
- struct Cyc_Core_Opt{void*v;};struct Cyc___cycFILE;
+ struct Cyc_Core_Opt{void*v;};
+# 123 "./cyclone/library/std/core.h"
+int Cyc_Core_nptrcmp(void*,void*);struct Cyc___cycFILE;
 # 53 "./cyclone/library/std/cycboot.h"
 extern struct Cyc___cycFILE*Cyc_stderr;struct Cyc_String_pa_PrintArg_struct{int tag;struct _fat_ptr f1;};struct Cyc_Int_pa_PrintArg_struct{int tag;unsigned long f1;};
 # 75
@@ -110,7 +112,7 @@ extern int Cyc_printf(struct _fat_ptr,struct _fat_ptr);
 # 51 "cyclone/library/compiler/warn.h"
 void*Cyc_Warn_impos(struct _fat_ptr,struct _fat_ptr);struct Cyc_Port_Edit{unsigned loc;struct _fat_ptr old_string;struct _fat_ptr new_string;};
 # 90 "cyclone/library/compiler/port.cyc"
-int Cyc_Port_cmp_edit(struct Cyc_Port_Edit*e1,struct Cyc_Port_Edit*e2){struct Cyc_Port_Edit*_T0;int _T1;struct Cyc_Port_Edit*_T2;int _T3;int _T4;_T0= e1;_T1= (int)_T0;_T2= e2;_T3= (int)_T2;_T4= _T1 - _T3;return _T4;}
+int Cyc_Port_cmp_edit(struct Cyc_Port_Edit*e1,struct Cyc_Port_Edit*e2){struct Cyc_Port_Edit*_T0;void*_T1;struct Cyc_Port_Edit*_T2;void*_T3;int _T4;_T0= e1;_T1= (void*)_T0;_T2= e2;_T3= (void*)_T2;_T4= Cyc_Core_nptrcmp(_T1,_T3);return _T4;}
 static unsigned Cyc_Port_get_seg(struct Cyc_Port_Edit*e){struct Cyc_Port_Edit*_T0;unsigned _T1;_T0= e;_T1= _T0->loc;return _T1;}
 int Cyc_Port_cmp_seg_t(unsigned loc1,unsigned loc2){unsigned _T0;int _T1;_T0= loc1 - loc2;_T1= (int)_T0;return _T1;}
 int Cyc_Port_hash_seg_t(unsigned loc){unsigned _T0;int _T1;_T0= loc;_T1= (int)_T0;return _T1;}struct Cyc_Port_VarUsage{long address_taken;struct Cyc_Absyn_Exp*init;struct Cyc_List_List*usage_locs;};struct Cyc_Port_Cvar{int id;void**eq;struct Cyc_List_List*uppers;struct Cyc_List_List*lowers;};struct Cyc_Port_Cfield{void*qual;struct _fat_ptr*f;void*type;};struct Cyc_Port_Const_ct_Port_Ctype_struct{int tag;};struct Cyc_Port_Notconst_ct_Port_Ctype_struct{int tag;};struct Cyc_Port_Thin_ct_Port_Ctype_struct{int tag;};struct Cyc_Port_Fat_ct_Port_Ctype_struct{int tag;};struct Cyc_Port_Void_ct_Port_Ctype_struct{int tag;};struct Cyc_Port_Zero_ct_Port_Ctype_struct{int tag;};struct Cyc_Port_Arith_ct_Port_Ctype_struct{int tag;};struct Cyc_Port_Heap_ct_Port_Ctype_struct{int tag;};struct Cyc_Port_Zterm_ct_Port_Ctype_struct{int tag;};struct Cyc_Port_Nozterm_ct_Port_Ctype_struct{int tag;};struct Cyc_Port_RgnVar_ct_Port_Ctype_struct{int tag;struct _fat_ptr*f1;};struct Cyc_Port_Ptr_ct_Port_Ctype_struct{int tag;void*f1;void*f2;void*f3;void*f4;void*f5;};struct Cyc_Port_Array_ct_Port_Ctype_struct{int tag;void*f1;void*f2;void*f3;};struct _tuple13{struct Cyc_Absyn_Aggrdecl*f0;struct Cyc_List_List*f1;};struct Cyc_Port_KnownAggr_ct_Port_Ctype_struct{int tag;struct _tuple13*f1;};struct Cyc_Port_UnknownAggr_ct_Port_Ctype_struct{int tag;struct Cyc_List_List*f1;void**f2;};struct Cyc_Port_Fn_ct_Port_Ctype_struct{int tag;void*f1;struct Cyc_List_List*f2;};struct Cyc_Port_Var_ct_Port_Ctype_struct{int tag;struct Cyc_Port_Cvar*f1;};

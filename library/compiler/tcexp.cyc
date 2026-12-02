@@ -1353,7 +1353,9 @@ static type_t tcFnCall(Tc::tc_context_t ctx, tenv_t te_orig, seg_t loc, type_t *
                   bool alias_coercion = false;
                   exp_t e1            = es->hd;
                   vci->num_varargs++;
-                  tcExp(ctx, te, &vt, e1);
+                  // Not &vt: vt is in scope at a try below.
+                  type_t expected = vt;
+                  tcExp(ctx, te, &expected, e1);
                   if (!coerce_arg(curr_aquals_bounds(te), e1, vt, &alias_coercion))
                     err_and_explain(loc, "vararg requires type ", vt, " but argument has type ",
                                     e1->topt);
@@ -3196,8 +3198,7 @@ static void tcExpNoInst(Tc::tc_context_t ctx, tenv_t te, type_t *topt, exp_t e) 
       // automatically.  So that we can re-typecheck this introduced
       // syntax, we need to make a deep copy of the function call, and
       // then use this copy to insert the syntax and re-typecheck.
-      list_t<int> alias_arg_exps = NULL;
-      bool ok                    = true;
+      bool ok = true;
       exp_t fn_exp;
       try
         fn_exp = deep_copy_exp(false, e);
@@ -3207,6 +3208,7 @@ static void tcExpNoInst(Tc::tc_context_t ctx, tenv_t te, type_t *topt, exp_t e) 
           fn_exp = e;
           break;
       }
+      list_t<int> alias_arg_exps = NULL;
       t = tcFnCall(ctx, te, loc, topt, e, e1, es, vci, &alias_arg_exps);
       if (alias_arg_exps != NULL && ok) {
         alias_arg_exps = imp_rev(alias_arg_exps);

@@ -195,7 +195,7 @@ Cyc_Hashtable_insert(_T21,_T23,_T24);goto _LLE;case 5: _LLE: _T25= pop_table;_T2
 Cyc_Hashtable_insert(_T25,_T27,_T2A);_T2B= pat_pop_table;_T2C= src_stmt;_T2D= (void*)_T2C;_T2E= src_pvdepth;_T2F= (long)_T2E;_T30= (void*)_T2F;
 Cyc_Hashtable_insert(_T2B,_T2D,_T30);goto _LL6;case 6: _T31= dest;{struct Cyc_JumpAnalysis_Lab_j_JumpAnalysis_Jumpee_struct*_TA3=(struct Cyc_JumpAnalysis_Lab_j_JumpAnalysis_Jumpee_struct*)_T31;_TA2= _TA3->f1;}{struct _fat_ptr*lab=_TA2;
 # 318
-struct Cyc_Absyn_Stmt*dest_stmt;{struct _handler_cons _TA3;_T32= & _TA3;_push_handler(_T32);{int _TA4=0;_T33= setjmp(_TA3.handler);if(!_T33)goto _TL23;_TA4= 1;goto _TL24;_TL23: _TL24: if(_TA4)goto _TL25;else{goto _TL27;}_TL27: _T34= fenv;_T35= _T34->labels;_T36= lab;_T37= (void*)_T36;_T38= Cyc_Hashtable_lookup(_T35,_T37);
+struct Cyc_Absyn_Stmt*volatile dest_stmt;{struct _handler_cons _TA3;_T32= & _TA3;_push_handler(_T32);{int _TA4=0;_T33= setjmp(_TA3.handler);if(!_T33)goto _TL23;_TA4= 1;goto _TL24;_TL23: _TL24: if(_TA4)goto _TL25;else{goto _TL27;}_TL27: _T34= fenv;_T35= _T34->labels;_T36= lab;_T37= (void*)_T36;_T38= Cyc_Hashtable_lookup(_T35,_T37);
 # 320
 dest_stmt= (struct Cyc_Absyn_Stmt*)_T38;_pop_handler();goto _TL26;_TL25: _T39= Cyc_Core_get_exn_thrown();{void*_TA5=(void*)_T39;void*_TA6;_T3A= (struct Cyc_Core_Not_found_exn_struct*)_TA5;_T3B= _T3A->tag;_T3C= Cyc_Core_Not_found;if(_T3B!=_T3C)goto _TL28;{struct Cyc_Warn_String_Warn_Warg_struct _TA7;_TA7.tag= 0;
 # 323

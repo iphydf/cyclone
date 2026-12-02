@@ -193,16 +193,16 @@ _T8.f1= (unsigned long)_T1;_T0= _T8;}{struct Cyc_Int_pa_PrintArg_struct _T8=_T0;
 Cyc_fclose(f);{struct Cyc_Core_Failure_exn_struct*_T8=_cycalloc(sizeof(struct Cyc_Core_Failure_exn_struct));_T8->tag= Cyc_Core_Failure;
 ({__typeof__(_tag_fat("Sexp::file2object error",sizeof(char),24U))_T9=_tag_fat("Sexp::file2object error",sizeof(char),24U);_T8->f1= _T9;});_T6= (struct Cyc_Core_Failure_exn_struct*)_T8;}_T7= (void*)_T6;_rethrow(_T7);}extern int Cyc_getc(struct Cyc___cycFILE*);void* __attribute__((weak )) Cyc_getc__entry(const struct _CycFn*self,void*a0){return(void*)((long)Cyc_getc((struct Cyc___cycFILE*)a0));}const struct _CycFn Cyc_getc__fn  __attribute__((weak )) ={(void(*)(void))Cyc_getc__entry,(void(*)(void))Cyc_getc};extern int Cyc_ungetc(int,struct Cyc___cycFILE*);void* __attribute__((weak )) Cyc_ungetc__entry(const struct _CycFn*self,void*a0,void*a1){return(void*)((long)Cyc_ungetc((int)((long)a0),(struct Cyc___cycFILE*)a1));}const struct _CycFn Cyc_ungetc__fn  __attribute__((weak )) ={(void(*)(void))Cyc_ungetc__entry,(void(*)(void))Cyc_ungetc};static void Cyc_Sexp_file_error(struct Cyc___cycFILE*,int,struct _fat_ptr);static void Cyc_Sexp_file_error__entry(const struct _CycFn*self,void*a0,void*a1,struct _fat_ptr a2){Cyc_Sexp_file_error((struct Cyc___cycFILE*)a0,(int)((long)a1),a2);}static const struct _CycFn Cyc_Sexp_file_error__fn={(void(*)(void))Cyc_Sexp_file_error__entry,(void(*)(void))Cyc_Sexp_file_error};
 # 233
-struct Cyc_Sexp_Object Cyc_Sexp_fromfile(struct Cyc___cycFILE*f){struct Cyc_Sexp_Parser _T0;struct _handler_cons*_T1;int _T2;struct Cyc_Sexp_Parser*_T3;struct Cyc_Sexp_Parser*_T4;void*_T5;{struct Cyc_Sexp_Parser _T6;
+struct Cyc_Sexp_Object Cyc_Sexp_fromfile(struct Cyc___cycFILE*f){struct _handler_cons*_T0;int _T1;struct Cyc_Sexp_Parser _T2;struct Cyc_Sexp_Parser*_T3;struct Cyc_Sexp_Parser*_T4;void*_T5;struct _handler_cons _T6;_T0= & _T6;_push_handler(_T0);{int _T7=0;_T1= setjmp(_T6.handler);if(!_T1)goto _TL29;_T7= 1;goto _TL2A;_TL29: _TL2A: if(_T7)goto _TL2B;else{goto _TL2D;}_TL2D:{struct Cyc_Sexp_Parser _T8;
+# 236
+_T8.env= f;_T8.getc= & Cyc_getc__fn;_T8.ungetc= & Cyc_ungetc__fn;_T8.error= & Cyc_Sexp_file_error__fn;_T2= _T8;}{
 # 235
-_T6.env= f;_T6.getc= & Cyc_getc__fn;_T6.ungetc= & Cyc_ungetc__fn;_T6.error= & Cyc_Sexp_file_error__fn;_T0= _T6;}{
-# 234
-struct Cyc_Sexp_Parser p=_T0;struct _handler_cons _T6;_T1= & _T6;_push_handler(_T1);{int _T7=0;_T2= setjmp(_T6.handler);if(!_T2)goto _TL29;_T7= 1;goto _TL2A;_TL29: _TL2A: if(_T7)goto _TL2B;else{goto _TL2D;}_TL2D: _T3= & p;_T4= (struct Cyc_Sexp_Parser*)_T3;{
+struct Cyc_Sexp_Parser p=_T2;_T3= & p;_T4= (struct Cyc_Sexp_Parser*)_T3;{
 # 238
 struct Cyc_Sexp_Object s=Cyc_Sexp_parse(_T4);
-Cyc_fclose(f);{struct Cyc_Sexp_Object _T8=s;_npop_handler(0);return _T8;}}_pop_handler();goto _TL2C;_TL2B: _T5= Cyc_Core_get_exn_thrown();{void*_T8=(void*)_T5;void*_T9;_T9= _T8;{void*e=_T9;
+Cyc_fclose(f);{struct Cyc_Sexp_Object _T8=s;_npop_handler(0);return _T8;}}}_pop_handler();goto _TL2C;_TL2B: _T5= Cyc_Core_get_exn_thrown();{void*_T8=(void*)_T5;void*_T9;_T9= _T8;{void*e=_T9;
 # 243
-Cyc_Core_rethrow(e);};}_TL2C:;}}}
+Cyc_Core_rethrow(e);};}_TL2C:;}}
 # 248
 struct Cyc_Sexp_Object Cyc_Sexp_fromfilename(const char*filename){struct Cyc_Core_Failure_exn_struct*_T0;void*_T1;struct Cyc_Sexp_Object _T2;
 struct Cyc___cycFILE*fopt=Cyc_fopen(filename,"r");

@@ -50,8 +50,8 @@ dest_name= Cyc_strconcat(_TC,_TD);goto _TL7;
 # 29
 _TL6: _TE= source_name;_TF= _tag_fat(".cyc",sizeof(char),5U);dest_name= Cyc_strconcat(_TE,_TF);_TL7: _TL5: {
 # 31
-struct Cyc___cycFILE*ic;
-struct Cyc___cycFILE*oc;{struct _handler_cons _T46;_T10= & _T46;_push_handler(_T10);{int _T47=0;_T11= setjmp(_T46.handler);if(!_T11)goto _TL8;_T47= 1;goto _TL9;_TL8: _TL9: if(_T47)goto _TLA;else{goto _TLC;}_TLC: _T12= source_name;_T13= 
+struct Cyc___cycFILE*volatile ic;
+struct Cyc___cycFILE*volatile oc;{struct _handler_cons _T46;_T10= & _T46;_push_handler(_T10);{int _T47=0;_T11= setjmp(_T46.handler);if(!_T11)goto _TL8;_T47= 1;goto _TL9;_TL8: _TL9: if(_T47)goto _TLA;else{goto _TLC;}_TLC: _T12= source_name;_T13= 
 # 34
 _tag_fat("rb",sizeof(char),3U);ic= Cyc_file_open(_T12,_T13);_T14= dest_name;_T15= 
 _tag_fat("w",sizeof(char),2U);oc= Cyc_file_open(_T14,_T15);_pop_handler();goto _TLB;_TLA: _T16= Cyc_Core_get_exn_thrown();{void*_T48=(void*)_T16;_T17= Cyc_stderr;_T18= 

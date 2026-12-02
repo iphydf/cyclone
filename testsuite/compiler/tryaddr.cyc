@@ -1,0 +1,107 @@
+/* Regression tests for locals whose address is taken while they're in scope
+ * at a try. The try is a setjmp, and C leaves such a local undefined after
+ * the longjmp if something changed it through the pointer.
+ */
+void set(int @p) { *p = 1; }
+
+int f1() {
+  int x = 0;
+  try {
+    set(&x);
+  } catch {
+    default:
+      break;
+  }
+  return x;
+}
+
+int f2(int x) {
+  try {
+    set(&x);
+  } catch {
+    default:
+      break;
+  }
+  return x;
+}
+
+int f3() {
+  int x  = 0;
+  int @p = &x;
+  try {
+    set(p);
+  } catch {
+    default:
+      break;
+  }
+  return x;
+}
+
+// Fine: x is out of scope after the try.
+int f4() {
+  try {
+    int x = 0;
+    set(&x);
+    return x;
+  } catch {
+    default:
+      return 0;
+  }
+}
+
+// Fine: a static local isn't on the stack.
+int f5() {
+  static int x = 0;
+  try {
+    set(&x);
+  } catch {
+    default:
+      break;
+  }
+  return x;
+}
+
+void fill(int @{1} p) { p[0] = 1; }
+
+int f6() {
+  int a[1] = {0};
+  try {
+    fill(a);
+  } catch {
+    default:
+      break;
+  }
+  return a[0];
+}
+
+struct Pair {
+  int x;
+  int y;
+};
+
+int f7() {
+  struct Pair s = {0, 0};
+  switch (&s) {
+    case &Pair{*x, _}:
+      try {
+        set(x);
+      } catch {
+        default:
+          break;
+      }
+      break;
+  }
+  return s.x;
+}
+
+// Fine: indexing an array doesn't give a pointer to it.
+int f8() {
+  int a[1] = {0};
+  try {
+    a[0] = 1;
+  } catch {
+    default:
+      break;
+  }
+  return a[0];
+}

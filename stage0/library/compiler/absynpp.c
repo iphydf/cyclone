@@ -1321,11 +1321,10 @@ void*_T26=_T10.bounds;_T11= (int*)_T26;_T12= *_T11;switch(_T12){case 3: goto _LL
 # 1678
 void*_T26=_T17->r;_T18= (int*)_T26;_T19= *_T18;if(_T19!=12)goto _TL19F;
 # 1680
-return 0;_TL19F:{
-# 1682
-long br=0;struct _handler_cons _T27;_T1A= & _T27;_push_handler(_T1A);{int _T28=0;_T1B= setjmp(_T27.handler);if(!_T1B)goto _TL1A1;_T28= 1;goto _TL1A2;_TL1A1: _TL1A2: if(_T28)goto _TL1A3;else{goto _TL1A5;}_TL1A5: _T1C= & Cyc_Absynpp_may_contain_implicit_regions__fn;_T1D= & br;_T1E= (void*)_T1D;_T1F= nt;
-# 1684
-Cyc_Absyn_visit_type(_T1C,_T1E,_T1F);{long _T29=1;_npop_handler(0);return _T29;}_pop_handler();goto _TL1A4;_TL1A3: _T20= Cyc_Core_get_exn_thrown();{void*_T29=(void*)_T20;void*_T2A;_T21= (struct Cyc_Absynpp_Implicit_region_exn_struct*)_T29;_T22= _T21->tag;_T23= Cyc_Absynpp_Implicit_region;if(_T22!=_T23)goto _TL1A6;
+return 0;_TL19F:{struct _handler_cons _T27;_T1A= & _T27;_push_handler(_T1A);{int _T28=0;_T1B= setjmp(_T27.handler);if(!_T1B)goto _TL1A1;_T28= 1;goto _TL1A2;_TL1A1: _TL1A2: if(_T28)goto _TL1A3;else{goto _TL1A5;}_TL1A5:{
+# 1683
+long br=0;_T1C= & Cyc_Absynpp_may_contain_implicit_regions__fn;_T1D= & br;_T1E= (void*)_T1D;_T1F= nt;
+Cyc_Absyn_visit_type(_T1C,_T1E,_T1F);{long _T29=1;_npop_handler(0);return _T29;}}_pop_handler();goto _TL1A4;_TL1A3: _T20= Cyc_Core_get_exn_thrown();{void*_T29=(void*)_T20;void*_T2A;_T21= (struct Cyc_Absynpp_Implicit_region_exn_struct*)_T29;_T22= _T21->tag;_T23= Cyc_Absynpp_Implicit_region;if(_T22!=_T23)goto _TL1A6;
 # 1688
 return 0;_TL1A6: _T2A= _T29;{void*exn=_T2A;_rethrow(exn);};}_TL1A4:;}};}_TL195:;}}static struct Cyc_PP_Doc*Cyc_Absynpp_offsetof_field_to_doc(void*);static void*Cyc_Absynpp_offsetof_field_to_doc__entry(const struct _CycFn*self,void*a0){return(void*)Cyc_Absynpp_offsetof_field_to_doc(a0);}static const struct _CycFn Cyc_Absynpp_offsetof_field_to_doc__fn={(void(*)(void))Cyc_Absynpp_offsetof_field_to_doc__entry,(void(*)(void))Cyc_Absynpp_offsetof_field_to_doc};extern struct Cyc_PP_Doc*Cyc_Absynpp_de2doc(struct _tuple19*);void* __attribute__((weak )) Cyc_Absynpp_de2doc__entry(const struct _CycFn*self,void*a0){return(void*)Cyc_Absynpp_de2doc((struct _tuple19*)a0);}const struct _CycFn Cyc_Absynpp_de2doc__fn  __attribute__((weak )) ={(void(*)(void))Cyc_Absynpp_de2doc__entry,(void(*)(void))Cyc_Absynpp_de2doc};extern void*Cyc_Core_snd(struct _tuple0*);void* __attribute__((weak )) Cyc_Core_snd__entry(const struct _CycFn*self,void*a0){return Cyc_Core_snd((struct _tuple0*)a0);}const struct _CycFn Cyc_Core_snd__fn  __attribute__((weak )) ={(void(*)(void))Cyc_Core_snd__entry,(void(*)(void))Cyc_Core_snd};extern struct Cyc_PP_Doc*Cyc_Absynpp_exp2doc(struct Cyc_Absyn_Exp*);void* __attribute__((weak )) Cyc_Absynpp_exp2doc__entry(const struct _CycFn*self,void*a0){return(void*)Cyc_Absynpp_exp2doc((struct Cyc_Absyn_Exp*)a0);}const struct _CycFn Cyc_Absynpp_exp2doc__fn  __attribute__((weak )) ={(void(*)(void))Cyc_Absynpp_exp2doc__entry,(void(*)(void))Cyc_Absynpp_exp2doc};
 # 1694

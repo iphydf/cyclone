@@ -522,7 +522,7 @@ if(!_T14)goto _TL109;_T15= ovd;{
 # 683
 void*_T90=_T15->r;struct Cyc_Absyn_Aggrdecl*_T91;_T16= (int*)_T90;_T17= *_T16;if(_T17!=5)goto _TL10B;{struct Cyc_Absyn_Aggr_d_Absyn_Raw_decl_struct*_T92=(struct Cyc_Absyn_Aggr_d_Absyn_Raw_decl_struct*)_T90;_T91= _T92->f1;}{struct Cyc_Absyn_Aggrdecl*ad=_T91;
 # 685
-struct Cyc_List_List*removed_tvars=0;{struct _handler_cons _T92;_T18= & _T92;_push_handler(_T18);{int _T93=0;_T19= setjmp(_T92.handler);if(!_T19)goto _TL10D;_T93= 1;goto _TL10E;_TL10D: _TL10E: if(_T93)goto _TL10F;else{goto _TL111;}_TL111: _T1A= ts;_T1B= *_T1A;
+struct Cyc_List_List*volatile removed_tvars=0;{struct _handler_cons _T92;_T18= & _T92;_push_handler(_T18);{int _T93=0;_T19= setjmp(_T92.handler);if(!_T19)goto _TL10D;_T93= 1;goto _TL10E;_TL10D: _TL10E: if(_T93)goto _TL10F;else{goto _TL111;}_TL111: _T1A= ts;_T1B= *_T1A;
 # 688
 removed_tvars= Cyc_Cifc_extract_tvars(_T1B);_pop_handler();goto _TL110;_TL10F: _T1C= Cyc_Core_get_exn_thrown();{void*_T94=(void*)_T1C;void*_T95;_T1D= (struct Cyc_Cifc_Contains_nontvar_exn_struct*)_T94;_T1E= _T1D->tag;_T1F= Cyc_Cifc_Contains_nontvar;if(_T1E!=_T1F)goto _TL112;
 # 693
@@ -741,7 +741,7 @@ static struct Cyc_List_List*Cyc_Cifc_update_usages(unsigned loc,struct Cyc_Tcenv
 # 973
 unsigned niter=0U;
 # 975
-struct Cyc_List_List*abs_decls=0;
+struct Cyc_List_List*volatile abs_decls=0;
 long some_change=0;
 struct Cyc_List_List*tv_ovrs=in_tv_ovrs;
 struct Cyc_List_List*dsm=Cyc_List_copy(dsmm);

@@ -213,7 +213,7 @@ struct Cyc_Yystacktype*yyyvsp;
 # 187
 int yystacksize=200;
 # 189
-union Cyc_YYSTYPE yyval=Cyc_yylval;
+volatile union Cyc_YYSTYPE yyval=Cyc_yylval;
 # 193
 int yylen;
 # 200

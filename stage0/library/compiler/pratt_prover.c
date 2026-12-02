@@ -818,7 +818,7 @@ return _T1E;}
 static long Cyc_PrattProver_graphs_change=0;
 # 1140
 static struct Cyc_PrattProver_Graph*Cyc_PrattProver_app_graphs(const struct _CycFn*f,void*e,struct Cyc_PrattProver_Graph*gs){struct _handler_cons*_T0;int _T1;void(*_T2)(void);void(*_T3)(const struct _CycFn*self,void*,void*);void*_T4;struct Cyc_PrattProver_Graph*_T5;void*_T6;void*_T7;struct Cyc_PrattProver_Inconsistent_exn_struct*_T8;char*_T9;char*_TA;struct Cyc_PrattProver_Graph*_TB;struct Cyc_PrattProver_Graph*_TC;struct Cyc_PrattProver_Graph*_TD;struct Cyc_PrattProver_Graph*_TE;struct Cyc_PrattProver_Graph*_TF;
-struct Cyc_PrattProver_Graph*prev=0;{
+struct Cyc_PrattProver_Graph*volatile prev=0;{
 struct Cyc_PrattProver_Graph*g=gs;_TL18D: if(g!=0)goto _TL18B;else{goto _TL18C;}
 _TL18B:{struct _handler_cons _T10;_T0= & _T10;_push_handler(_T0);{int _T11=0;_T1= setjmp(_T10.handler);if(!_T1)goto _TL18E;_T11= 1;goto _TL18F;_TL18E: _TL18F: if(_T11)goto _TL190;else{goto _TL192;}_TL192:{const struct _CycFn*_T12=f;_T2= _T12->call;_T3= (void(*)(const struct _CycFn*self,void*,void*))_T2;_T4= e;_T5= g;_T6= (void*)_T5;_T3(_T12,_T4,_T6);}
 # 1145
@@ -1501,7 +1501,7 @@ struct Cyc_List_List*a2s=Cyc_Set_to_list(a2);
 if(a2s!=0)goto _TL2F0;_T0= & Cyc_AssnDef_assncmp__fn;_T1= 
 Cyc_Set_empty(_T0);return _T1;_TL2F0: {
 struct Cyc_PrattProver_Graph*g=Cyc_PrattProver_true_graph();
-struct Cyc_List_List*a1s=Cyc_Set_to_list(a1);{struct _handler_cons _T83;_T2= & _T83;_push_handler(_T2);{int _T84=0;_T3= setjmp(_T83.handler);if(!_T3)goto _TL2F2;_T84= 1;goto _TL2F3;_TL2F2: _TL2F3: if(_T84)goto _TL2F4;else{goto _TL2F6;}_TL2F6:
+struct Cyc_List_List*volatile a1s=Cyc_Set_to_list(a1);{struct _handler_cons _T83;_T2= & _T83;_push_handler(_T2);{int _T84=0;_T3= setjmp(_T83.handler);if(!_T3)goto _TL2F2;_T84= 1;goto _TL2F3;_TL2F2: _TL2F3: if(_T84)goto _TL2F4;else{goto _TL2F6;}_TL2F6:
 # 2115
  _TL2FA: if(a1s!=0)goto _TL2F8;else{goto _TL2F9;}
 _TL2F8: _T4= a1s;{void*a=_T4->hd;
@@ -1565,15 +1565,15 @@ a2s= _T81->tl;goto _TL31A;_TL319: _T82= res;
 # 2230
 return _T82;}}}}struct _tuple22{struct Cyc_PrattProver_Graph*f0;struct Cyc_List_List*f1;};
 # 2234
-static long Cyc_PrattProver_inconsist(void*a){struct _handler_cons*_T0;int _T1;void*_T2;int*_T3;unsigned _T4;void*_T5;void*_T6;void*_T7;struct Cyc_List_List*_T8;void*_T9;void*_TA;void*_TB;int _TC;unsigned _TD;unsigned _TE;struct Cyc_PrattProver_Graph*_TF;struct Cyc_List_List*_T10;struct _tuple22*_T11;struct Cyc_List_List*_T12;void*_T13;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T14;void*_T15;int*_T16;int _T17;void*_T18;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T19;void*_T1A;struct Cyc_AssnDef_Uint_AssnDef_Term_struct*_T1B;unsigned _T1C;void*_T1D;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T1E;enum Cyc_AssnDef_Primreln _T1F;void*_T20;void*_T21;void*_T22;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T23;enum Cyc_AssnDef_Primreln _T24;void*_T25;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T26;void*_T27;int*_T28;int _T29;void*_T2A;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T2B;void*_T2C;struct Cyc_AssnDef_Uint_AssnDef_Term_struct*_T2D;unsigned _T2E;void*_T2F;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T30;enum Cyc_AssnDef_Primreln _T31;void*_T32;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T33;void*_T34;int*_T35;int _T36;void*_T37;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T38;void*_T39;struct Cyc_AssnDef_Uint_AssnDef_Term_struct*_T3A;unsigned _T3B;void*_T3C;void*_T3D;long _T3E;void*_T3F;void*_T40;void*_T41;void*_T42;void*_T43;void*_T44;void*_T45;void*_T46;void*_T47;void*_T48;void*_T49;void*_T4A;void*_T4B;void*_T4C;enum Cyc_AssnDef_Primreln _T4D;int _T4E;struct Cyc_List_List*_T4F;struct Cyc_List_List*_T50;struct Cyc_PrattProver_Inconsistent_exn_struct*_T51;struct Cyc_PrattProver_Inconsistent_exn_struct*_T52;void*_T53;struct Cyc_PrattProver_Inconsistent_exn_struct*_T54;char*_T55;char*_T56;struct Cyc_List_List*_T57;void*_T58;struct Cyc_AssnDef_True_AssnDef_Assn_struct*_T59;struct Cyc_AssnDef_True_AssnDef_Assn_struct*_T5A;struct Cyc_List_List*_T5B;
+static long Cyc_PrattProver_inconsist(void*volatile a){struct _handler_cons*_T0;int _T1;void*_T2;int*_T3;unsigned _T4;void*_T5;void*_T6;void*_T7;struct Cyc_List_List*_T8;void*_T9;void*_TA;void*_TB;int _TC;unsigned _TD;unsigned _TE;struct Cyc_PrattProver_Graph*_TF;struct Cyc_List_List*_T10;struct _tuple22*_T11;struct Cyc_List_List*_T12;void*_T13;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T14;void*_T15;int*_T16;int _T17;void*_T18;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T19;void*_T1A;struct Cyc_AssnDef_Uint_AssnDef_Term_struct*_T1B;unsigned _T1C;void*_T1D;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T1E;enum Cyc_AssnDef_Primreln _T1F;void*_T20;void*_T21;void*_T22;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T23;enum Cyc_AssnDef_Primreln _T24;void*_T25;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T26;void*_T27;int*_T28;int _T29;void*_T2A;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T2B;void*_T2C;struct Cyc_AssnDef_Uint_AssnDef_Term_struct*_T2D;unsigned _T2E;void*_T2F;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T30;enum Cyc_AssnDef_Primreln _T31;void*_T32;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T33;void*_T34;int*_T35;int _T36;void*_T37;struct Cyc_AssnDef_Prim_AssnDef_Assn_struct*_T38;void*_T39;struct Cyc_AssnDef_Uint_AssnDef_Term_struct*_T3A;unsigned _T3B;void*_T3C;void*_T3D;long _T3E;void*_T3F;void*_T40;void*_T41;void*_T42;void*_T43;void*_T44;void*_T45;void*_T46;void*_T47;void*_T48;void*_T49;void*_T4A;void*_T4B;void*_T4C;enum Cyc_AssnDef_Primreln _T4D;int _T4E;struct Cyc_List_List*_T4F;struct Cyc_List_List*_T50;struct Cyc_PrattProver_Inconsistent_exn_struct*_T51;struct Cyc_PrattProver_Inconsistent_exn_struct*_T52;void*_T53;struct Cyc_PrattProver_Inconsistent_exn_struct*_T54;char*_T55;char*_T56;struct Cyc_List_List*_T57;void*_T58;struct Cyc_AssnDef_True_AssnDef_Assn_struct*_T59;struct Cyc_AssnDef_True_AssnDef_Assn_struct*_T5A;struct Cyc_List_List*_T5B;
 # 2236
 struct Cyc_PrattProver_Graph*g=Cyc_PrattProver_true_graph();
 # 2239
-struct Cyc_List_List*ands=0;
+struct Cyc_List_List*volatile ands=0;
 # 2242
-struct Cyc_List_List*ors=0;
+struct Cyc_List_List*volatile ors=0;
 # 2244
-int paths=0;
+volatile int paths=0;
 # 2249
 _TL33E: if(1)goto _TL33F;else{goto _TL340;}
 _TL33F:{struct _handler_cons _T5C;_T0= & _T5C;_push_handler(_T0);{int _T5D=0;_T1= setjmp(_T5C.handler);if(!_T1)goto _TL341;_T5D= 1;goto _TL342;_TL341: _TL342: if(_T5D)goto _TL343;else{goto _TL345;}_TL345:

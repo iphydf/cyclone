@@ -653,7 +653,7 @@ static int cmp_binding(binding_t b1, binding_t b2) {
     case $(_, NULL):
       return 1;
     default:
-      return (int)vdopt1 - (int)vdopt2;
+      return Core::nptrcmp(vdopt1, vdopt2);
   }
 }
 
@@ -706,7 +706,7 @@ int exp_cmp(exp_t e1, exp_t e2) {
 
     case $(&Comprehension_e(vd1, e11, e12, _), &Comprehension_e(vd2, e21, e22, _)):
       if (vd1 != vd2)
-        return (int)vd1 - (int)vd2;
+        return Core::nptrcmp(vd1, vd2);
       fallthru(e11, e12, e21, e22);
     case $(&And_e(e11, e12), &And_e(e21, e22)):
       fallthru(e11, e12, e21, e22);
@@ -847,7 +847,7 @@ int exp_cmp(exp_t e1, exp_t e2) {
     // FIX:  need to add these two cases in.
     case $(&Enum_e(_, _), &Enum_e(_, _)):
     case $(&AnonEnum_e(_, _), &AnonEnum_e(_, _)):
-      return (int)e1 - (int)e2;
+      return Core::nptrcmp(e1, e2);
 
     default:
       Warn::impos2("Evexp::exp_cmp, unexpected case $([", e1case, "]", e1, ",[", e2case, "]", e2,

@@ -39,7 +39,7 @@ name= _T8->name;goto _LL0;}case 1:{struct Cyc_Absyn_Var_e_Absyn_Raw_exp_struct*_
 # 61
 name= _TA->name;goto _LL0;}default: goto _LL5;}goto _TL1;_TL0: _LL5:
 # 64
- return 1;_TL1: _LL0:;}{struct Cyc_Set_Set*_T1B;struct Cyc_Hashtable_Table*_T1C;_TB= env;{struct _tuple11 _T1D=*_TB;_T1C= _T1D.f0;_T1B= _T1D.f1;}{struct Cyc_Hashtable_Table*fds=_T1C;struct Cyc_Set_Set*s=_T1B;{struct _handler_cons _T1D;_TC= & _T1D;_push_handler(_TC);{int _T1E=0;_TD= setjmp(_T1D.handler);if(!_TD)goto _TL3;_T1E= 1;goto _TL4;_TL3: _TL4: if(_T1E)goto _TL5;else{goto _TL7;}_TL7: _TE= s;_TF= fds;_T10= name;_T11= (void*)_T10;_T12= Cyc_Hashtable_lookup(_TF,_T11);_T13= (struct Cyc_Absyn_Fndecl*)_T12;_T14= (void*)_T13;
+ return 1;_TL1: _LL0:;}{struct Cyc_Set_Set*_T1B;struct Cyc_Hashtable_Table*_T1C;_TB= env;{struct _tuple11 _T1D=*_TB;_T1C= _T1D.f0;_T1B= _T1D.f1;}{struct Cyc_Hashtable_Table*fds=_T1C;struct Cyc_Set_Set*volatile s=_T1B;{struct _handler_cons _T1D;_TC= & _T1D;_push_handler(_TC);{int _T1E=0;_TD= setjmp(_T1D.handler);if(!_TD)goto _TL3;_T1E= 1;goto _TL4;_TL3: _TL4: if(_T1E)goto _TL5;else{goto _TL7;}_TL7: _TE= s;_TF= fds;_T10= name;_T11= (void*)_T10;_T12= Cyc_Hashtable_lookup(_TF,_T11);_T13= (struct Cyc_Absyn_Fndecl*)_T12;_T14= (void*)_T13;
 # 71
 s= Cyc_Set_insert(_TE,_T14);_T15= env;{struct _tuple11 _T1F;
 # 73
