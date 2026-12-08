@@ -27,7 +27,8 @@ namespace Tcexp {
   Absyn::type_t tcExp(Tc::tc_context_t, Tcenv::tenv_t, Absyn::type_t *, Absyn::exp_t);
   Absyn::type_t tcExpInitializer(Tc::tc_context_t, Tcenv::tenv_t, Absyn::type_t *, Absyn::exp_t);
   void tcTest(Tc::tc_context_t, Tcenv::tenv_t, Absyn::exp_t, string_t<`H> msg_part);
-  void check_consume(Position::seg_t, Absyn::aqualbnds_t, Absyn::type_t, Absyn::exp_t);
+  void check_consume(Session::session_t sess, Position::seg_t, Absyn::aqualbnds_t, Absyn::type_t,
+                     Absyn::exp_t);
 
   // for tcpat:
   Absyn::ptr_info_t fresh_pointer_type(Tcenv::tenv_t);

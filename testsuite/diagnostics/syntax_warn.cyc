@@ -1,0 +1,52 @@
+// Warnings of the parser.
+static extern int two_storage_classes;  // expect-warning {{Only one storage class is allowed in a declaration (missing ';' or ','?)}}
+
+__extension__ int extension;  // expect-warning {{__extension__ keyword ignored in declaration}}
+
+void param_atts(int x __attribute__((unused)));  // expect-warning {{extra attributes on parameter, ignoring}}
+
+void subset_atts(@subset(int x __attribute__((unused)) | x > 0) y);  // expect-warning {{extra attributes on parameter, ignoring}}
+
+void unnamed_param_atts(__attribute__((unused)) int);  // expect-warning {{bad attributes on parameter, ignoring}}
+
+void abstract_param_atts(int * __attribute__((unused)));  // expect-warning {{bad attributes on parameter, ignoring}}
+
+int *@region(`H) region_qualifier;  // expect-warning {{@region qualifiers are deprecated; use @effect instead}}
+
+int type_name_atts(int x) {
+  return (int __attribute__((unused)))x;  // expect-warning {{ignoring attributes in type}}
+}
+
+int type_name_declarator_atts(int @x) {
+  return *(int @ __attribute__((unused)))x;  // expect-warning {{bad specifiers, ignoring}}
+}
+
+int type_name_qualifier(int x) {
+  return (const int)x;  // expect-warning {{qualifier on type is ignored}}
+}
+
+int old_and_new_style(int a)  // expect-warning {{function declaration with both new- and old-style parameter declarations; ignoring old-style}}
+  int a;
+{
+  return a;
+}
+
+`a function_type_params<`b><`a>(`a x) {  // expect-warning {{bad type params, ignoring}}
+  return x;
+}
+
+int variable_type_params<`a>;  // expect-warning {{bad type params, ignoring}}
+
+signed signed int two_signed;  // expect-warning {{sign specifier may appear only once within a type specifier}}
+
+unsigned unsigned int two_unsigned;  // expect-warning {{sign specifier may appear only once within a type specifier}}
+
+short short int two_short;  // expect-warning {{too many occurrences of short in specifiers}}
+
+_Complex _Complex double two_complex;  // expect-warning {{too many occurrences of _Complex or __complex__ in specifiers}}
+
+long long long three_long;  // expect-warning {{too many occurrences of long in specifiers}}
+
+const no_type = 3;  // expect-warning {{missing type within specifier}}
+
+inline int inline_variable;  // expect-warning {{inline qualifier on non-function definition}}

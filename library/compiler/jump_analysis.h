@@ -38,13 +38,13 @@ namespace JumpAnalysis {
   // succ_tables: used by flow-analysis to determine successor of a jump.
   //     NULL in the range of a succ_table means destination is end of function
   struct Jump_Anal_Result {
-    table_t<fndecl_t, table_t<stmt_t, intptr_t> > pop_tables;
+    table_t<fndecl_t, table_t<stmt_t, int> > pop_tables;
     table_t<fndecl_t, table_t<stmt_t, stmt_opt_t> > succ_tables;
-    table_t<fndecl_t, table_t<stmt_t, intptr_t> > pat_pop_tables;
+    table_t<fndecl_t, table_t<stmt_t, int> > pat_pop_tables;
   };
   typedef struct Jump_Anal_Result @jump_anal_res_t;
 
-  jump_anal_res_t jump_analysis(list_t<decl_t, `H>);
+  jump_anal_res_t jump_analysis(Session::session_t, list_t<decl_t, `H>);
 }  // namespace JumpAnalysis
 
 #endif

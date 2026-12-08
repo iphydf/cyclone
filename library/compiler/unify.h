@@ -23,15 +23,16 @@
 
 namespace Unify {
   // explain_failure() explains why unify failed and at what particular types.
-  // Output goes to stderr.
-  void explain_failure();
+  // The explanation is a note of the last diagnostic.
+  void explain_failure(Session::session_t);
   bool unify_kindbound(Absyn::kindbound_t, Absyn::kindbound_t);
-  bool unify(Absyn::type_t, Absyn::type_t);
-  bool unify_c(Absyn::type_t, Absyn::type_t, bool(@f)(`env, Absyn::type_t, Absyn::type_t),
+  bool unify(Session::session_t sess, Absyn::type_t, Absyn::type_t);
+  bool unify_c(Session::session_t sess, Absyn::type_t, Absyn::type_t,
+               bool(@f)(`env, Absyn::type_t, Absyn::type_t),
 	     `env);
-  bool unify_and_constrain(Absyn::seg_t, Absyn::type_t, Absyn::type_t);
+  bool unify_and_constrain(Session::session_t, Absyn::seg_t, Absyn::type_t, Absyn::type_t);
   // only here for Tcutil -- still fleshing out interface
-  void occurs(Absyn::type_t evar, region_t<`r> r, List::list_t<Absyn::tvar_t,`r> env,
-              Absyn::type_t t);
+  void occurs(Session::session_t sess, Absyn::type_t evar, region_t<`r> r,
+              List::list_t<Absyn::tvar_t,`r> env, Absyn::type_t t);
 }  // namespace Unify
 #endif

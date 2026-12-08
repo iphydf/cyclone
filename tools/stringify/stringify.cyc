@@ -44,12 +44,13 @@ FILE *outf               = NULL;
 void stringify(const char ?varname, FILE @f) {
   if (!outf)
     outf = stdout;
+  FILE @out = (FILE @)outf;
   if (output_style == CYCLONE_OUTPUT)
-    fprintf(outf, "const char ?%s =\n\"", varname);
+    fprintf(out, "const char ?%s =\n\"", varname);
   else if (output_style == C_OUTPUT)
-    fprintf(outf, "const char %s[] =\n\"", varname);
+    fprintf(out, "const char %s[] =\n\"", varname);
   else if (output_style == MACRO_OUTPUT)
-    fprintf(outf, "#define %s \\\n\"", varname);
+    fprintf(out, "#define %s \\\n\"", varname);
   else {
     fprintf(stderr, "stringify: internal error (unexpected output type)\n");
     exit(1);
@@ -59,48 +60,48 @@ void stringify(const char ?varname, FILE @f) {
     switch (c) {
       case '\n':
         if (output_style == MACRO_OUTPUT)
-          fprintf(outf, "\\n\"\\\n\"");
+          fprintf(out, "\\n\"\\\n\"");
         else
-          fprintf(outf, "\\n\"\n\"");
+          fprintf(out, "\\n\"\n\"");
         break;
       case '\a':
-        fprintf(outf, "\\a");
+        fprintf(out, "\\a");
         break;
       case '\b':
-        fprintf(outf, "\\b");
+        fprintf(out, "\\b");
         break;
       case '\f':
-        fprintf(outf, "\\f");
+        fprintf(out, "\\f");
         break;
       case '\r':
-        fprintf(outf, "\\r");
+        fprintf(out, "\\r");
         break;
       case '\t':
-        fprintf(outf, "\\t");
+        fprintf(out, "\\t");
         break;
       case '\v':
-        fprintf(outf, "\\v");
+        fprintf(out, "\\v");
         break;
       case '"':
-        fprintf(outf, "\\\"");
+        fprintf(out, "\\\"");
         break;
       case '\\':
-        fprintf(outf, "\\\\");
+        fprintf(out, "\\\\");
         break;
       default:
         if (isprint(c))
-          fprintf(outf, "%c", c);
+          fprintf(out, "%c", c);
         else
           /* Must always use 3 digits in case next char is a digit */
-          fprintf(outf, "\\%.3o", (unsigned char)c);
+          fprintf(out, "\\%.3o", (unsigned char)c);
     }
   }
-  fprintf(outf, "\"\n");
+  fprintf(out, "\"\n");
   if (output_style != MACRO_OUTPUT)
-    fprintf(outf, ";\n");
+    fprintf(out, ";\n");
 }
 void stringify_file(const char ?varname,const char ?filename) {
-  let f = fopen(filename, "r");
+  let f = fopen((const char @)filename, "r");
   if (!f) {
     fprintf(stderr, "Cannot open file %s\n", filename);
     fflush(stderr);
@@ -151,7 +152,7 @@ int main(int argc, char ??argv) {
         usage();
       if (outf)
         usage();
-      outf = fopen(argv[i], "w");
+      outf = fopen((const char @)argv[i], "w");
       if (!outf) {
         fprintf(stderr, "Cannot open file %s\n", argv[i]);
         exit(1);

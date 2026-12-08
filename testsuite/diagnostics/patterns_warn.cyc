@@ -1,0 +1,43 @@
+// Patterns and statements (`tcpat.cyc`, `tcstmt.cyc`), warnings.
+struct S { int x; int y; };
+@tagged union TU { int i; int j; };
+enum E { K1, K2 };
+datatype D { A(int), B };
+
+void dots_in_struct(struct S @x) {
+  let &S{.x = a, .y = b, ...} = x;  // expect-warning {{unnecessary ... in struct pattern}}
+}
+
+void dots_in_tuple() {
+  let &$(c, d, ...) = new $(1, 2);  // expect-warning {{unnecessary ... in tuple pattern}}
+}
+
+void dots_in_datatype_field(datatype D @x) {
+  switch (x) {
+  case &A(a, ...): break;  // expect-warning {{unnecessary ... in datatype field pattern}}
+  default: break;
+  }
+}
+
+void dots_in_union(@tagged union TU @x) {
+  switch (x) {
+  case &TU{.i = 1, ...}: break;  // expect-warning {{`...' pattern not allowed in union pattern}}
+  default: break;
+  }
+}
+
+void variable_called_false() {
+  let false = 3;  // expect-warning {{you probably do not want to use false as a local variable}}
+}
+
+void let_misses_null(struct S *x) {
+  let &S{.x = a, .y = b} = x;  // expect-warning {{pattern not exhaustive.}}
+}
+
+void let_misses_enum_tag(enum E e) {
+  let K1 = e;  // expect-warning {{pattern not exhaustive.}}
+}
+
+int return_without_value() {
+  return;  // expect-warning {{should return a value of type int}}
+}

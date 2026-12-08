@@ -81,7 +81,7 @@ static int cmp(T x, T y) {
   else
     return XP_cmp(x->ndigits, x->digits, y->digits);
 }
-T AP_new(long int n) { return set(mk(sizeof(long int)), n); }
+T AP_new(long int n) { return set(mk((int)sizeof(long int)), n); }
 T AP_neg(T x) {
   T z;
   assert(x);
@@ -218,29 +218,29 @@ int AP_cmp(T x, T y) {
     return cmp(y, x);
 }
 T AP_addi(T x, long int y) {
-  T t = mk(sizeof(unsigned long) / sizeof(XPDIGIT_T));
+  T t = mk((int)(sizeof(unsigned long) / sizeof(XPDIGIT_T)));
   return AP_add(x, set(t, y));
 }
 T AP_subi(T x, long int y) {
-  T t = mk(sizeof(unsigned long) / sizeof(XPDIGIT_T));
+  T t = mk((int)(sizeof(unsigned long) / sizeof(XPDIGIT_T)));
   return AP_sub(x, set(t, y));
 }
 T AP_muli(T x, long int y) {
-  T t = mk(sizeof(unsigned long) / sizeof(XPDIGIT_T));
+  T t = mk((int)(sizeof(unsigned long) / sizeof(XPDIGIT_T)));
   return AP_mul(x, set(t, y));
 }
 T AP_divi(T x, long int y) {
-  T t = mk(sizeof(unsigned long) / sizeof(XPDIGIT_T));
+  T t = mk((int)(sizeof(unsigned long) / sizeof(XPDIGIT_T)));
   return AP_div(x, set(t, y));
 }
 int AP_cmpi(T x, long int y) {
-  T t = mk(sizeof(unsigned long) / sizeof(XPDIGIT_T));
+  T t = mk((int)(sizeof(unsigned long) / sizeof(XPDIGIT_T)));
   return AP_cmp(x, set(t, y));
 }
 long int AP_modi(T x, long int y) {
   long int rem;
   T r;
-  T t = mk(sizeof(unsigned long) / sizeof(XPDIGIT_T));
+  T t = mk((int)(sizeof(unsigned long) / sizeof(XPDIGIT_T)));
   r   = AP_mod(x, set(t, y));
   rem = XP_toint(r->ndigits, r->digits);
   return rem;
@@ -303,7 +303,7 @@ T AP_xor(T x, T y) {
   return z;
 }
 T AP_fromint(long int x) {
-  T t = mk(sizeof(unsigned long) / sizeof(XPDIGIT_T));
+  T t = mk((int)(sizeof(unsigned long) / sizeof(XPDIGIT_T)));
   return set(t, x);
 }
 long int AP_toint(T x) {

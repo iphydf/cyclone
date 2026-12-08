@@ -494,10 +494,10 @@ unsigned int arith_decode_target( totl )
 int totl;
 {
     int target;
-    target = arithmetic_decode_target( totl );
+    target = (int)arithmetic_decode_target( totl );
     if (debugLevel > 1)
         fprintf( stderr, "target = %d, totl = %d\n", target, totl );
-    return( arithmetic_decode_target( totl ));
+    return( (unsigned)arithmetic_decode_target( totl ));
 }
 
 void arith_decode( lbnd, hbnd, totl )

@@ -1,0 +1,87 @@
+// Check insertion and assertion checking (`insert_checks.cyc`, `vcgen.cyc`).
+
+int null_deref() {
+  int *p = 0;
+  return *p;  // expect-error {{NULL pointer check will definitely fail}}
+}
+
+int subscript(tag_t<`n> n, int *{valueof(`n)} p, int i) {
+  return p[i];  // expect-error {{cannot determine subscript is in bounds (((__size_t)_i1 U< valueof(`n) || (__size_t)_i1 U< numelts(_p2)))}}
+}
+
+int ?`r to_fat(tag_t<`n> n, int *{valueof(`n)}`r p) {
+  return p;  // expect-error {{cannot perform coercion: numelts is statically unknown}}
+}
+
+int *{valueof(`n)}`r to_thin(tag_t<`n> n, int ?`r p) {
+  return p;  // expect-error {{cannot perform coercion: numelts is statically unknown}}
+}
+
+void invariant_at_entry(int n) {
+  int i = n;
+  while (@assert(i >= 0) && i < n)  // expect-error {{cannot prove loop invariant 0x0 S<= _n1 from {n == _n1 && i == _n1}}
+    i++;
+}
+
+void invariant_after_body(int n) {
+  int i = 0;
+  while (@assert(i <= 0) && i < n)  // expect-error {{cannot prove loop invariant (_i1+0x1) S<= 0x0 from {n == _n2 && i == (_i1+0x1)}}
+    i++;
+}
+
+int positive(int x) @requires(x > 0);
+int precondition(int y) {
+  return positive(y);  // expect-error {{current assertion: {y == _y1 && #Mem == _#Mem2 && #Pre_Mem == _#Mem2}&& true does not satisfy the pre-condition of the function: 0x0 S< _y1}}
+}
+
+void static_assert(int x) {
+  @assert(x > 0);  // expect-error {{cannot prove @assert(0x0 S< _x1) from {x == _x1}}
+}
+
+void assert_false(int x) {
+  if (x > 0)
+    @assert_false(x > 0);  // expect-error {{proved @assert_false({x == _x1 && #Mem == _#Mem2 && #Pre_Mem == _#Mem2}&& 0x0 S< _x1)}}
+}
+
+void label_assert(int x) {
+ L: @assert(x > 0);  // expect-error {{can not prove @assert({x == _x1 && #Mem == _#Mem2 && #Pre_Mem == _#Mem2}&& 0x0 S< _x1)}}
+  x = x - 1;
+}
+
+void goto_assert(int x) {
+  if (x > 3) {
+   L: @assert(x > 0);
+    return;
+  }
+  goto L;  // expect-error {{cannot prove @assert(0x0 S< _x1) from {x == _x1 && #Mem == _#Mem2 && #Pre_Mem == _#Mem2}&& _x1 S<= 0x3}}
+}
+
+int ensures_fails(int x)
+  @ensures(return_value > 0)  // expect-error {{cannot prove the @ensures clause 0x0 S< _x1 from {return_value == _x1 && x == _x1}}
+{
+  return x;
+}
+
+@extensible datatype exn { Oops };
+int throws_fails(int x)
+  @throws(x > 0)  // expect-error {{cannot prove the @throws clause 0x0 S< _x1 from {x == _x1 && #Exn == Alloc(1,1,0x1,_X2)}}
+{
+  if (x < 5)
+    throw new Oops;
+  return x;
+}
+
+typedef @subset(int x | x >= 0) nonneg_t;
+
+nonneg_t subset_fails(int y) {
+  nonneg_t z = (nonneg_t)y;  // expect-error {{cannot prove that @subset predicate 0x0 S<= _y1 holds from {y == _y1 && z == _z2}}
+  return z;
+}
+
+nonneg_t subset_holds(int y) {
+  if (y > 5) {
+    nonneg_t z = (nonneg_t)y;
+    return z;
+  }
+  return 0;
+}

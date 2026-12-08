@@ -1,4 +1,5 @@
-load("//cyclone:build_defs.bzl", "cyc_library", "cyclex")
+load("//cyclone:build_defs.bzl", "BUILDLIB_COPTS", "cyc_library", "cyclex")
+load("//cyclone/library/std/libc:libc.bzl", "libc_cyc")
 
 exports_files(
     srcs = [
@@ -8,9 +9,11 @@ exports_files(
     visibility = ["//cyclone/stage1:__subpackages__"],
 )
 
+libc_cyc(name = "libc_cyc")
+
 filegroup(
     name = "sources",
-    srcs = glob(["*.cyc"]),
+    srcs = glob(["*.cyc"]) + [":libc_cyc"],
     visibility = ["//visibility:public"],
 )
 
@@ -31,7 +34,6 @@ genrule(
         " ".join(["$(execpath %s)" % hdr for hdr in glob(["*.h"])]),
         "> $@",
     ]),
-    tags = ["no-cross"],
     toolchains = ["@rules_cc//cc:current_cc_toolchain"],
     tools = ["//cyclone/tools/cycdoc"],
 )
@@ -50,7 +52,7 @@ cyc_library(
         "//cyclone/library/std/libc",
     ],
     hdrs = [":headers"],
-    copts = ["-D_POSIX_C_SOURCE=200809L"],
+    copts = BUILDLIB_COPTS,
     csrcs = [
         "boot_cstubs.c",
         "//cyclone/library/std/libc",

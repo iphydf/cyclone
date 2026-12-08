@@ -19,6 +19,8 @@
 #ifndef _XARRAY_H_
 #define _XARRAY_H_
 
+#include "core.h"
+
 // Re-sizing arrays.  Ported with some modification by Dan from xarray.ml,
 // which was written by Steve
 
@@ -30,25 +32,25 @@ namespace Xarray {
   /*** Defines namespace Xarray, which implements a datatype of
        extensible arrays. */
 
-  struct Xarray<`a::B> {
+  struct Xarray<`a::P> {
     `a ?`U elmts;
-    int num_elmts;
+    size_t num_elmts;
   };
 
   typedef struct Xarray<`a> @`r xarray_t<`a,`r>;
   /** An [xarray_t] is an extensible array. */
-  extern int length(xarray_t<`a>);
+  extern size_t length(xarray_t<`a>);
   /** [length(a)] returns the length of extensible array [a]. */
-  extern `a get(xarray_t<`a>, int);
+  extern `a get(xarray_t<`a>, size_t);
   /** [get(a,n)] returns the [n]th element of [a], or throws
       [Invalid_argument] if [n] is out of range. */
-  extern void set(xarray_t<`a>, int, `a);
+  extern void set(xarray_t<`a>, size_t, `a);
   /** [set(a,n,v)] sets the [n]th element of [a] to [v], or throws
       [Invalid_argument] if [n] is out of range. */
-  extern xarray_t<`a> create(int, `a);
+  extern xarray_t<`a> create(size_t, `a);
   /** [create(n,v)] returns a new extensible array with starting size [n]
       and default value [v]. */
-  extern xarray_t<`a,`r> rcreate(region_t<`r>, int, `a);
+  extern xarray_t<`a,`r> rcreate(region_t<`r>, size_t, `a);
   /** [rcreate(r,n,v)] returns a new extensible array with starting size [n]
       and default value [v] in region [r]. */
   extern xarray_t<`a> create_empty();
@@ -57,16 +59,16 @@ namespace Xarray {
   extern xarray_t<`a,`r> rcreate_empty(region_t<`r>);
   /** [rcreate_empty(r)] returns a new extensible array with starting
       size 0 in region [r]. */
-  extern xarray_t<`a> singleton(int, `a);
+  extern xarray_t<`a> singleton(size_t, `a);
   /** [singleton(n,v)] returns a new extensible array with a single
       element [v]. */
-  extern xarray_t<`a,`r> rsingleton(region_t<`r>, int, `a);
+  extern xarray_t<`a,`r> rsingleton(region_t<`r>, size_t, `a);
   /** [rsingleton(r,n,v)] returns a new extensible array with a single
       element [v] in region [r]. */
   extern void add(xarray_t<`a>, `a);
   /** [add(a,v)] makes the extensible array larger by adding [v] to
       the end. */
-  extern int add_ind(xarray_t<`a>, `a);
+  extern size_t add_ind(xarray_t<`a>, `a);
   /** [add_ind(a,v)] makes [a] larger by adding [v] to the end, and
       returns [v]. */
   extern `a ? to_array(xarray_t<`a>);
@@ -121,9 +123,9 @@ extern xarray_t<`b,`r> rmap_c(region_t<`r>, `b f(`c,`a), `c, xarray_t<`a>);
 extern void reuse(xarray_t<`a> xarr);
 /** [reuse(a)] sets the number of elements of [a] to zero, but
     does not free the underlying array. */
-extern void delete (xarray_t<`a> xarr, int num);
+extern void delete (xarray_t<`a> xarr, size_t num);
 /** [delete(a,n)] deletes the last [n] elements of [a]. */
-extern void remove(xarray_t<`a> xarr, int i);
+extern void remove(xarray_t<`a> xarr, size_t i);
 /** [remove(a,i)] removes the element at position [i] from [a];
     elements at positions greater than [i] are moved down one position. */
 

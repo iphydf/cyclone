@@ -23,12 +23,6 @@
 
 namespace Fn;
 
-struct Function<`arg,`res,`bd> {
-  <`env::B> : regions(`env) <= `bd
-  `res(@`H f)(`env,`arg);
-  `env env;
-};
-
 fn_t<`arg,`res,`bd> make_fn(`res(@`H f)(`env,`arg), `env x : regions(`env) <= `bd) {
   return new Function(f, x);
 }

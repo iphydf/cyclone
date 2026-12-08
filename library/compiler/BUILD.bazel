@@ -1,5 +1,5 @@
-load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
-load("//cyclone:build_defs.bzl", "MACHINE", "cyc_library", "cyclex", "cycyacc", "errorgen")
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("//cyclone:build_defs.bzl", "cyc_library", "cyclex", "cycyacc", "errorgen")
 
 exports_files(
     srcs = [
@@ -20,7 +20,6 @@ filegroup(
         ],
         exclude = [
             "*.err.cyc",
-            "bansheeif_stub.cyc",
             "rgnorder.cyc",
         ],
     ),
@@ -33,26 +32,10 @@ filegroup(
     visibility = ["//cyclone/stage1/library/compiler:__pkg__"],
 )
 
-cc_binary(
-    name = "make-config",
-    srcs = ["make-config.c"],
-)
-
-genrule(
-    name = "gen_config",
-    outs = ["config.c"],
-    cmd = "$(execpath :make-config) > $@",
-    tools = [":make-config"],
-)
-
 cc_library(
     name = "config",
     srcs = ["config.c"],
-    copts = [
-        "-Werror",
-        MACHINE,
-    ],
-    linkopts = [MACHINE],
+    copts = ["-Werror"],
     visibility = ["//visibility:public"],
 )
 
@@ -85,7 +68,6 @@ cyc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":config",
-        "//cyclone/library/compiler/inference",
         "//cyclone/library/std",
     ],
 )

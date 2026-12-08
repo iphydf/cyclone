@@ -1,0 +1,14 @@
+# 1 "flow.cyc"
+// `q` steps through the array, so `p` has to be fat to keep its length.
+static int sum(int *p, int n) {
+  int *q = p;
+  int s  = 0;
+  for (int i = 0; i < n; i++, q++)
+    s += *q;
+  return s;
+}
+
+int main(void) {
+  int a[3] = {1, 2, 3};
+  return sum(a, 3) == 6 ? 0 : 1;
+}

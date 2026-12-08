@@ -179,12 +179,10 @@ static Hashtable::table_t<`a, `b, `H> init_table(Hashtable::table_opt_t<`a, `b, 
   return *tbl;
 }
 
-static int hash_intptr(intptr_t i) { return (int)i; }
-
 // a newline followed by i blanks
 string_t nlblanks(int i) {
-  static table_opt_t<intptr_t, stringptr_t> bhashtbl = NULL;
-  let t                                          = init_table(&bhashtbl, intptrcmp, hash_intptr);
+  static table_opt_t<int, stringptr_t> bhashtbl = NULL;
+  let t                                         = init_table(&bhashtbl, intcmp, identity);
 
   if (i < 0)
     throw new Failure("nlblanks");
@@ -228,7 +226,7 @@ static out_t text_doc_f($(int, string_t<`H>) @clo, ppstate_t st) {
 }
 
 static doc_t text_doc(string_t<`H> s) {
-  int slen = strlen(s);
+  int slen = (int)strlen(s);
 
   return new Doc(slen, infinity, make_fn(text_doc_f, new $(slen, s)));
 }
@@ -300,7 +298,7 @@ static out_t hyperlink_f($(int, string_t<`H>, string_t<`H>) @clo, ppstate_t st) 
 }
 
 doc_t hyperlink(string_t<`H> shrt, string_t<`H> full) {
-  int slen = strlen(shrt);
+  int slen = (int)strlen(shrt);
 
   return new Doc(slen, infinity, make_fn(hyperlink_f, new $(slen, shrt, full)));
 }
@@ -367,8 +365,8 @@ static doc_t concat(doc_t d1, doc_t d2) {
 doc_t cat(... doc_t l) {
   let d = nil_doc();
 
-  for (int i = numelts(l) - 1; i >= 0; i--)
-    d = concat(l[i], d);
+  for (size_t i = numelts(l); i > 0; i--)
+    d = concat(l[i - 1], d);
   return d;
 }
 
@@ -438,8 +436,8 @@ cats_arr_f (doc_t ?`H @docs_ptr, ppstate_t st)
   list_t<out_t> os = NULL;
   doc_t ? docs     = *docs_ptr;
 
-  int sz = numelts(docs);
-  for (int i = 0; i < sz; ++i) {
+  size_t sz = numelts(docs);
+  for (size_t i = 0; i < sz; ++i) {
     doc_t d = docs[i];
     assert(d != nil_doc_opt);
     out_t o = apply(d->f, st);

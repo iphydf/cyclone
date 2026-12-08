@@ -1,0 +1,27 @@
+// Attributes and kinds that the parser rejects.
+
+int unknown_attribute __attribute__((bogus));  // expect-error {{unrecognized attribute}}
+
+int regparm_string(int) __attribute__((regparm("x")));  // expect-error {{expecting integer constant}}
+
+int section_number __attribute__((section(3)));  // expect-error {{expecting string constant}}
+
+int regparm_range(int) __attribute__((regparm(7)));  // expect-error {{regparm requires value between 0 and 3}}
+
+int unknown_unary __attribute__((bogus(1)));  // expect-error {{unrecognized attribute}} expect-error {{unrecognized attribute}}
+
+int unknown_binary(char ?, int) __attribute__((bogus(1, 2)));  // expect-error {{unrecognized attribute}} expect-error {{unrecognized attribute}}
+
+int unknown_ternary(char ?, int) __attribute__((bogus(read_only, 1, 2)));  // expect-error {{unrecognized attribute}}
+
+int format_type(const char ?, ...) __attribute__((format(bogus, 1, 2)));  // expect-error {{unrecognized format type}}
+
+int access_type(char ?, int) __attribute__((access(read_only, 1, 2)));  // expect-error {{unrecognized access type}}
+
+int format_number(char ?, int) __attribute__((format(1, 2, 3)));  // expect-error {{expecting string constant}} expect-error {{unrecognized attribute}} expect-error {{unrecognized attribute}}
+
+void kind_letter(`a::Z x);  // expect-error {{bad kind: Z strlen=1}}
+
+void kind_long(`a::ZZZ x);  // expect-error {{bad kind: ZZZ strlen=3}}
+
+void kind_pair(`a::XY x);  // expect-error {{bad kind: XY strlen=2}}

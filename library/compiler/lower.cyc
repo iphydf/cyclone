@@ -26,6 +26,7 @@
 // order to be left-to-right.)
 
 #include "lower.h"
+#include "session.h"
 
 #include "absyn.h"
 #include "absynpp.h"
@@ -126,8 +127,7 @@ static void set_prev_stmts(env_t env, list_t<stmt_t, `H> ss) { env->stmts = ss; 
 
 // Generate a fresh label
 static var_t new_label(Toc::toc_context_t ctxt, env_t env) {
-  static unsigned int counter = 0;
-  unsigned c                  = counter++;
+  unsigned c = ctxt->lower_labels++;
 
   return new (string_t) aprintf("_TL%X", c);
 }
@@ -193,7 +193,8 @@ LOOP:
         break;
     }
     if (!ism)
-      Warn::warn(e->loc, "expression missing type: %s", Absynpp::exp2string(e));
+      Warn::warning(ctxt->sess->diag, Warn::WInternal, e->loc, "expression missing type: %s",
+                    Absynpp::exp2string(e));
     t = typeof_type(e);
   } else
     t = (type_t)e->topt;
@@ -490,7 +491,7 @@ static exp_t lower_rhs_inner(Toc::toc_context_t ctxt, env_t env, bool effect_onl
                              exp_t e) {
   exp_t res;
 
-  if (e->topt != NULL && Unify::unify(e->topt, void_type))
+  if (e->topt != NULL && Unify::unify(ctxt->sess, e->topt, void_type))
     effect_only = true;
   switch (e->r) {
     case &Const_e(_):
@@ -806,9 +807,10 @@ static exp_t lower_lhs(Toc::toc_context_t ctxt, env_t env, exp_t e) {
       return deref_exp(lower_rhs(ctxt, env, false, false, e1), e->loc);
     case &Cast_e(t, e1, ...):
       // warn when we have a silly cast...
-      if (e1->topt == NULL || !Unify::unify(t, (type_t)e1->topt))
-        Warn::warn(e->loc, "cast on lhs %s : %s --> %s\n", Absynpp::exp2string(e1),
-                   Absynpp::typ2string((type_t)e1->topt), Absynpp::typ2string(t));
+      if (e1->topt == NULL || !Unify::unify(ctxt->sess, t, (type_t)e1->topt))
+        Warn::warning(ctxt->sess->diag, Warn::WInternal, e->loc, "cast on lhs %s : %s --> %s\n",
+                      Absynpp::exp2string(e1), Absynpp::typ2string((type_t)e1->topt),
+                      Absynpp::typ2string(t));
       return lower_lhs(ctxt, env, e1);
     default:
       Warn::impos("lower_lhs applied to %s\n", Absynpp::exp2string(e));

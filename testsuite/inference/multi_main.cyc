@@ -1,0 +1,8 @@
+// Only this file passes an array to `sum`, and only the other one steps
+// through it. Both have to make the parameter fat.
+#include "multi.h"
+
+int main(void) {
+  int a[3] = {1, 2, 3};
+  return sum(a, 3) == 6 ? 0 : 1;
+}

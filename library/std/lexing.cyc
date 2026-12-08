@@ -33,6 +33,7 @@
 
 #include "lexing.h"
 #include "string.h"
+#include <limits.h>
 using Core;
 namespace Lexing;
 
@@ -41,34 +42,6 @@ namespace Lexing;
 #define AUX_SIZE 4096
 
 datatype exn{Error(string_t)};
-struct lexbuf<`a::B> {  // use `a for state that refill_buff might need
-  void(@refill_buff)(struct lexbuf<`a> @);
-  `a refill_state;
-
-  mstring_t lex_buffer;
-  int lex_buffer_len;
-  int lex_abs_pos;
-  int lex_start_pos;
-  int lex_curr_pos;
-  int lex_last_pos;
-  int lex_last_action;
-  bool lex_eof_reached;
-};
-
-struct function_lexbuf_state<`b> {
-  // instantiation for using function to read
-  int(@read_fun)(mstring_t, int,`b);
-  `b read_fun_state;
-};
-
-struct lex_tables {
-  // for space this should probably be shorts, but who cares
-  int ? lex_base;
-  int ? lex_backtrk;
-  int ? lex_default;
-  int ? lex_trans;
-  int ? lex_check;
-};
 
 static char aux_buffer_v[1] @zeroterm = {'\0'};
 static char ? aux_buffer = aux_buffer_v;
@@ -76,7 +49,7 @@ static char ? aux_buffer = aux_buffer_v;
 void lex_refill(Lexbuf<Function_lexbuf_state> lexbuf) {
   if (numelts(aux_buffer) == 1)
     aux_buffer = new_string(AUX_SIZE + 1);
-  int read = lexbuf->refill_state->read_fun(aux_buffer, numelts(aux_buffer) - 1,
+  int read = lexbuf->refill_state->read_fun(aux_buffer, (int)numelts(aux_buffer) - 1,
                                             lexbuf->refill_state->read_fun_state);
   int n = read > 0 ? read : (lexbuf->lex_eof_reached = true, 0);
   if (lexbuf->lex_start_pos < n) {
@@ -120,11 +93,14 @@ Lexbuf<Function_lexbuf_state<FILE @`r>> from_file(FILE @`r f) {
 
 static void set_eof(Lexbuf lbuf) { lbuf->lex_eof_reached = true; }
 
-Lexbuf<intptr_t> from_string(mstring_t s) {
+Lexbuf<int> from_string(mstring_t s) {
+  // The positions in a lexbuf are ints.
+  if (numelts(s) > INT_MAX)
+    throw new Core::Invalid_argument("Lexing::from_string");
   return new lexbuf(set_eof,
                     0,          // ignored but can't instantiate with void
                     strdup(s),  // copy to keep lexer shielded from updates
-                    numelts(s), 0, 0, 0, 0, 0, true);
+                    (int)numelts(s), 0, 0, 0, 0, 0, true);
 }
 
 mstring_t<`r> rlexeme(region_t<`r> r, Lexbuf lbuf) {

@@ -162,10 +162,6 @@
 
 #define	LARGS(a)	()	/* Relay on include files for libary func defs. */
 
-#ifndef SIG_TYPE
-#	define	SIG_TYPE	__sighandler_t
-#endif
-
 
 extern "C" void* memset(void*,int,size_t);
 #undef memcpy
@@ -695,11 +691,11 @@ REG2 mstring_t < `H > ? argv;
 
   fgnd_flag = (signal (SIGINT, SIG_IGN) != SIG_IGN);
   if (fgnd_flag)
-    signal (SIGINT, (SIG_TYPE) abort_compress);
+    signal (SIGINT, abort_compress);
 
-  signal (SIGTERM, (SIG_TYPE) abort_compress);
-#ifndef DOS
-  signal (SIGHUP, (SIG_TYPE) abort_compress);
+  signal (SIGTERM, abort_compress);
+#if !defined(DOS) && !defined(_WIN32)
+  signal (SIGHUP, abort_compress);
 #endif
 
 #ifdef COMPATIBLE
@@ -1007,8 +1003,8 @@ comprexx (fileptr)
 
 	      if (infstat.st_nlink > 1 && (!force))
 		{
-		  fprintf (stderr, "%s has %d other links: unchanged\n",
-			   tempname, infstat.st_nlink - 1);
+		  fprintf (stderr, "%s has %lu other links: unchanged\n",
+			   tempname, (unsigned long)(infstat.st_nlink - 1));
 		  exit_code = 1;
 		  return;
 		}
@@ -1034,7 +1030,7 @@ comprexx (fileptr)
 
 	  if (stat (ofname, &statbuf) == 0)
 	    {
-	      if ((s = strlen (ofname)) > 8)
+	      if ((s = (int)strlen (ofname)) > 8)
 		{
 		  c = ofname[s - 1];
 		  ofname[s - 1] = '\0';
@@ -1119,7 +1115,7 @@ comprexx (fileptr)
 	      return;
 	    }
 
-	  if ((s = strlen (ofname)) > 8)
+	  if ((s = (int)strlen (ofname)) > 8)
 	    {
 	      if (fstat (fdout, &statbuf))
 		{
@@ -1245,7 +1241,7 @@ comprexx (fileptr)
 		  perror (ofname);
 		  exit_code = 1;
 		}
-#ifndef	DOS
+#if !defined(DOS) && !defined(_WIN32)
 	      chown (ofname, infstat.st_uid, infstat.st_gid);	/* Copy ownership */
 #endif
 #endif
@@ -1399,7 +1395,7 @@ int fdout;
 
   clear_htab ();
 
-  while ((rsize = read (fdin, inbuf, IBUFSIZ)) > 0)
+  while ((rsize = (int)read (fdin, inbuf, IBUFSIZ)) > 0)
     {
       if (bytes_in == 0)
 	{
@@ -1489,7 +1485,7 @@ int fdout;
 	    if ((code_int) i > extcode - free_ent)
 	      i = (int) (extcode - free_ent);
 	    if (i > ((sizeof (outbuf) - 32) * 8 - outbits) / n_bits)
-	      i = ((sizeof (outbuf) - 32) * 8 - outbits) / n_bits;
+	      i = (int)(((sizeof (outbuf) - 32) * 8 - outbits) / n_bits);
 
 	    if (!stcode && (long) i > checkpoint - bytes_in)
 	      i = (int) (checkpoint - bytes_in);
@@ -1649,7 +1645,7 @@ int fdout;
   bytes_out = 0;
   insize = 0;
 
-  while (insize < 3 && (rsize = read (fdin, inbuf + insize, IBUFSIZ)) > 0)
+  while (insize < 3 && (rsize = (int)read (fdin, inbuf + insize, IBUFSIZ)) > 0)
     insize += rsize;
 
   if (insize < 3 || inbuf[0] != MAGIC_1 || inbuf[1] != MAGIC_2)
@@ -1715,7 +1711,7 @@ int fdout;
 
       if (insize < sizeof (inbuf) - IBUFSIZ)
 	{
-	  if ((rsize = read (fdin, inbuf + insize, IBUFSIZ)) < 0)
+	  if ((rsize = (int)read (fdin, inbuf + insize, IBUFSIZ)) < 0)
 	    read_error ();
 
 	  insize += rsize;

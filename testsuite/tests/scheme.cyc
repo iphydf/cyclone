@@ -345,7 +345,7 @@ static object_t<next_rgn<`r>>
     return new_v;
   case &Vector_v(*f,vs):
     if (*f != NULL) return *f;
-    unsigned n = numelts(vs);
+    size_t n = numelts(vs);
     let new_vs = rnew(r2) {for i < n : NULL};
     let new_v = rnew(r2) Vector_v(NULL,new_vs);
     for (unsigned i = 0; i < n; i++)
@@ -359,7 +359,7 @@ static env_t<next_rgn<`r>> copy_env(region_t<next_rgn<`r>> r2, env_t<`r> env;
                                     {`r,next_rgn<`r>}) {
   if (env == NULL) return NULL;
   if (env->forward != NULL) return env->forward;
-  unsigned n = numelts(env->values);
+  size_t n = numelts(env->values);
   let new_values = rnew(r2) {for i < n : NULL};
   let new_env = rnew(r2) Env{NULL,NULL,new_values};
   env->forward = new_env;
@@ -529,7 +529,7 @@ static object_t<`r> setcdr(region_t<`r> r, object_t<`r>?`r p) {
 // + primop (sums all arguments)
 static object_t<`r> plus(region_t<`r> r, object_t<`r>?`r p) {
   int sum = 0;
-  unsigned n = numelts(p);
+  size_t n = numelts(p);
   for (unsigned i = 0; i < numelts(p); i++)
     switch (p[i]) {
     case &Int_v(x): sum += x; break;
@@ -549,7 +549,7 @@ static object_t<`r> minus(region_t<`r> r, object_t<`r>?`r p) {
 // * primop
 object_t<`r> times(region_t<`r> r, object_t<`r>?`r p) {
   int prod = 1;
-  unsigned n = numelts(p);
+  size_t n = numelts(p);
   for (unsigned i = 0; i < numelts(p); i++)
     switch (p[i]) {
     case &Int_v(x): prod *= x; break;
@@ -579,7 +579,7 @@ static struct Prim primop_table[] = {
 // constructs the initial run-time environment which has a binding
 // for each of the primops.
 static env_t<`r> initial_env(region_t<`r> r) {
-  int x = numelts(primop_table);
+  size_t x = numelts(primop_table);
   object_t<`r>?`r primops = rnew(r) {for i < x : NULL};
   for (unsigned i = 0; i < numelts(primop_table); i++) {
     primops[i] = rnew(r) Primop_v((primop_table[i].primop)<>);
@@ -591,7 +591,7 @@ static env_t<`r> initial_env(region_t<`r> r) {
 // name of the primop to the write offset in the top-level environment.
 static list_t<const char?`H?`H@`r,`r> initial_static_env(region_t<`r> r) {
   // needs to sync up with primops above!
-  int bd = numelts(primop_table);
+  size_t bd = numelts(primop_table);
   let vars = new {for i < bd : primop_table[i].id};
   return rnew(r) List(rnew(r) vars,NULL);
   //  let vars = new {for i < numelts(primop_table) : primop_table[i].id};

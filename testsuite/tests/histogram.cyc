@@ -59,7 +59,7 @@ int main(int argc, string_t ?argv) {
   if (argc < 2) {
     f = stdin;
   } else {
-    f = (FILE @)fopen(argv[1],"r");
+    f = (FILE @)fopen((const char @)argv[1],"r");
   }
   table_t<stringptr_t<`H,`H>,$(int,int)@`H> table =
       create(101, strptrcmp, hash_stringptr);

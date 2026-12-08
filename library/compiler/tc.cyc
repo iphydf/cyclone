@@ -18,9 +18,10 @@
    Suite 330, Boston, MA 02111-1307, USA. */
 #include <string.h>
 #include "absynpp.h"
+#include "session.h"
 #include "assndef.h"
 #include "attributes.h"
-#include "bansheeif.h"
+#include "bounds.h"
 #include "callgraph.h"
 #include "cifc.h"
 #include "evexp.h"
@@ -45,10 +46,13 @@ using Tctyp;
 using Tcutil;
 namespace Tc;
 
-tc_context_t tc_init() {
+tc_context_t tc_init(Session::session_t sess) {
   tc_context_t ctx = (tc_context_t) malloc(sizeof(struct TcContext));
+  ctx->sess = sess;
   ctx->debug = false;
   ctx->tc_msg = "";
+  ctx->stmt_temps = 0;
+  ctx->override_tvars = 0;
   return ctx;
 }
 
@@ -78,7 +82,7 @@ static void tcVardecl(tc_context_t ctx, tenv_t te, seg_t loc, vardecl_t vd, bool
     case &ArrayType(ArrayInfo{telt, tq, NULL, zt, ztl}) && initializer != NULL:
       switch (initializer->r) {
         case &Const_e({.String_c = s}):
-          t = vd->type = array_type(telt, tq, uint_exp(numelts(s), 0), zt, ztl);
+          t = vd->type = array_type(telt, tq, uint_exp((unsigned int)numelts(s), 0), zt, ztl);
           break;
         case &Const_e({.Wstring_c = s}): /* FIX: need correct size, not 1 */
           t = vd->type = array_type(telt, tq, uint_exp(1, 0), zt, ztl);
@@ -103,7 +107,7 @@ static void tcVardecl(tc_context_t ctx, tenv_t te, seg_t loc, vardecl_t vd, bool
   // reject ill-formed type
   check_valid_toplevel_type(ctx, loc, te, t);
 
-  vd->tq.real_const = extract_const_from_typedef(loc, vd->tq.print_const, t);
+  vd->tq.real_const = extract_const_from_typedef(ctx->sess, loc, vd->tq.print_const, t);
   // top-level arrays don't escape because they can't be assigned to, so
   // their sizes do not change over time. All other globals escape.
   vd->escapes = !is_array_type(t);
@@ -112,20 +116,22 @@ static void tcVardecl(tc_context_t ctx, tenv_t te, seg_t loc, vardecl_t vd, bool
     *is_proto = false;  // by default this is extern -- if we say a decl later,
                         // we flip this flag
     atts = Atts::transfer_fn_type_atts(t, atts);
-    Atts::fnTypeAttsOK(loc, t);
+    Atts::fnTypeAttsOK(ctx->sess, loc, t);
   }
+  check_aligned_atts(ctx, te, atts);
   // if extern, make sure it has no initializer
   if (sc == Extern || sc == ExternC) {
     if (initializer != NULL && !in_cinclude)
-      Warn::err2(loc, "extern declaration should not have initializer");
+      Warn::error2(ctx->sess->diag, loc, "extern declaration should not have initializer");
   } else if (!is_function_type(t)) {
     // we skip over function types -- these are function prototypes.
     // otherwise, we compute default initializer, if necessary
     // first check that the attributes are okay
-    Atts::check_variable_atts(loc, vd, atts);
+    Atts::check_variable_atts(ctx->sess, loc, vd, atts);
     if (initializer == NULL || in_cinclude) {
-      if (check_var_init && !in_cinclude && !zeroable_type(t))
-        Warn::err2(loc, "initializer required for variable ", vd, " of type ", t);
+      if (check_var_init && !in_cinclude && !zeroable_type(ctx->sess, t))
+        Warn::error2(ctx->sess->diag, loc, "initializer required for variable ", vd, " of type ",
+                     t);
     } else {
       // type-check the initializer
       // have to look out for an Env_error when the expression
@@ -133,36 +139,36 @@ static void tcVardecl(tc_context_t ctx, tenv_t te, seg_t loc, vardecl_t vd, bool
       try {
         type_t t1 = t;
         let t2    = Tcexp::tcExpInitializer(ctx, te, &t1, initializer);
-        if (!coerce_assign(curr_aquals_bounds(te), initializer, t1)) {
+        if (!coerce_assign(ctx->sess, curr_aquals_bounds(te), initializer, t1)) {
           let s0 = Absynpp::qvar2string(vd->name);
           let s1 = " declared with type ";
           let s2 = Absynpp::typ2string(t1);
           let s3 = " but initialized with type ";
           let s4 = Absynpp::typ2string(t2);
           if (strlen(s0) + strlen(s1) + strlen(s2) + strlen(s3) + strlen(s4) > 70)
-            Warn::err(loc, "%s%s\n\t%s\n%s\n\t%s", s0, s1, s2, s3, s4);
+            Warn::error(ctx->sess->diag, loc, "%s%s\n\t%s\n%s\n\t%s", s0, s1, s2, s3, s4);
           else
-            Warn::err(loc, "%s%s%s%s%s", s0, s1, s2, s3, s4);
-          Unify::explain_failure();
+            Warn::error(ctx->sess->diag, loc, "%s%s%s%s%s", s0, s1, s2, s3, s4);
+          Unify::explain_failure(ctx->sess);
         }
         // reject non-constant initializers
         if (!Tcutil::is_const_exp(initializer))
-          Warn::err2(loc, "initializer is not a constant expression");
+          Warn::error2(ctx->sess->diag, loc, "initializer is not a constant expression");
       } catch {
         case &Tcenv::Env_error:
-          Warn::err2(loc, "initializer is not a constant expression");
+          Warn::error2(ctx->sess->diag, loc, "initializer is not a constant expression");
           break;
       }
     }
   } else  // it is a function type
-    Atts::check_fndecl_atts(loc, atts, false);
+    Atts::check_fndecl_atts(ctx->sess, loc, atts, false);
 
   // update the environment
   try {
     let ans = Dict::lookup(te->ae->ordinaries, q);
     let b0  = (*ans)[0];
     let b1  = new Global_b(vd);
-    let b   = Tcdecl::merge_binding(b0, b1, loc, &ctx->tc_msg);
+    let b   = Tcdecl::merge_binding(ctx->sess, b0, b1, loc, &ctx->tc_msg);
     if (b == NULL)
       return;  // error in merging
     // make the update if the variable is exported
@@ -179,33 +185,51 @@ static void tcVardecl(tc_context_t ctx, tenv_t te, seg_t loc, vardecl_t vd, bool
     te->ae->ordinaries = Dict::insert(te->ae->ordinaries, q, new $(new Global_b(vd), false));
 }
 
+// Another file can call a function that isn't static, with a pointer into
+// an array, so under `--inf` its pointer parameters may point to more than
+// one element.
+static void params_may_be_many(tc_context_t ctx, seg_t loc, fndecl_t fd) {
+  if (!Flags::interproc || fd->sc == Static)
+    return;
+  for (let args = fd->i.args; args != NULL; args = args->tl)
+    switch (compress((*args->hd)[2])) {
+      case &PointerType(PtrInfo(_, _, PtrAtts(_, _, b, ...))):
+        if (is_cvar_type(b))
+          Bounds::add_constraint(ctx->sess, loc, Bounds::many_constraint(b));
+        break;
+      default:
+        break;
+    }
+}
+
 static void tcFndecl(tc_context_t ctx, tenv_t te, seg_t loc, fndecl_t fd, list_t<$(seg_t, qvar_t, bool) @> *exports) {
   qvar_t q = fd->name;
   if (ctx->debug) {
     fprintf(stderr, "type-checking fndecl %s\n", *((*q)[1]));
   }
   if (fd->sc == ExternC && !te->in_extern_c_include)
-    Warn::err2(loc, "extern \"C\" functions cannot be implemented in Cyclone");
+    Warn::error2(ctx->sess->diag, loc, "extern \"C\" functions cannot be implemented in Cyclone");
 
   // check that packed and aligned don't show up in the attributes
-  Atts::check_fndecl_atts(loc, fd->i.attributes, true);
+  Atts::check_fndecl_atts(ctx->sess, loc, fd->i.attributes, true);
 
   // reject ill-formed type
   if (te->in_extern_c_inc_repeat)
     fd->cached_type = NULL;
   check_fndecl_valid_type(ctx, loc, te, fd);
+  params_may_be_many(ctx, loc, fd);
   type_t t = fndecl2type(fd);
   // move any function type attributes into the function's type
   bool nothrow     = List::mem(Atts::attribute_cmp, fd->i.attributes, &Atts::No_throw_att_val);
   fd->i.attributes = Atts::transfer_fn_type_atts(t, fd->i.attributes);
-  Atts::fnTypeAttsOK(loc, t);
+  Atts::fnTypeAttsOK(ctx->sess, loc, t);
 
   // due to recursion, add function to environment before checking body
   try {
     let ans = Dict::lookup(te->ae->ordinaries, q);
     let b0  = (*ans)[0];
     let b1  = new Funname_b(fd);
-    let b   = Tcdecl::merge_binding(b0, b1, loc, &ctx->tc_msg);
+    let b   = Tcdecl::merge_binding(ctx->sess, b0, b1, loc, &ctx->tc_msg);
     if (b != NULL)  // NULL implies error in merging (error reported already)
       // make the update if the function is exported
       if (exports == NULL || export_member(q, *exports))
@@ -221,13 +245,17 @@ static void tcFndecl(tc_context_t ctx, tenv_t te, seg_t loc, fndecl_t fd, list_t
   // ignore C bodies
   if (te->in_extern_c_include)
     return;
+  // Binding didn't resolve the names in this body, so it can't be checked.
+  if (fd->sc == ExternC)
+    return;
 
   // DAN: Here is where I'm assuming the te can be imperatively screwed with
   //      while we're dealing with top-level stuff (though it's not too hard
   //      to undo that assumption)
-  let fenv = new_fenv(loc, fd);
+  let fenv = new_fenv(ctx->sess, loc, fd);
   let te =
-      new Tenv{te->ns, te->ae, fenv, false, false, te->in_tempest, te->tempest_generalize, false};
+      new Tenv{te->sess, te->ns, te->ae, fenv, false, false, te->in_tempest, te->tempest_generalize,
+               false};
   // check the body, then get rid of local environment
   Tcstmt::tcStmt(ctx, te, fd->body, false);
   // we delayed checking some capabilities and constraints so that inference
@@ -241,28 +269,30 @@ static void tcFndecl(tc_context_t ctx, tenv_t te, seg_t loc, fndecl_t fd, list_t
     te->tempest_generalize = false;
   }
   if (nothrow && !Tcstmt::ensure_no_throw_stmt(fd->body))
-    Warn::err2(loc, "Function ", fd->name, " has attribute no_throw but may throw an exception");
+    Warn::error2(ctx->sess->diag, loc, "Function ", fd->name,
+                 " has attribute no_throw but may throw an exception");
   // look for main and check that it has a good type
   if (Tcutil::is_main(q)) {
     // checking there is no checks_clause or requires_clause
     if (fd->i.checks_clause != NULL)
-      Warn::err2(loc, "main declared with a @check clause");
+      Warn::error2(ctx->sess->diag, loc, "main declared with a @check clause");
     if (fd->i.requires_clause != NULL)
-      Warn::err2(loc, "main declared with a @requires clause");
+      Warn::error2(ctx->sess->diag, loc, "main declared with a @requires clause");
     // result type should be int
     switch (compress(fd->i.ret_type)) {
       case &AppType(&VoidCon, _):
-        Warn::warn2(loc, "main declared with return type void");
+        Warn::warning2(ctx->sess->diag, Warn::WMainReturn, loc,
+                       "main declared with return type void");
         break;
       case &AppType(&IntCon(_, Int_sz), _):
       case &AppType(&IntCon(_, Long_sz), _):
         break;
       default:
-        Warn::err2(loc, "main declared with return type ", fd->i.ret_type,
+        Warn::error2(ctx->sess->diag, loc, "main declared with return type ", fd->i.ret_type,
                    " instead of int or void");
     }
     if (fd->i.c_varargs || fd->i.cyc_varargs != NULL)
-      Warn::err2(loc, "main declared with varargs");
+      Warn::error2(ctx->sess->diag, loc, "main declared with varargs");
     let args = fd->i.args;
     if (args != NULL) {
       let &$(_, _, t1) = args->hd;
@@ -271,32 +301,38 @@ static void tcFndecl(tc_context_t ctx, tenv_t te, seg_t loc, fndecl_t fd, list_t
         case &AppType(&IntCon(_, Long_sz), _):
           break;
         default:
-          Warn::err2(loc, "main declared with first argument of type ", t1, " instead of int");
+          Warn::error2(ctx->sess->diag, loc, "main declared with first argument of type ", t1,
+                       " instead of int");
       }
       args = args->tl;
       if (args != NULL) {
         let &$(_, _, t2) = args->hd;
         args             = args->tl;
         if (args != NULL)
-          Warn::err2(loc, "main declared with too many arguments");
+          Warn::error2(ctx->sess->diag, loc, "main declared with too many arguments");
         opt_t<list_t<tvar_t>> tvs = new Opt(fd->i.tvars);
-        if (!Unify::unify(
-                t2, fatptr_type(string_type(new_evar(new Opt(&Kinds::ek), tvs), al_qual_type),
-                                new_evar(new Opt(&Kinds::ek), tvs), al_qual_type, empty_tqual(0),
-                                any_bool(tvs->v), false_type)) &&
-            !Unify::unify(
-                t2, fatptr_type(const_string_type(new_evar(new Opt(&Kinds::ek), tvs), al_qual_type),
-                                new_evar(new Opt(&Kinds::ek), tvs), al_qual_type, empty_tqual(0),
-                                any_bool(tvs->v), false_type)) &&
-            !Unify::unify(
-                t2, fatptr_type(string_type(new_evar(new Opt(&Kinds::ek), tvs), al_qual_type),
-                                new_evar(new Opt(&Kinds::ek), tvs), al_qual_type, const_tqual(0),
-                                any_bool(tvs->v), false_type)) &&
-            !Unify::unify(
-                t2, fatptr_type(const_string_type(new_evar(new Opt(&Kinds::ek), tvs), al_qual_type),
-                                new_evar(new Opt(&Kinds::ek), tvs), al_qual_type, const_tqual(0),
-                                any_bool(tvs->v), false_type))) {
-          Warn::err2(loc, "second argument of main has type ", t2, " instead of char??");
+        if (!Unify::unify(ctx->sess,
+                t2, fatptr_type(
+                        string_type(new_evar(ctx->sess, new Opt(&Kinds::ek), tvs), al_qual_type),
+                        new_evar(ctx->sess, new Opt(&Kinds::ek), tvs), al_qual_type, empty_tqual(0),
+                        any_bool(ctx->sess, tvs->v), false_type)) &&
+            !Unify::unify(ctx->sess,
+                t2, fatptr_type(const_string_type(new_evar(ctx->sess, new Opt(&Kinds::ek), tvs),
+                                                  al_qual_type),
+                                new_evar(ctx->sess, new Opt(&Kinds::ek), tvs), al_qual_type,
+                                empty_tqual(0), any_bool(ctx->sess, tvs->v), false_type)) &&
+            !Unify::unify(ctx->sess,
+                t2, fatptr_type(
+                        string_type(new_evar(ctx->sess, new Opt(&Kinds::ek), tvs), al_qual_type),
+                        new_evar(ctx->sess, new Opt(&Kinds::ek), tvs), al_qual_type, const_tqual(0),
+                        any_bool(ctx->sess, tvs->v), false_type)) &&
+            !Unify::unify(ctx->sess,
+                t2, fatptr_type(const_string_type(new_evar(ctx->sess, new Opt(&Kinds::ek), tvs),
+                                                  al_qual_type),
+                                new_evar(ctx->sess, new Opt(&Kinds::ek), tvs), al_qual_type,
+                                const_tqual(0), any_bool(ctx->sess, tvs->v), false_type))) {
+          Warn::error2(ctx->sess->diag, loc, "second argument of main has type ", t2,
+                       " instead of char??");
         }
       }
     }
@@ -305,11 +341,13 @@ static void tcFndecl(tc_context_t ctx, tenv_t te, seg_t loc, fndecl_t fd, list_t
 
 // what are typedef attributes??  Why are they not checked here?
 static void tcOneTypedef(tc_context_t ctx, tenv_t te, seg_t loc, typedefdecl_t td) {
-  check_unique_tvars(loc, td->tvs);
-  add_tvar_identities(td->tvs);
+  check_aligned_atts(ctx, te, td->atts);
+  check_unique_tvars(ctx->sess, loc, td->tvs);
+  add_tvar_identities(ctx->sess, td->tvs);
   if (td->defn != NULL) {
     check_type(ctx, loc, te, td->tvs, &Kinds::ak, false, true, (type_t)td->defn);
-    td->tq.real_const = extract_const_from_typedef(loc, td->tq.print_const, (type_t)td->defn);
+    td->tq.real_const =
+        extract_const_from_typedef(ctx->sess, loc, td->tq.print_const, (type_t)td->defn);
     // FIX: check that attributes are okay for this kind of type
   }
   // run through and constrain the kinds of unconstrained tvs
@@ -317,7 +355,8 @@ static void tcOneTypedef(tc_context_t ctx, tenv_t te, seg_t loc, typedefdecl_t t
     switch (Kinds::compress_kb(tvs->hd->kind)) {
       case &Unknown_kb(*f):
         if (td->defn != NULL)
-          Warn::warn2(loc, "type variable ", tvs->hd, " is not used in typedef");
+          Warn::warning2(ctx->sess->diag, Warn::WTypeVariable, loc, "type variable ", tvs->hd,
+                      " is not used in typedef");
         *f = new Opt(Kinds::kind_to_bound(&Kinds::bk));
         break;
       case &Less_kb(*f, k):
@@ -392,7 +431,7 @@ static void tcTypedefdecl(tc_context_t ctx, tenv_t te, seg_t loc, typedefdecl_t 
       te->ae->typedefs = Dict::delete (te->ae->typedefs, q);
       tcOneTypedef(ctx, te, loc, td);
       string_t msg = "Typedef redeclaration";
-      let td2      = Tcdecl::merge_typedefdecl(td, *tdold, loc, &msg);
+      let td2      = Tcdecl::merge_typedefdecl(ctx->sess, td, *tdold, loc, &msg);
       if (td2) {
         te->ae->typedefs = Dict::insert(te->ae->typedefs, q, td2);
       }
@@ -406,7 +445,7 @@ static void tcAggrImpl(tc_context_t ctx, tenv_t te, seg_t loc, aggr_kind_t str_o
   // check fields, rejecting ill-formed types, bad fields, and duplicates
   // (unless the field name is empty)
   region uprev_rgn;
-  _ tvs = List::map(fst, flagged_tvs);
+  _ tvs = List::map(pair_tvar, flagged_tvs);
   for (; effc != NULL; effc = effc->tl) {
     switch (effc->hd) {
       case &DisjointConstraint(e1, e2):
@@ -426,8 +465,9 @@ static void tcAggrImpl(tc_context_t ctx, tenv_t te, seg_t loc, aggr_kind_t str_o
   for (let fs = fields; fs != NULL; fs = fs->tl) {
     let &Aggrfield(fn, tq, t, width, atts, requires_clause) = fs->hd;
     // NKS -- check atts here
+    check_aligned_atts(ctx, te, atts);
     if (List::mem(strptrcmp, prev_fields, fn))
-      Warn::err2(loc, "duplicate member ", *fn);
+      Warn::error2(ctx->sess->diag, loc, "duplicate member ", *fn);
     // add the field to previous fields only if it's not an empty name
     // (empty names arise for bitfield padding.)
     if (strcmp(*fn, "") != 0)
@@ -441,46 +481,55 @@ static void tcAggrImpl(tc_context_t ctx, tenv_t te, seg_t loc, aggr_kind_t str_o
       field_kind = &Kinds::ak;  // we allow abstract kind for the last field
     check_type_with_bounds(ctx, loc, te, flagged_tvs, qb, field_kind, false, false, t);
 
-    fs->hd->tq.real_const = extract_const_from_typedef(loc, fs->hd->tq.print_const, t);
+    fs->hd->tq.real_const =
+        extract_const_from_typedef(ctx->sess, loc, fs->hd->tq.print_const, t);
 
+    // The width is a type-level expression like an array bound. Checking it
+    // resolves the typedefs in a `sizeof`, so the C has the types they name.
+    if (width != NULL)
+      Tcexp::tcExp(ctx, te, NULL, (exp_t)width);
     // if width is non-NULL then t must be of integral type
-    check_bitfield(loc, t, width, fn);
+    check_bitfield(ctx->sess, loc, t, width, fn);
     // FIX : check for consistent tquals
     if (requires_clause) {
       if (str_or_union != UnionA)
-        Warn::err2(loc, "@requires clauses are allowed only on union members");
+        Warn::error2(ctx->sess->diag, loc, "@requires clauses are allowed only on union members");
       let te2 = allow_valueof(te);
       Tcexp::tcExp(ctx, te2, NULL, requires_clause);
-      if (!is_integral(requires_clause))
-        Warn::err2(requires_clause->loc, "@requires clause has type ",
+      if (!is_integral(ctx->sess, requires_clause))
+        Warn::error2(ctx->sess->diag, requires_clause->loc, "@requires clause has type ",
                    (type_t)requires_clause->topt, " instead of integral type");
       else {
         check_type_with_bounds(ctx, requires_clause->loc, te, flagged_tvs, qb, &Kinds::ik, false, false,
                                new ValueofType(requires_clause));
         //         // convert the requires expression to a CNF formula
-        let assnmap  = Vcgen::clause2assn(requires_clause);
+        let assnmap  = Vcgen::clause2assn(ctx->sess, requires_clause);
         let req_assn = assnmap.assn;
         // 	// warn if the relations aren't consistent
-        if (PrattProver::constraint_prove(req_assn, &AssnDef::false_assn))
-          Warn::err2(requires_clause->loc, "@requires clause may be unsatisfiable");
+        if (PrattProver::constraint_prove(ctx->sess, req_assn, &AssnDef::false_assn))
+          Warn::error2(ctx->sess->diag, requires_clause->loc,
+                       "@requires clause may be unsatisfiable");
 
         // run through all of the previous formulae and see if
         // this one is consistent with those.  If so, there may
         // be an overlap and we must reject.
         for (let p = prev_requires; p != NULL; p = p->tl)
-          if (!PrattProver::constraint_prove(req_assn, AssnDef::not(p->hd))) {
-            Warn::err2(requires_clause->loc, "@requires clause ", AssnDef::assn2string(req_assn),
-                       " may overlap with previous clauses ", AssnDef::assn2string(p->hd));
+          if (!PrattProver::constraint_prove(ctx->sess, req_assn, AssnDef::not(ctx->sess, p->hd))) {
+            Warn::error2(ctx->sess->diag, requires_clause->loc, "@requires clause ",
+                         AssnDef::assn2string(ctx->sess, req_assn),
+                         " may overlap with previous clauses ",
+                         AssnDef::assn2string(ctx->sess, p->hd));
           }
         prev_requires = rnew(uprev_rgn) List(req_assn, prev_requires);
       }
     } else /* no requires clause */
         if (prev_requires != NULL)
-      Warn::err2(loc, "if one field has a @requires clause, they all must");
+      Warn::error2(ctx->sess->diag, loc, "if one field has a @requires clause, they all must");
   }
 }
 
-static void rule_out_memkind(seg_t loc, qvar_t n, list_t<tvar_t> tvs) {
+static void rule_out_memkind(Session::session_t sess, seg_t loc, qvar_t n, list_t<tvar_t> tvs) {
+  Tctyp::settle_by_reference(sess, loc, tvs);
   for (_ tvs2 = tvs; tvs2 != NULL; tvs2 = tvs2->tl)
     switch (Kinds::compress_kb(tvs2->hd->kind)) {
       case &Unknown_kb(*f):
@@ -501,15 +550,17 @@ static void rule_out_memkind(seg_t loc, qvar_t n, list_t<tvar_t> tvs) {
         *f = new Opt(Kinds::kind_to_bound(k));
         continue;
       case &Eq_kb(&Kind(MemKind, a)):
-        Warn::err2(loc, "type ", n, " attempts to abstract type variable ", tvs2->hd, " of kind ",
-                   new Kind(MemKind, a));
+        Warn::error2(sess->diag, loc, "type ", n, " attempts to abstract type variable ", tvs2->hd,
+                     " of kind ", new Kind(MemKind, a));
         continue;
       default:
         continue;
     }
 }
 
-static void rule_out_mem_and_qual(seg_t loc, qvar_t q, list_t<tvar_t> tvs) {
+static void rule_out_mem_and_qual(Session::session_t sess, seg_t loc, qvar_t q,
+                                  list_t<tvar_t> tvs) {
+  Tctyp::settle_by_reference(sess, loc, tvs);
   for (_ tvs2 = tvs; tvs2 != NULL; tvs2 = tvs2->tl) {
     switch (Kinds::compress_kb(tvs2->hd->kind)) {
       case &Unknown_kb(*f):
@@ -525,11 +576,12 @@ static void rule_out_mem_and_qual(seg_t loc, qvar_t q, list_t<tvar_t> tvs) {
         *f = new Opt(Kinds::kind_to_bound(&Kinds::ek));
         break;
       case &Eq_kb(&Kind(AqualKind, _)):
-        Warn::err2(loc, "type ", q, " attempts to abstract type variable ", tvs2->hd, " of kind Q");
+        Warn::error2(sess->diag, loc, "type ", q, " attempts to abstract type variable ", tvs2->hd,
+                     " of kind Q");
         break;
       case &Eq_kb(&Kind(MemKind, a)):
-        Warn::err2(loc, "type ", q, " attempts to abstract type variable ", tvs2->hd, " of kind ",
-                   new Kind(MemKind, a));
+        Warn::error2(sess->diag, loc, "type ", q, " attempts to abstract type variable ", tvs2->hd,
+                     " of kind ", new Kind(MemKind, a));
         break;
       default:
         break;
@@ -543,20 +595,21 @@ void tcAggrdecl(tc_context_t ctx, tenv_t te, seg_t loc, aggrdecl_t ad) {
     fprintf(stderr, "type-checking type decl %s\n", *((*q)[1]));
   }
   // allow only packed and aligned attributes
-  Atts::check_field_atts(loc, (*q)[1], ad->attributes);
+  Atts::check_field_atts(ctx->sess, loc, (*q)[1], ad->attributes);
+  check_aligned_atts(ctx, te, ad->attributes);
 
   let tvs = ad->tvs;
 
   // reject ill-formed type
-  check_unique_tvars(loc, ad->tvs);
-  add_tvar_identities(ad->tvs);
+  check_unique_tvars(ctx->sess, loc, ad->tvs);
+  add_tvar_identities(ctx->sess, ad->tvs);
 
   // check the fields and update the environment
   // may not be the first declaration, so must not overwrite the dict entry!
   switch ($(ad->impl, Dict::lookup_opt(te->ae->aggrdecls, q))) {
     case $(NULL, NULL):
       // insert ad in the environment
-      rule_out_memkind(loc, q, tvs);
+      rule_out_memkind(ctx->sess, loc, q, tvs);
       // FIX: ignores @tagged qualifier which may be on struct!
       te->ae->aggrdecls = Dict::insert(te->ae->aggrdecls, q, new ad);
       break;
@@ -571,36 +624,37 @@ void tcAggrdecl(tc_context_t ctx, tenv_t te, seg_t loc, aggrdecl_t ad) {
       // reject ill-formed type
       // FIX: should be distinct from tvs but these already have
       // identities so they will never compare the same.
-      check_unique_tvars(loc, exist_vars);
-      add_tvar_identities(exist_vars);
+      check_unique_tvars(ctx->sess, loc, exist_vars);
+      add_tvar_identities(ctx->sess, exist_vars);
       // disallow MemKinds and set unconstrained kinds to BoxKind
       // reject struct with @tagged qualifier
       if (tagged && (ad->kind == StructA))
-        Warn::err2(loc, "@tagged is allowed only on union declarations");
+        Warn::error2(ctx->sess->diag, loc, "@tagged is allowed only on union declarations");
       _ btvs = List::append(List::map_c(Tcutil::tvar_bool_pair, false, tvs),
                             List::map_c(Tcutil::tvar_bool_pair, true, exist_vars));
       tcAggrImpl(ctx, te, loc, ad->kind, btvs, effconstr, qb, fs);
 
-      rule_out_memkind(loc, q, tvs);
+      rule_out_memkind(ctx->sess, loc, q, tvs);
       // we constrain existential variables to be Aliasable if
       //   they have not yet been fixed
-      rule_out_memkind(loc, q, exist_vars);
+      rule_out_memkind(ctx->sess, loc, q, exist_vars);
       //    rule_out_memkind(loc, q, exist_vars, true);
 
       if (ad->kind == UnionA && !tagged)
         // warn when fields of unions are not bits-only -- these can
         // only be written and not read.
         for (_ f = fs; f != NULL; f = f->tl)
-          if (Flags::tc_aggressive_warn && !is_bits_only_type(f->hd->type) &&
+          if (Warn::enabled(Warn::WUnionMember) && !is_bits_only_type(ctx->sess, f->hd->type) &&
               f->hd->requires_clause == NULL)
-            Warn::warn2(loc, "member ", *f->hd->name, " of union ", q, " has type ", f->hd->type,
-                        " so it can only be written and not read");
+            Warn::warning2(ctx->sess->diag, Warn::WUnionMember, loc, "member ", *f->hd->name,
+                           " of union ", q, " has type ", f->hd->type,
+                           " so it can only be written and not read");
       *adp = ad;  // insert ad in the environment
       break;
     case $(&AggrdeclImpl(exist_vars, *qb, fs, tagged, effconstr), &adp):
       // FIX: check rgn_po!!! (just need to be closed (and no > `a ??))
       if (ad->kind != (*adp)->kind)
-        Warn::err2(loc, "cannot reuse struct names for unions and vice-versa");
+        Warn::error2(ctx->sess->diag, loc, "cannot reuse struct names for unions and vice-versa");
 
       let ad0 = *adp;
       // for the sake of recursive fields, make name abstract in body
@@ -609,11 +663,11 @@ void tcAggrdecl(tc_context_t ctx, tenv_t te, seg_t loc, aggrdecl_t ad) {
       // reject ill-formed type
       // FIX: should be distinct from tvs but these already have
       // identities so they will never compare the same.
-      check_unique_tvars(loc, exist_vars);
-      add_tvar_identities(exist_vars);
+      check_unique_tvars(ctx->sess, loc, exist_vars);
+      add_tvar_identities(ctx->sess, exist_vars);
       // reject struct with @tagged qualifier
       if (tagged && (ad->kind == StructA))
-        Warn::err2(loc, "@tagged is allowed only on union declarations");
+        Warn::error2(ctx->sess->diag, loc, "@tagged is allowed only on union declarations");
       _ btvs = List::append(List::map_c(tvar_bool_pair, false, tvs),
                             List::map_c(tvar_bool_pair, true, exist_vars));
       tcAggrImpl(ctx, te, loc, ad->kind, btvs, effconstr, qb, fs);
@@ -623,10 +677,10 @@ void tcAggrdecl(tc_context_t ctx, tenv_t te, seg_t loc, aggrdecl_t ad) {
       fallthru(adp);
     case $(NULL, &adp):
       // try to merge the declarations
-      let ad2 = Tcdecl::merge_aggrdecl(*adp, ad, loc, &ctx->tc_msg);
+      let ad2 = Tcdecl::merge_aggrdecl(ctx->sess, *adp, ad, loc, &ctx->tc_msg);
       if (ad2 == NULL)
         return;  // error in redeclaration
-      rule_out_memkind(loc, q, tvs);
+      rule_out_memkind(ctx->sess, loc, q, tvs);
       // we constrain existential variables to be Aliasable if
       //   they have not yet been fixed
       //    if (ad->impl != NULL)
@@ -645,18 +699,19 @@ static list_t<datatypefield_t> tcDatatypeFields(tc_context_t ctx, tenv_t te, seg
     for (_ typs = f->typs; typs != NULL; typs = typs->tl) {
       check_type(ctx, f->loc, te, tvs, &Kinds::mk, false, false, (*typs->hd)[1]);
       // make sure no no-alias fields in datatype
-      if (is_noalias_pointer_or_aggr(curr_aquals_bounds(te), (*typs->hd)[1]))
-        Warn::err2(f->loc, "noalias pointers in datatypes are not allowed: ",
+      if (is_noalias_pointer_or_aggr(ctx->sess, curr_aquals_bounds(te), (*typs->hd)[1]))
+        Warn::error2(ctx->sess->diag, f->loc, "noalias pointers in datatypes are not allowed: ",
                    f->name);  // FIX ?
-      (*typs->hd)[0].real_const =
-          extract_const_from_typedef(f->loc, (*typs->hd)[0].print_const, (*typs->hd)[1]);
+      (*typs->hd)[0].real_const = extract_const_from_typedef(
+          ctx->sess, f->loc, (*typs->hd)[0].print_const, (*typs->hd)[1]);
     }
   }
 
   if (is_extensible) {
     // for xdatatypes sort the fields (trying to merge the duplicates)
     let res = true;
-    let fs  = Tcdecl::sort_xdatatype_fields(fields, &res, (*name)[1], loc, &ctx->tc_msg);
+    let fs = Tcdecl::sort_xdatatype_fields(ctx->sess, fields, &res, (*name)[1], loc,
+                                           &ctx->tc_msg);
     return res ? fs : NULL;  // should be fs always??
   }
   region uprev_rgn;
@@ -665,12 +720,12 @@ static list_t<datatypefield_t> tcDatatypeFields(tc_context_t ctx, tenv_t te, seg
   for (_ fs = fields; fs != NULL; fs = fs->tl) {
     let f = fs->hd;
     if (List::mem(strptrcmp, prev_fields, (*f->name)[1]))
-      Warn::err2(f->loc, "duplicate field ", f->name, " in ", obj);
+      Warn::error2(ctx->sess->diag, f->loc, "duplicate field ", f->name, " in ", obj);
     else
       prev_fields = rnew(uprev_rgn) List((*f->name)[1], prev_fields);
     // erase the scope of the field (which has no meaning)
     if (f->sc != Public) {
-      Warn::warn2(loc, "ignoring scope of field ", f->name);
+      Warn::warning2(ctx->sess->diag, Warn::WIgnored, loc, "ignoring scope of field ", f->name);
       f->sc = Public;
     }
   }
@@ -686,8 +741,8 @@ void tcDatatypedecl(tc_context_t ctx, tenv_t te, seg_t loc, datatypedecl_t tud) 
   list_t<tvar_t> tvs = tud->tvs;
   // disallow MemKinds and set unconstrained kinds to BoxKind
   // reject ill-formed type
-  check_unique_tvars(loc, tvs);
-  add_tvar_identities(tvs);
+  check_unique_tvars(ctx->sess, loc, tvs);
+  add_tvar_identities(ctx->sess, tvs);
 
   // determine datatype type's qualified name
   // set ge_decl to the namespace where the declaration 'lives'
@@ -723,7 +778,7 @@ void tcDatatypedecl(tc_context_t ctx, tenv_t te, seg_t loc, datatypedecl_t tud) 
     case $(NULL, NULL):
       // insert tud in the environment
       //    rule_out_mem_and_unique(loc,q,tvs);
-      rule_out_mem_and_qual(loc, q, tvs);
+      rule_out_mem_and_qual(ctx->sess, loc, q, tvs);
       te->ae->datatypedecls = Dict::insert(te->ae->datatypedecls, q, new tud);
       break;
     case $(&Opt(*fs), NULL):
@@ -733,7 +788,7 @@ void tcDatatypedecl(tc_context_t ctx, tenv_t te, seg_t loc, datatypedecl_t tud) 
 
       // check the fields (and sort them if this is a @extensible datatype)
       *fs = tcDatatypeFields(ctx, te, loc, obj, tud->is_extensible, tud->name, *fs, tvs, tud);
-      rule_out_mem_and_qual(loc, q, tvs);
+      rule_out_mem_and_qual(ctx->sess, loc, q, tvs);
       *tudp = tud;  // insert tud in the environment
       break;
     case $(&Opt(*fs), &tudp):
@@ -753,8 +808,8 @@ void tcDatatypedecl(tc_context_t ctx, tenv_t te, seg_t loc, datatypedecl_t tud) 
 
     case $(NULL, &tudp):
       // try to merge the declarations
-      let tud2 = Tcdecl::merge_datatypedecl(*tudp, tud, loc, &ctx->tc_msg);
-      rule_out_mem_and_qual(loc, q, tvs);
+      let tud2 = Tcdecl::merge_datatypedecl(ctx->sess, *tudp, tud, loc, &ctx->tc_msg);
+      rule_out_mem_and_qual(ctx->sess, loc, q, tvs);
       if (tud2 != NULL)  // else error in redeclaration
         *tudp = tud2;    // make the update
       break;
@@ -775,17 +830,17 @@ void tcEnumdecl(tc_context_t ctx, tenv_t te, seg_t loc, enumdecl_t ed) {
       let f = fs->hd;
       // check for duplicate fields
       if (List::mem(strptrcmp, prev_fields, (*f->name)[1]))
-        Warn::err2(f->loc, "duplicate enum constructor ", f->name);
+        Warn::error2(ctx->sess->diag, f->loc, "duplicate enum constructor ", f->name);
       else
         prev_fields = rnew(uprev_rgn) List((*f->name)[1], prev_fields);
       // check for shadowing of global variables
       if (Dict::lookup_opt(te->ae->ordinaries, f->name) != NULL)
-        Warn::err2(f->loc, "enum field name ", f->name, " shadows global name");
+        Warn::error2(ctx->sess->diag, f->loc, "enum field name ", f->name, " shadows global name");
       if (f->tag == NULL)
         f->tag = uint_exp(tag_count++, f->loc);
       // allow non-const exprs for now; will be caught below
       else if (Tcutil::is_const_exp((exp_t)f->tag)) {
-        let $(t1, known) = Evexp::eval_const_uint_exp((exp_t)f->tag);
+        let $(t1, known) = Evexp::eval_const_uint_exp(ctx->sess, (exp_t)f->tag);
         if (known)
           tag_count = t1 + 1;
       }
@@ -795,7 +850,7 @@ void tcEnumdecl(tc_context_t ctx, tenv_t te, seg_t loc, enumdecl_t ed) {
   // update the environment
   try {
     let edp = Dict::lookup(te->ae->enumdecls, q);
-    let ed2 = Tcdecl::merge_enumdecl(*edp, ed, loc, &ctx->tc_msg);
+    let ed2 = Tcdecl::merge_enumdecl(ctx->sess, *edp, ed, loc, &ctx->tc_msg);
     if (ed2 == NULL)
       return;
     *edp = ed2;  // if there's no error, make the update
@@ -812,18 +867,20 @@ void tcEnumdecl(tc_context_t ctx, tenv_t te, seg_t loc, enumdecl_t ed) {
       let f = fs->hd;
       Tcexp::tcExp(ctx, te, NULL, (exp_t)f->tag);  // substitute if poss
       if (!Tcutil::is_const_exp((exp_t)f->tag))
-        Warn::err2(loc, "enum ", q, ", field ", f->name, ": expression is not constant");
+        Warn::error2(ctx->sess->diag, loc, "enum ", q, ", field ", f->name,
+                     ": expression is not constant");
     }
 }
 
-static bool okay_externC(seg_t loc, scope_t sc, bool in_include, bool in_inc_rep) {
+static bool okay_externC(Session::session_t sess, seg_t loc, scope_t sc, bool in_include,
+                         bool in_inc_rep) {
   switch (sc) {
     case Static:
       if (!in_include)
-        Warn::warn2(loc, "static declaration within extern \"C\"");
+        Warn::warning2(sess->diag, Warn::WExternC, loc, "static declaration within extern \"C\"");
       return false;
     case Abstract:
-      Warn::warn2(loc, "abstract declaration within extern \"C\"");
+      Warn::warning2(sess->diag, Warn::WExternC, loc, "abstract declaration within extern \"C\"");
       return false;
     case Public:
     case Register:
@@ -832,7 +889,7 @@ static bool okay_externC(seg_t loc, scope_t sc, bool in_include, bool in_inc_rep
     case ExternC:
     default:
       if (!in_inc_rep)
-        Warn::warn2(loc, "nested extern \"C\" declaration");
+        Warn::warning2(sess->diag, Warn::WExternC, loc, "nested extern \"C\" declaration");
       return true;
   }
 }
@@ -870,23 +927,24 @@ static void tc_decls(tc_context_t ctx, tenv_t te, list_t<decl_t,`H> ds0, bool in
   for (let ds = ds0; ds != NULL; ds = ds->tl) {
     decl_t d  = ds->hd;
     seg_t loc = d->loc;
+    Tctyp::clear_by_reference(ctx->sess);
     switch (d->r) {
       case &Let_d(...):
       case &Letv_d(_):  // FIX -- error will be in Binding pass
-        Warn::err2(loc, "top level let-declarations are not implemented");
+        Warn::error2(ctx->sess->diag, loc, "top level let-declarations are not implemented");
         break;
       case &Region_d(...):
-        Warn::err2(loc, "top level region declarations are not implemented");
+        Warn::error2(ctx->sess->diag, loc, "top level region declarations are not implemented");
         break;
       case &Var_d(vd):
-        if (in_externC &&
-            okay_externC(d->loc, vd->sc, te->in_extern_c_include, te->in_extern_c_inc_repeat))
+        if (in_externC && okay_externC(ctx->sess, d->loc, vd->sc, te->in_extern_c_include,
+                                       te->in_extern_c_inc_repeat))
           vd->sc = ExternC;
         tcVardecl(ctx, te, loc, vd, check_var_init, te->in_extern_c_include, exports);
         break;
       case &Fn_d(fd):
-        if (in_externC &&
-            okay_externC(d->loc, fd->sc, te->in_extern_c_include, te->in_extern_c_inc_repeat))
+        if (in_externC && okay_externC(ctx->sess, d->loc, fd->sc, te->in_extern_c_include,
+                                       te->in_extern_c_inc_repeat))
           fd->sc = ExternC;
         if (te->in_extern_c_include)
           fd->orig_scope = ExternC;
@@ -900,25 +958,25 @@ static void tc_decls(tc_context_t ctx, tenv_t te, list_t<decl_t,`H> ds0, bool in
         tcTypedefdecl(ctx, te, loc, td);
         break;
       case &Aggr_d(ad):
-        if (in_externC &&
-            okay_externC(d->loc, ad->sc, te->in_extern_c_include, te->in_extern_c_inc_repeat))
+        if (in_externC && okay_externC(ctx->sess, d->loc, ad->sc, te->in_extern_c_include,
+                                       te->in_extern_c_inc_repeat))
           ad->sc = ExternC;
         tcAggrdecl(ctx, te, loc, ad);
         break;
       case &Datatype_d(tud):
-        if (in_externC &&
-            okay_externC(d->loc, tud->sc, te->in_extern_c_include, te->in_extern_c_inc_repeat))
+        if (in_externC && okay_externC(ctx->sess, d->loc, tud->sc, te->in_extern_c_include,
+                                       te->in_extern_c_inc_repeat))
           tud->sc = ExternC;
         tcDatatypedecl(ctx, te, loc, tud);
         break;
       case &Enum_d(ed):
-        if (in_externC &&
-            okay_externC(d->loc, ed->sc, te->in_extern_c_include, te->in_extern_c_inc_repeat))
+        if (in_externC && okay_externC(ctx->sess, d->loc, ed->sc, te->in_extern_c_include,
+                                       te->in_extern_c_inc_repeat))
           ed->sc = ExternC;
         tcEnumdecl(ctx, te, loc, ed);
         break;
       case &Porton_d:
-        Warn::warn2(d->loc, "spurious __cyclone_port_on__");
+        Warn::warning2(ctx->sess->diag, Warn::WPragma, d->loc, "spurious __cyclone_port_on__");
         break;
       case &Portoff_d:
         break;
@@ -951,7 +1009,8 @@ static void tc_decls(tc_context_t ctx, tenv_t te, list_t<decl_t,`H> ds0, bool in
                 let tecpy                  = copy_tenv_dicts(te);
                 tecpy->in_extern_c_include = true;
                 tc_decls(ctx, tecpy, *ds2, true, check_var_init, NULL);
-                Toc::toc_context_t toc_ctxt = Toc::Toc_Ctx_create();                // bleach: (for typ_to_c)
+                Toc::toc_context_t toc_ctxt =
+                    Toc::Toc_Ctx_create(ctx->sess);  // bleach: (for typ_to_c)
                 set_scopes(ovrs, ExternC);  // ow scope mismatch warnings -- ovrs are
                                             // not typechecked independently
                 Cifc::user_overrides(ctx, toc_ctxt, d->loc, tecpy, ds2, ovrs);
@@ -965,19 +1024,45 @@ static void tc_decls(tc_context_t ctx, tenv_t te, list_t<decl_t,`H> ds0, bool in
         for (; exports2 != NULL; exports2 = exports2->tl) {
           let exp = exports2->hd;
           if (!(*exp)[2])
-            Warn::warn2((*exp)[0], (*exp)[1], " is exported but not defined");
+            Warn::warning2(ctx->sess->diag, Warn::WExport, (*exp)[0], (*exp)[1],
+                           " is exported but not defined");
         }
         break;
     }
   }
 }
 
+static bool last_field_is_abstract(Session::session_t sess, list_t<aggrfield_t> fields) {
+  if (fields == NULL)
+    return false;
+  for (; fields->tl != NULL; fields = fields->tl)
+    ;
+  return Kinds::kind_leq(&Kinds::ak, type_kind(sess, fields->hd->type));
+}
+
+// Warn about each aggregate that was used where the size is needed, when it
+// has no definition or the last field is abstract.
+static void check_sized_uses(tenv_t te) {
+  list_t<aggrdecl_t> warned = NULL;
+  for (let uses = List::rev(te->ae->sized_uses); uses != NULL; uses = uses->tl) {
+    let &$(loc, adp) = uses->hd;
+    let ad           = *adp;
+    if (List::memq(warned, ad))
+      continue;
+    if (ad->impl == NULL)
+      Warn::warning2(te->sess->diag, Warn::WAbstractStruct, loc, ad, " was never defined.");
+    else if (last_field_is_abstract(te->sess, ad->impl->fields))
+      Warn::warning2(te->sess->diag, Warn::WAbstractStruct, loc, ad, " ended up being abstract.");
+    else
+      continue;
+    warned = new List(ad, warned);
+  }
+  te->ae->sized_uses = NULL;
+}
+
 void tc(tc_context_t ctx, tenv_t te, bool check_var_init, list_t<decl_t,`H> ds) {
-  Absynpp::set_params(&Absynpp::tc_params_r);
   tc_decls(ctx, te, ds, false, check_var_init, NULL);
-  /*   if(Flags::interproc && !Flags::no_merge)  //delay implications until the
-   * --resolve stage */
-  /*     BansheeIf::discharge_implications(); */
+  check_sized_uses(te);
 }
 
 // for tree-shaking (so we don't include the world)

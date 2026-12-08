@@ -153,7 +153,7 @@ extern char Cyc_Assert[];
 #define _check_known_subscript_null(ptr, bound, elt_sz, index) \
   ({                                                           \
     char *_cks_ptr = (char *)(ptr);                            \
-    int _index = (index);                                      \
+    ptrdiff_t _index = (index);                                \
     if (!_cks_ptr)                                             \
       _throw_null();                                           \
     _cks_ptr + (elt_sz) * _index;                              \
@@ -165,7 +165,7 @@ extern char Cyc_Assert[];
 #define _check_known_subscript_null(ptr, bound, elt_sz, index) \
   ({                                                           \
     char *_cks_ptr = (char *)(ptr);                            \
-    unsigned _cks_index = (index);                             \
+    size_t _cks_index = (index);                               \
     if (!_cks_ptr)                                             \
       _throw_null();                                           \
     if (_cks_index >= (bound))                                 \
@@ -175,7 +175,7 @@ extern char Cyc_Assert[];
 #define _check_known_subscript_notnull(ptr, bound, elt_sz, index) \
   ({                                                              \
     char *_cks_ptr = (char *)(ptr);                               \
-    unsigned _cks_index = (index);                                \
+    size_t _cks_index = (index);                                  \
     if (_cks_index >= (bound))                                    \
       _throw_arraybounds();                                       \
     _cks_ptr + (elt_sz) * _cks_index;                             \
@@ -183,22 +183,23 @@ extern char Cyc_Assert[];
 
 /* _zero_arr_plus_*_fn(x,sz,i,filename,lineno) adds i to zero-terminated ptr
    x that has at least sz elements */
-char *_zero_arr_plus_char_fn(char *, unsigned, int, const char *, unsigned);
-void *_zero_arr_plus_other_fn(unsigned, void *, unsigned, int, const char *, unsigned);
+char *_zero_arr_plus_char_fn(char *, size_t, ptrdiff_t, const char *, unsigned);
+void *_zero_arr_plus_other_fn(size_t, void *, size_t, ptrdiff_t, const char *, unsigned);
 #endif
 
 /* _get_zero_arr_size_*(x,sz) returns the number of elements in a
    zero-terminated array that is NULL or has at least sz elements */
-unsigned _get_zero_arr_size_char(const char *orig_x, unsigned orig_offset);
-unsigned _get_zero_arr_size_other(unsigned t, const void *orig_x, unsigned orig_offset);
+size_t _get_zero_arr_size_char(const char *orig_x, size_t orig_offset);
+size_t _get_zero_arr_size_other(size_t t, const void *orig_x, size_t orig_offset);
 
 /* _zero_arr_inplace_plus_*_fn(x,i,filename,lineno) sets
    zero-terminated pointer *x to *x + i */
-char *_zero_arr_inplace_plus_char_fn(char **, int, const char *file, unsigned line);
-char *_zero_arr_inplace_plus_post_char_fn(char **, int, const char *file, unsigned line);
+char *_zero_arr_inplace_plus_char_fn(char **, ptrdiff_t, const char *file, unsigned line);
+char *_zero_arr_inplace_plus_post_char_fn(char **, ptrdiff_t, const char *file, unsigned line);
 // note: must cast result in toc.cyc
-void *_zero_arr_inplace_plus_other_fn(unsigned, void **, int, const char *file, unsigned line);
-void *_zero_arr_inplace_plus_post_other_fn(unsigned, void **, int, const char *file, unsigned line);
+void *_zero_arr_inplace_plus_other_fn(size_t, void **, ptrdiff_t, const char *file, unsigned line);
+void *_zero_arr_inplace_plus_post_other_fn(size_t, void **, ptrdiff_t, const char *file,
+                                           unsigned line);
 #define _zero_arr_plus_char(x, s, i) (_zero_arr_plus_char_fn(x, s, i, __FILE__, __LINE__))
 #define _zero_arr_inplace_plus_char(x, i) \
   _zero_arr_inplace_plus_char_fn((char **)(x), i, __FILE__, __LINE__)
@@ -321,12 +322,11 @@ void *_bounded_GC_calloc_atomic(size_t, size_t, const char *, int);
 #define _cyccalloc_atomic(n, s) _bounded_GC_calloc_atomic(n, s, __FILE__, __LINE__)
 #endif
 
-static inline unsigned int _check_times(unsigned x, unsigned y) {
-  unsigned long long whole_ans = ((unsigned long long)x) * ((unsigned long long)y);
-  unsigned word_ans = (unsigned)whole_ans;
-  if (word_ans < whole_ans || word_ans > MAX_MALLOC_SIZE)
+static inline size_t _check_times(size_t x, size_t y) {
+  size_t ans;
+  if (__builtin_mul_overflow(x, y, &ans) || ans > MAX_MALLOC_SIZE)
     _throw_badalloc();
-  return word_ans;
+  return ans;
 }
 
 #define _CYC_MAX_REGION_CONST 0
@@ -337,12 +337,12 @@ _Static_assert(_CYC_MIN_ALIGNMENT >= sizeof(double), "maximum alignment can't fi
 extern int rgn_total_bytes;
 
 static inline void *_fast_region_malloc(struct _RegionHandle *r, _AliasQualHandle_t aq,
-                                        unsigned orig_s) {
+                                        size_t orig_s) {
   if (r > (struct _RegionHandle *)_CYC_MAX_REGION_CONST && r->curr != 0) {
 #ifdef CYC_NOALIGN
-    unsigned s = orig_s;
+    size_t s = orig_s;
 #else
-    unsigned s = (orig_s + _CYC_MIN_ALIGNMENT - 1) & (~(_CYC_MIN_ALIGNMENT - 1));
+    size_t s = (orig_s + _CYC_MIN_ALIGNMENT - 1) & (~(size_t)(_CYC_MIN_ALIGNMENT - 1));
 #endif
     char *result;
     result = r->offset;

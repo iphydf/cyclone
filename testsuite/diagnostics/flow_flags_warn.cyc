@@ -1,0 +1,30 @@
+// Flow analysis (`new_control_flow.cyc`), lost unique pointers.
+// flags: -Wlose-unique
+
+#include <core.h>
+
+void overwrite() {
+  int *`U x = unew 1;
+  x = unew 2;  // expect-warning {{assignment may overwrite alias-free pointer(s)}}
+  Core::ufree(x);
+}
+
+void end_of_function() {
+  int *`U x = unew 1;  // expect-warning {{unique pointers may still exist after variable x goes out of scope}} expect-warning {{unique pointers reachable from x may become unreachable}}
+}
+
+void early_return(int c) {
+  int *`U y = unew 1;
+  if (c) return;  // expect-warning {{unique pointers reachable from y may become unreachable}}
+  Core::ufree(y);
+}
+
+void unused_param(int *`U x) __attribute__((consume(1))) {}  // expect-warning {{unique pointers reachable from x may become unreachable}}
+
+void next_iteration(int n) {
+  while (n--) {  // expect-warning {{alias-free pointer(s) reachable from y may become unreachable.}}
+    int *`U y = unew 1;
+    if (n == 3) continue;
+    Core::ufree(y);
+  }
+}

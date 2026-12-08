@@ -33,7 +33,7 @@ htbl * named_regexps = NULL;
 lexer_definition_t parse_result = NULL;
 
 regular_expression_t regexp_for_string(string_t s) {
-  int len = strlen(s);
+  int len = (int)strlen(s);
   if(len == 0)
     return &Epsilon_val;
   regular_expression_t ans = new Characters(new List((int)(s[len-1]), NULL));
@@ -42,22 +42,22 @@ regular_expression_t regexp_for_string(string_t s) {
   return ans;
 }
 
-list_t<intptr_t> char_class(int c1, int c2) {
-  list_t<intptr_t> ans = NULL;
+list_t<int> char_class(int c1, int c2) {
+  list_t<int> ans = NULL;
   for(int n = c2; n >= c1; --n)
     ans = new List(n,ans);
   return ans;
 }
 
-static list_t<intptr_t> all_chars_s = NULL;
-static list_t<intptr_t> all_chars() {  
+static list_t<int> all_chars_s = NULL;
+static list_t<int> all_chars() {
   if(all_chars_s == NULL)
     all_chars_s = char_class(0,255);
   return all_chars_s;
 }
 
-static list_t<intptr_t> subtract(list_t<intptr_t> l1, list_t<intptr_t> l2) {
-  list_t<intptr_t> rev_ans = NULL;
+static list_t<int> subtract(list_t<int> l1, list_t<int> l2) {
+  list_t<int> rev_ans = NULL;
   for(; l1 != NULL; l1 = l1->tl)
     if(!memq(l2, l1->hd))
       rev_ans = new List(l1->hd, rev_ans);
@@ -92,7 +92,7 @@ using Parser;
   Regexp_tok(regular_expression_t);
   Char_tok(char);
   String_tok(string_t<`H>);
-  Charclass_tok(list_t<intptr_t,`H>);
+  Charclass_tok(list_t<int,`H>);
 }
 
 %type <lexer_definition_t> lexer_definition
@@ -105,7 +105,7 @@ using Parser;
 %type <regular_expression_t> regexp
 %type <char> TCHAR
 %type <string_t<`H>> TSTRING TIDENT
-%type <list_t<intptr_t,`H>> char_class char_class1
+%type <list_t<int,`H>> char_class char_class1
 
 %expect 15
 

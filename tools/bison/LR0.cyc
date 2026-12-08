@@ -298,7 +298,7 @@ get_state(int symbol)
 
   isp1 = kernel_base[symbol];
   iend = kernel_end[symbol];
-  n = iend - isp1;
+  n = (int)(iend - isp1);
 
   /* add up the target state's active item numbers to get a hash key */
   key = 0;
@@ -371,7 +371,7 @@ new_state(int symbol)
 
   isp1 = kernel_base[symbol];
   iend = kernel_end[symbol];
-  n = iend - isp1;
+  n = (int)(iend - isp1);
   p = malloc(sizeof(core));
   //p = (core *) xmalloc((unsigned) (sizeof(core) + (n - 1) * sizeof(short)));
   p->next = NULL;

@@ -437,7 +437,7 @@ static bool proc_event(struct ProcEnv @env, aprof_event_t event) {
     case &ReclaimE(ReclaimEvent(time, addr)):
       // this is a unique pointer object that got garbage collected
       try {
-        unsigned int count = (unsigned int)Hashtable::lookup((Hashtable::table_t)tab, addr);
+        unsigned int count = (unsigned int)(uintptr_t)Hashtable::lookup((Hashtable::table_t)tab, addr);
         env->unique_live_bytes -= count;
         env->unique_live = add_point(env->cnt, env->unique_live_bytes, env->unique_live);
         Hashtable::remove((Hashtable::table_t)tab, addr);

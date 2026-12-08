@@ -260,8 +260,8 @@ static result_t remove_aggrs_exp(Toc::toc_context_t ctxt, env_t env, exp_t e) {
       exp_t ea   = assign_exp(set_type(var_exp(i, DL), sint_type),
                             set_type(signed_int_exp(0, DL), sint_type), DL);
       exp_t eb =
-          lt_exp(set_type(var_exp(i, DL), uint_type), set_type(var_exp(max, DL), uint_type), DL);
-      exp_t ec   = increment_exp(set_type(var_exp(i, DL), uint_type), PreInc, DL);
+          lt_exp(set_type(var_exp(i, DL), size_type), set_type(var_exp(max, DL), size_type), DL);
+      exp_t ec   = increment_exp(set_type(var_exp(i, DL), size_type), PreInc, DL);
       exp_t dest = (exp_t)env.dest;
       type_t dest_type;
       switch (compress((type_t)dest->topt)) {
@@ -271,7 +271,7 @@ static result_t remove_aggrs_exp(Toc::toc_context_t ctxt, env_t env, exp_t e) {
         default:
           dest_type = (type_t)dest->topt;
       }
-      exp_t lval = subscript_exp((exp_t)env.dest, set_type(var_exp(i, DL), uint_type), DL);
+      exp_t lval = subscript_exp((exp_t)env.dest, set_type(var_exp(i, DL), size_type), DL);
       set_type(lval, dest_type);
       remove_aggrs_exp(ctxt, Env(AggrField, deep_copy(lval)), body);
       stmt_t s = for_stmt(ea, eb, ec, exp_stmt(body, DL), DL);
@@ -283,15 +283,15 @@ static result_t remove_aggrs_exp(Toc::toc_context_t ctxt, env_t env, exp_t e) {
         // occurrence of lhs above.
         // FIX: I removed a cast of the 0 -- may lead to gcc warnings
         exp_t ex = assign_exp(
-            subscript_exp(deep_copy((exp_t)env.dest), set_type(var_exp(max, DL), sint_type), DL),
+            subscript_exp(deep_copy((exp_t)env.dest), set_type(var_exp(max, DL), size_type), DL),
             set_type(signed_int_exp(0, DL), sint_type), DL);
         s = seq_stmt(s, exp_stmt(ex, DL), DL);
       }
       // Note the generated code for an initializer is a bit uglier than
       // necessary
       noarray_remove_aggrs_exp(ctxt, other_env, bd);
-      e->r = stmt_exp(seq_stmt(declare_stmt(max, uint_type, bd,
-                                            declare_stmt(i, uint_type, NULL, s, DL), DL),
+      e->r = stmt_exp(seq_stmt(declare_stmt(max, size_type, bd,
+                                            declare_stmt(i, size_type, NULL, s, DL), DL),
                                exp_stmt(set_type(signed_int_exp(0, DL), sint_type), DL), DL),
                       DL)
                  ->r;

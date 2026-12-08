@@ -1,0 +1,14 @@
+// Check insertion and assertion checking (`insert_checks.cyc`, `vcgen.cyc`).
+// flags: -warnboundschecks -warnnullchecks --warnassert
+
+int subscript(int ?p, int i) {
+  return p[i];  // expect-warning {{inserted bounds check at p[(__size_t)i]}} expect-warning {{inserted null check}}
+}
+
+int deref(int *p) {
+  return *p;  // expect-warning {{inserted null check}}
+}
+
+void dynamic_assert(int x) {
+  assert(x > 0);  // expect-warning {{assert(x > 0) might fail at run-time}}
+}

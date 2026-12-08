@@ -1,7 +1,7 @@
 #include <cyc_include.h>
 
-# 101 "./cyclone/library/std/core.h"
- struct _fat_ptr Cyc_Core_new_string(unsigned);struct Cyc___cycFILE;
+# 105 "./cyclone/library/std/core.h"
+ struct _fat_ptr Cyc_Core_new_string(size_t);struct Cyc___cycFILE;
 # 98 "bazel-out/k8-fastbuild/bin/cyclone/library/std/libc/stdio.h"
 extern struct Cyc___cycFILE*Cyc_stderr;struct Cyc_String_pa_PrintArg_struct{int tag;struct _fat_ptr f1;};struct Cyc_Int_pa_PrintArg_struct{int tag;unsigned long f1;};
 # 127
@@ -34,14 +34,14 @@ i= i + 1;goto _TLB;_TLA:;}_T11= ic;_T12= loc;_T13= _T12->start_pos;_T14= (long)_
 Cyc_fseek(_T11,_T14,0);_T15= ic;_T16= oc;_T17= loc;_T18= _T17->start_pos;_T19= loc;_T1A= _T19->end_pos;
 Cyc_Output_copy_chars(_T15,_T16,_T18,_T1A);goto _TL7;_TL6: _TL7:;}
 # 36
-void Cyc_Output_output_array(struct Cyc___cycFILE*oc,struct _fat_ptr v){struct Cyc___cycFILE*_T0;struct _fat_ptr _T1;struct _fat_ptr _T2;int _T3;unsigned _T4;struct _fat_ptr _T5;unsigned _T6;unsigned _T7;struct Cyc_Int_pa_PrintArg_struct _T8;struct _fat_ptr _T9;int _TA;unsigned char*_TB;int*_TC;struct Cyc___cycFILE*_TD;struct _fat_ptr _TE;struct _fat_ptr _TF;struct Cyc_Int_pa_PrintArg_struct _T10;struct _fat_ptr _T11;unsigned char*_T12;int*_T13;int*_T14;struct _fat_ptr _T15;unsigned _T16;unsigned _T17;int _T18;struct Cyc___cycFILE*_T19;struct _fat_ptr _T1A;struct _fat_ptr _T1B;_T0= oc;_T1= 
+void Cyc_Output_output_array(struct Cyc___cycFILE*oc,struct _fat_ptr v){struct Cyc___cycFILE*_T0;struct _fat_ptr _T1;struct _fat_ptr _T2;int _T3;size_t _T4;struct _fat_ptr _T5;size_t _T6;size_t _T7;size_t _T8;struct Cyc_Int_pa_PrintArg_struct _T9;struct _fat_ptr _TA;int _TB;size_t _TC;unsigned char*_TD;int*_TE;struct Cyc___cycFILE*_TF;struct _fat_ptr _T10;struct _fat_ptr _T11;struct Cyc_Int_pa_PrintArg_struct _T12;struct _fat_ptr _T13;struct _fat_ptr _T14;size_t _T15;size_t _T16;size_t _T17;unsigned char*_T18;int*_T19;struct Cyc___cycFILE*_T1A;struct _fat_ptr _T1B;struct _fat_ptr _T1C;_T0= oc;_T1= 
 _tag_fat("{",sizeof(char),2U);_T2= _tag_fat(0U,sizeof(void*),0);Cyc_fprintf(_T0,_T1,_T2);{
-int i=0;_TLF: _T3= i;_T4= (unsigned)_T3;_T5= v;_T6= _get_fat_size(_T5,sizeof(int));_T7= _T6 - 1U;if(_T4 < _T7)goto _TLD;else{goto _TLE;}
-_TLD:{struct Cyc_Int_pa_PrintArg_struct _T1C;_T1C.tag= 1;_T9= v;_TA= i;_TB= _check_fat_subscript(_T9,sizeof(int),_TA);_TC= (int*)_TB;_T1C.f1= *_TC;_T8= _T1C;}{struct Cyc_Int_pa_PrintArg_struct _T1C=_T8;void*_T1D[1];_T1D[0]= & _T1C;_TD= oc;_TE= _tag_fat("%d,",sizeof(char),4U);_TF= _tag_fat(_T1D,sizeof(void*),1);Cyc_fprintf(_TD,_TE,_TF);}
+int i=0;_TLF: _T3= i;_T4= (size_t)_T3;_T5= v;_T6= _get_fat_size(_T5,sizeof(int));_T7= (size_t)1;_T8= _T6 - _T7;if(_T4 < _T8)goto _TLD;else{goto _TLE;}
+_TLD:{struct Cyc_Int_pa_PrintArg_struct _T1D;_T1D.tag= 1;_TA= v;_TB= i;_TC= (size_t)_TB;_TD= _check_fat_subscript(_TA,sizeof(int),_TC);_TE= (int*)_TD;_T1D.f1= *_TE;_T9= _T1D;}{struct Cyc_Int_pa_PrintArg_struct _T1D=_T9;void*_T1E[1];_T1E[0]= & _T1D;_TF= oc;_T10= _tag_fat("%d,",sizeof(char),4U);_T11= _tag_fat(_T1E,sizeof(void*),1);Cyc_fprintf(_TF,_T10,_T11);}
 # 38
-i= i + 1;goto _TLF;_TLE:;}{struct Cyc_Int_pa_PrintArg_struct _T1C;_T1C.tag= 1;_T11= v;_T12= _T11.curr;_T13= (int*)_T12;_T14= 
+i= i + 1;goto _TLF;_TLE:;}{struct Cyc_Int_pa_PrintArg_struct _T1D;_T1D.tag= 1;_T13= v;_T14= v;_T15= 
 # 40
-_check_null(_T13);_T15= v;_T16= _get_fat_size(_T15,sizeof(int));_T17= _T16 - 1U;_T18= (int)_T17;_T1C.f1= _T14[_T18];_T10= _T1C;}{struct Cyc_Int_pa_PrintArg_struct _T1C=_T10;void*_T1D[1];_T1D[0]= & _T1C;_T19= oc;_T1A= _tag_fat("%d}",sizeof(char),4U);_T1B= _tag_fat(_T1D,sizeof(void*),1);Cyc_fprintf(_T19,_T1A,_T1B);}}
+_get_fat_size(_T14,sizeof(int));_T16= (size_t)1;_T17= _T15 - _T16;_T18= _check_fat_subscript(_T13,sizeof(int),_T17);_T19= (int*)_T18;_T1D.f1= *_T19;_T12= _T1D;}{struct Cyc_Int_pa_PrintArg_struct _T1D=_T12;void*_T1E[1];_T1E[0]= & _T1D;_T1A= oc;_T1B= _tag_fat("%d}",sizeof(char),4U);_T1C= _tag_fat(_T1E,sizeof(void*),1);Cyc_fprintf(_T1A,_T1B,_T1C);}}
 # 43
 void Cyc_Output_output_tables(struct Cyc___cycFILE*oc,struct Cyc_Compact_Lex_tables*tbl){struct Cyc___cycFILE*_T0;struct _fat_ptr _T1;struct _fat_ptr _T2;struct Cyc___cycFILE*_T3;struct Cyc_Compact_Lex_tables*_T4;struct _fat_ptr _T5;struct Cyc___cycFILE*_T6;struct _fat_ptr _T7;struct _fat_ptr _T8;struct Cyc___cycFILE*_T9;struct Cyc_Compact_Lex_tables*_TA;struct _fat_ptr _TB;struct Cyc___cycFILE*_TC;struct _fat_ptr _TD;struct _fat_ptr _TE;struct Cyc___cycFILE*_TF;struct Cyc_Compact_Lex_tables*_T10;struct _fat_ptr _T11;struct Cyc___cycFILE*_T12;struct _fat_ptr _T13;struct _fat_ptr _T14;struct Cyc___cycFILE*_T15;struct Cyc_Compact_Lex_tables*_T16;struct _fat_ptr _T17;struct Cyc___cycFILE*_T18;struct _fat_ptr _T19;struct _fat_ptr _T1A;struct Cyc___cycFILE*_T1B;struct Cyc_Compact_Lex_tables*_T1C;struct _fat_ptr _T1D;struct Cyc___cycFILE*_T1E;struct _fat_ptr _T1F;struct _fat_ptr _T20;struct Cyc___cycFILE*_T21;struct _fat_ptr _T22;struct _fat_ptr _T23;_T0= oc;_T1= 
 _tag_fat("const int lex_base[] = ",sizeof(char),24U);_T2= _tag_fat(0U,sizeof(void*),0);Cyc_fprintf(_T0,_T1,_T2);_T3= oc;_T4= tbl;_T5= _T4->base;Cyc_Output_output_array(_T3,_T5);_T6= oc;_T7= 
@@ -91,29 +91,29 @@ _T50.f1= _T46->name;_T45= _T50;}{struct Cyc_String_pa_PrintArg_struct _T50=_T45;
 # 139
 _tag_fat("%s %s(Lexbuf<`a> lexbuf%s) { return %s_rec(lexbuf,%d%s); }\n",sizeof(char),60U);_T4C= _tag_fat(_T53,sizeof(void*),6);Cyc_fprintf(_T4A,_T4B,_T4C);}}}}}}}char Cyc_Output_Table_overflow[15U]="Table_overflow";
 # 147
-void Cyc_Output_output_lexdef(struct _fat_ptr sourcename,struct Cyc___cycFILE*ic,struct Cyc___cycFILE*oc,struct Cyc_Syntax_Location*header,struct Cyc_Compact_Lex_tables*tables,struct Cyc_List_List*entry_points,struct Cyc_Syntax_Location*trailer){struct Cyc_Int_pa_PrintArg_struct _T0;struct Cyc_Compact_Lex_tables*_T1;struct _fat_ptr _T2;unsigned _T3;struct Cyc_Int_pa_PrintArg_struct _T4;struct Cyc_Compact_Lex_tables*_T5;struct _fat_ptr _T6;unsigned _T7;struct Cyc_Int_pa_PrintArg_struct _T8;struct Cyc_Compact_Lex_tables*_T9;struct _fat_ptr _TA;unsigned _TB;struct Cyc_Compact_Lex_tables*_TC;struct _fat_ptr _TD;unsigned _TE;unsigned _TF;struct Cyc_Compact_Lex_tables*_T10;struct _fat_ptr _T11;unsigned _T12;unsigned _T13;struct Cyc_Compact_Lex_tables*_T14;struct _fat_ptr _T15;unsigned _T16;unsigned _T17;struct Cyc_Compact_Lex_tables*_T18;struct _fat_ptr _T19;unsigned _T1A;unsigned _T1B;unsigned _T1C;struct Cyc___cycFILE*_T1D;struct _fat_ptr _T1E;struct _fat_ptr _T1F;struct Cyc_Compact_Lex_tables*_T20;struct _fat_ptr _T21;unsigned _T22;struct Cyc_Output_Table_overflow_exn_struct*_T23;void*_T24;struct Cyc___cycFILE*_T25;struct _fat_ptr _T26;struct _fat_ptr _T27;struct _fat_ptr _T28;struct Cyc___cycFILE*_T29;struct Cyc___cycFILE*_T2A;struct Cyc_List_List*_T2B;void*_T2C;struct Cyc_Lexgen_Automata_entry*_T2D;struct Cyc_List_List*_T2E;struct Cyc___cycFILE*_T2F;struct _fat_ptr _T30;struct _fat_ptr _T31;
+void Cyc_Output_output_lexdef(struct _fat_ptr sourcename,struct Cyc___cycFILE*ic,struct Cyc___cycFILE*oc,struct Cyc_Syntax_Location*header,struct Cyc_Compact_Lex_tables*tables,struct Cyc_List_List*entry_points,struct Cyc_Syntax_Location*trailer){size_t _T0;struct Cyc_Int_pa_PrintArg_struct _T1;struct Cyc_Compact_Lex_tables*_T2;struct _fat_ptr _T3;size_t _T4;struct Cyc_Int_pa_PrintArg_struct _T5;struct Cyc_Compact_Lex_tables*_T6;struct _fat_ptr _T7;size_t _T8;struct Cyc_Int_pa_PrintArg_struct _T9;size_t _TA;struct Cyc_Compact_Lex_tables*_TB;struct _fat_ptr _TC;size_t _TD;struct Cyc_Compact_Lex_tables*_TE;struct _fat_ptr _TF;size_t _T10;size_t _T11;struct Cyc_Compact_Lex_tables*_T12;struct _fat_ptr _T13;size_t _T14;size_t _T15;struct Cyc_Compact_Lex_tables*_T16;struct _fat_ptr _T17;size_t _T18;size_t _T19;struct Cyc_Compact_Lex_tables*_T1A;struct _fat_ptr _T1B;size_t _T1C;size_t _T1D;size_t _T1E;struct Cyc___cycFILE*_T1F;struct _fat_ptr _T20;struct _fat_ptr _T21;struct Cyc_Compact_Lex_tables*_T22;struct _fat_ptr _T23;size_t _T24;size_t _T25;struct Cyc_Output_Table_overflow_exn_struct*_T26;void*_T27;struct Cyc___cycFILE*_T28;struct _fat_ptr _T29;struct _fat_ptr _T2A;struct _fat_ptr _T2B;struct Cyc___cycFILE*_T2C;struct Cyc___cycFILE*_T2D;struct Cyc_List_List*_T2E;void*_T2F;struct Cyc_Lexgen_Automata_entry*_T30;struct Cyc_List_List*_T31;struct Cyc___cycFILE*_T32;struct _fat_ptr _T33;struct _fat_ptr _T34;_T0= (size_t)1024U;
 # 154
-Cyc_Output_copy_buffer= Cyc_Core_new_string(1024U);{struct Cyc_Int_pa_PrintArg_struct _T32;_T32.tag= 1;_T1= tables;_T2= _T1->base;_T3= 
+Cyc_Output_copy_buffer= Cyc_Core_new_string(_T0);{struct Cyc_Int_pa_PrintArg_struct _T35;_T35.tag= 1;_T2= tables;_T3= _T2->base;_T4= 
 # 156
-_get_fat_size(_T2,sizeof(int));_T32.f1= (int)_T3;_T0= _T32;}{struct Cyc_Int_pa_PrintArg_struct _T32=_T0;{struct Cyc_Int_pa_PrintArg_struct _T33;_T33.tag= 1;_T5= tables;_T6= _T5->trans;_T7= 
-_get_fat_size(_T6,sizeof(int));_T33.f1= (int)_T7;_T4= _T33;}{struct Cyc_Int_pa_PrintArg_struct _T33=_T4;{struct Cyc_Int_pa_PrintArg_struct _T34;_T34.tag= 1;_T9= tables;_TA= _T9->base;_TB= 
-_get_fat_size(_TA,sizeof(int));_TC= tables;_TD= _TC->backtrk;_TE= _get_fat_size(_TD,sizeof(int));_TF= _TB + _TE;_T10= tables;_T11= _T10->defaultX;_T12= 
-_get_fat_size(_T11,sizeof(int));_T13= _TF + _T12;_T14= tables;_T15= _T14->trans;_T16= _get_fat_size(_T15,sizeof(int));_T17= _T13 + _T16;_T18= tables;_T19= _T18->check;_T1A= 
-_get_fat_size(_T19,sizeof(int));_T1B= _T17 + _T1A;_T1C= 2U * _T1B;
+_get_fat_size(_T3,sizeof(int));_T35.f1= (int)_T4;_T1= _T35;}{struct Cyc_Int_pa_PrintArg_struct _T35=_T1;{struct Cyc_Int_pa_PrintArg_struct _T36;_T36.tag= 1;_T6= tables;_T7= _T6->trans;_T8= 
+_get_fat_size(_T7,sizeof(int));_T36.f1= (int)_T8;_T5= _T36;}{struct Cyc_Int_pa_PrintArg_struct _T36=_T5;{struct Cyc_Int_pa_PrintArg_struct _T37;_T37.tag= 1;_TA= (size_t)2;_TB= tables;_TC= _TB->base;_TD= 
+_get_fat_size(_TC,sizeof(int));_TE= tables;_TF= _TE->backtrk;_T10= _get_fat_size(_TF,sizeof(int));_T11= _TD + _T10;_T12= tables;_T13= _T12->defaultX;_T14= 
+_get_fat_size(_T13,sizeof(int));_T15= _T11 + _T14;_T16= tables;_T17= _T16->trans;_T18= _get_fat_size(_T17,sizeof(int));_T19= _T15 + _T18;_T1A= tables;_T1B= _T1A->check;_T1C= 
+_get_fat_size(_T1B,sizeof(int));_T1D= _T19 + _T1C;_T1E= _TA * _T1D;
 # 158
-_T34.f1= (int)_T1C;_T8= _T34;}{struct Cyc_Int_pa_PrintArg_struct _T34=_T8;void*_T35[3];_T35[0]= & _T32;_T35[1]= & _T33;_T35[2]= & _T34;_T1D= Cyc_stderr;_T1E= 
+_T37.f1= (int)_T1E;_T9= _T37;}{struct Cyc_Int_pa_PrintArg_struct _T37=_T9;void*_T38[3];_T38[0]= & _T35;_T38[1]= & _T36;_T38[2]= & _T37;_T1F= Cyc_stderr;_T20= 
 # 155
-_tag_fat("%d states, %d transitions, table size %d bytes\n",sizeof(char),48U);_T1F= _tag_fat(_T35,sizeof(void*),3);Cyc_fprintf(_T1D,_T1E,_T1F);}}}_T20= tables;_T21= _T20->trans;_T22= 
+_tag_fat("%d states, %d transitions, table size %d bytes\n",sizeof(char),48U);_T21= _tag_fat(_T38,sizeof(void*),3);Cyc_fprintf(_T1F,_T20,_T21);}}}_T22= tables;_T23= _T22->trans;_T24= 
 # 161
-_get_fat_size(_T21,sizeof(int));if(_T22 <= 32768U)goto _TL1A;{struct Cyc_Output_Table_overflow_exn_struct*_T32=_cycalloc(sizeof(struct Cyc_Output_Table_overflow_exn_struct));_T32->tag= Cyc_Output_Table_overflow;
-_T32->f1= 0;_T23= (struct Cyc_Output_Table_overflow_exn_struct*)_T32;}_T24= (void*)_T23;_rethrow(_T24);goto _TL1B;_TL1A: _TL1B:
- Cyc_Output_copy_chunk(sourcename,ic,oc,header);_T25= oc;_T26= 
-_tag_fat("using Lexing {\n\n",sizeof(char),17U);_T27= _tag_fat(0U,sizeof(void*),0);Cyc_fprintf(_T25,_T26,_T27);
+_get_fat_size(_T23,sizeof(int));_T25= (size_t)32768;if(_T24 <= _T25)goto _TL1A;{struct Cyc_Output_Table_overflow_exn_struct*_T35=_cycalloc(sizeof(struct Cyc_Output_Table_overflow_exn_struct));_T35->tag= Cyc_Output_Table_overflow;
+_T35->f1= 0;_T26= (struct Cyc_Output_Table_overflow_exn_struct*)_T35;}_T27= (void*)_T26;_rethrow(_T27);goto _TL1B;_TL1A: _TL1B:
+ Cyc_Output_copy_chunk(sourcename,ic,oc,header);_T28= oc;_T29= 
+_tag_fat("using Lexing {\n\n",sizeof(char),17U);_T2A= _tag_fat(0U,sizeof(void*),0);Cyc_fprintf(_T28,_T29,_T2A);
 Cyc_Output_output_tables(oc,tables);
 _TL1F: if(entry_points!=0)goto _TL1D;else{goto _TL1E;}
-_TL1D: _T28= sourcename;_T29= ic;_T2A= oc;_T2B= entry_points;_T2C= _T2B->hd;_T2D= (struct Cyc_Lexgen_Automata_entry*)_T2C;Cyc_Output_output_entry(_T28,_T29,_T2A,_T2D);_T2E= entry_points;
+_TL1D: _T2B= sourcename;_T2C= ic;_T2D= oc;_T2E= entry_points;_T2F= _T2E->hd;_T30= (struct Cyc_Lexgen_Automata_entry*)_T2F;Cyc_Output_output_entry(_T2B,_T2C,_T2D,_T30);_T31= entry_points;
 # 166
-entry_points= _T2E->tl;goto _TL1F;_TL1E: _T2F= oc;_T30= 
+entry_points= _T31->tl;goto _TL1F;_TL1E: _T32= oc;_T33= 
 # 168
-_tag_fat("\n}\n",sizeof(char),4U);_T31= _tag_fat(0U,sizeof(void*),0);Cyc_fprintf(_T2F,_T30,_T31);
+_tag_fat("\n}\n",sizeof(char),4U);_T34= _tag_fat(0U,sizeof(void*),0);Cyc_fprintf(_T32,_T33,_T34);
 Cyc_Output_copy_chunk(sourcename,ic,oc,trailer);}

@@ -142,7 +142,7 @@ namespace Justify {
       if (itemlen + 1 > indent)
         itemsep = indentstr;
       else {
-        mstring_t temp = new { for i < indent - itemlen + 1 : 0 };
+        mstring_t temp = new { for i < (unsigned)(indent - itemlen + 1) : 0 };
         for (unsigned i = 0; i < indent - itemlen; i++)
           temp[i] = ' ';
         itemsep = temp;
@@ -174,10 +174,11 @@ void usage(speclist_t<`r1,`r2> speclist, string_t errmsg) {
   fprintf(stderr, "%s", Buffer::contents(b));
 }
 
-int current            = 0;
+size_t current         = 0;
 static string_t ? args = NULL;
 
-static void stop(int prog_pos, datatype error @e, speclist_t<`r1,`r2> speclist, string_t errmsg) {
+static void stop(size_t prog_pos, datatype error @e, speclist_t<`r1,`r2> speclist,
+                 string_t errmsg) {
   string_t progname = prog_pos < numelts(args) ? args[prog_pos] : "(?)";
   switch (e) {
     case &Unknown(s):
@@ -205,8 +206,8 @@ void parse(speclist_t<`r1,`r2> speclist,
 	   string_t<`H> ?`H orig_args) {
   args = orig_args;
 
-  int initpos    = current;
-  unsigned int l = numelts(args);
+  size_t initpos = current;
+  size_t l       = numelts(args);
   // ignore any NULL that occurs at the end
   if (args[l - 1] == NULL)
     l = l - 1;

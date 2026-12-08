@@ -16,15 +16,15 @@ extern int Cyc_optind;struct Cyc_option{struct _fat_ptr name;int has_arg;int*fla
 extern int Cyc_getopt_long(int,struct _fat_ptr,struct _fat_ptr,struct _fat_ptr,int*);
 # 155 "bazel-out/k8-fastbuild/bin/cyclone/library/std/libc/stdlib.h"
 extern void exit(int);struct Cyc___cycFILE;
-# 51 "./cyclone/library/std/cycboot.h"
+# 50 "./cyclone/library/std/cycboot.h"
 extern struct Cyc___cycFILE*Cyc_stdout;
-# 53
+# 52
 extern struct Cyc___cycFILE*Cyc_stderr;
-# 100
+# 99
 extern int Cyc_fprintf(struct Cyc___cycFILE*,struct _fat_ptr,struct _fat_ptr);
-# 157
+# 156
 extern int Cyc_printf(struct _fat_ptr,struct _fat_ptr);
-# 317
+# 316
 extern void exit(int);
 # 38 "cyclone/tools/bison/files.h"
 extern struct _fat_ptr Cyc_spec_outfile;
@@ -57,7 +57,7 @@ _T4.f1= Cyc_program_name;_T0= _T4;}{struct Cyc_String_pa_PrintArg_struct _T4=_T0
 # 70
 _tag_fat("Usage: %s [-dhklnTvyv] [-b file-prefix] [-o outfile] [-p name-prefix]\n       [--debug] [--defines] [--fixed-output-files] [--no-lines]\n       [--verbose] [--version] [--help] [--yacc]\n       [--no-parser] [--token-table]\n       [--file-prefix=prefix] [--name-prefix=prefix]\n       [--output=outfile] grammar-file\n",sizeof(char),314U);_T3= _tag_fat(_T5,sizeof(void*),1);Cyc_fprintf(_T1,_T2,_T3);}}
 # 74
-void Cyc_getargs(int argc,struct _fat_ptr argv){int _T0;struct _fat_ptr _T1;struct _fat_ptr _T2;struct Cyc_option*_T3;struct _fat_ptr _T4;int _T5;int _T6;int _T7;int _T8;struct Cyc_String_pa_PrintArg_struct _T9;struct _fat_ptr _TA;struct _fat_ptr _TB;struct Cyc_String_pa_PrintArg_struct _TC;struct Cyc___cycFILE*_TD;struct _fat_ptr _TE;struct _fat_ptr _TF;int _T10;int _T11;struct Cyc_String_pa_PrintArg_struct _T12;struct Cyc_String_pa_PrintArg_struct _T13;struct _fat_ptr _T14;int _T15;unsigned char*_T16;struct _fat_ptr*_T17;struct Cyc___cycFILE*_T18;struct _fat_ptr _T19;struct _fat_ptr _T1A;struct _fat_ptr _T1B;int _T1C;unsigned char*_T1D;struct _fat_ptr*_T1E;
+void Cyc_getargs(int argc,struct _fat_ptr argv){int _T0;struct _fat_ptr _T1;struct _fat_ptr _T2;struct Cyc_option*_T3;struct _fat_ptr _T4;int _T5;int _T6;int _T7;int _T8;struct Cyc_String_pa_PrintArg_struct _T9;struct _fat_ptr _TA;struct _fat_ptr _TB;struct Cyc_String_pa_PrintArg_struct _TC;struct Cyc___cycFILE*_TD;struct _fat_ptr _TE;struct _fat_ptr _TF;int _T10;int _T11;struct Cyc_String_pa_PrintArg_struct _T12;struct Cyc_String_pa_PrintArg_struct _T13;struct _fat_ptr _T14;int _T15;size_t _T16;unsigned char*_T17;struct _fat_ptr*_T18;struct Cyc___cycFILE*_T19;struct _fat_ptr _T1A;struct _fat_ptr _T1B;struct _fat_ptr _T1C;int _T1D;size_t _T1E;unsigned char*_T1F;struct _fat_ptr*_T20;
 # 77
 register int c;
 # 79
@@ -76,9 +76,9 @@ _TL1: _T7= c;_T8= (int)_T7;switch(_T8){case 0: goto _LL0;case 121:
  Cyc_fixed_outfiles= 1;goto _LL0;case 104:
 # 101
  Cyc_usage(Cyc_stdout);
-exit(0);goto _LL0;case 86:{struct Cyc_String_pa_PrintArg_struct _T1F;_T1F.tag= 0;
+exit(0);goto _LL0;case 86:{struct Cyc_String_pa_PrintArg_struct _T21;_T21.tag= 0;
 # 106
-_T1F.f1= Cyc_version_string;_T9= _T1F;}{struct Cyc_String_pa_PrintArg_struct _T1F=_T9;void*_T20[1];_T20[0]= & _T1F;_TA= _tag_fat("%s",sizeof(char),3U);_TB= _tag_fat(_T20,sizeof(void*),1);Cyc_printf(_TA,_TB);}
+_T21.f1= Cyc_version_string;_T9= _T21;}{struct Cyc_String_pa_PrintArg_struct _T21=_T9;void*_T22[1];_T22[0]= & _T21;_TA= _tag_fat("%s",sizeof(char),3U);_TB= _tag_fat(_T22,sizeof(void*),1);Cyc_printf(_TA,_TB);}
 exit(0);goto _LL0;case 118:
 # 111
  Cyc_verboseflag= 1;goto _LL0;case 100:
@@ -104,15 +104,15 @@ exit(0);goto _LL0;case 118:
  Cyc_usage(Cyc_stderr);
 exit(1);goto _LL0;}_LL0: goto _TL0;_TL2:
 # 157
- if(Cyc_optind!=argc)goto _TL4;{struct Cyc_String_pa_PrintArg_struct _T1F;_T1F.tag= 0;
+ if(Cyc_optind!=argc)goto _TL4;{struct Cyc_String_pa_PrintArg_struct _T21;_T21.tag= 0;
 # 159
-_T1F.f1= Cyc_program_name;_TC= _T1F;}{struct Cyc_String_pa_PrintArg_struct _T1F=_TC;void*_T20[1];_T20[0]= & _T1F;_TD= Cyc_stderr;_TE= _tag_fat("%s: no grammar file given\n",sizeof(char),27U);_TF= _tag_fat(_T20,sizeof(void*),1);Cyc_fprintf(_TD,_TE,_TF);}
+_T21.f1= Cyc_program_name;_TC= _T21;}{struct Cyc_String_pa_PrintArg_struct _T21=_TC;void*_T22[1];_T22[0]= & _T21;_TD= Cyc_stderr;_TE= _tag_fat("%s: no grammar file given\n",sizeof(char),27U);_TF= _tag_fat(_T22,sizeof(void*),1);Cyc_fprintf(_TD,_TE,_TF);}
 exit(1);goto _TL5;_TL4: _TL5: _T10= Cyc_optind;_T11= argc - 1;
 # 162
-if(_T10 >= _T11)goto _TL6;{struct Cyc_String_pa_PrintArg_struct _T1F;_T1F.tag= 0;
+if(_T10 >= _T11)goto _TL6;{struct Cyc_String_pa_PrintArg_struct _T21;_T21.tag= 0;
 # 164
-_T1F.f1= Cyc_program_name;_T12= _T1F;}{struct Cyc_String_pa_PrintArg_struct _T1F=_T12;{struct Cyc_String_pa_PrintArg_struct _T20;_T20.tag= 0;_T14= argv;_T15= Cyc_optind;_T16= _check_fat_subscript(_T14,sizeof(struct _fat_ptr),_T15);_T17= (struct _fat_ptr*)_T16;_T20.f1= *_T17;_T13= _T20;}{struct Cyc_String_pa_PrintArg_struct _T20=_T13;void*_T21[2];_T21[0]= & _T1F;_T21[1]= & _T20;_T18= Cyc_stderr;_T19= 
+_T21.f1= Cyc_program_name;_T12= _T21;}{struct Cyc_String_pa_PrintArg_struct _T21=_T12;{struct Cyc_String_pa_PrintArg_struct _T22;_T22.tag= 0;_T14= argv;_T15= Cyc_optind;_T16= (size_t)_T15;_T17= _check_fat_subscript(_T14,sizeof(struct _fat_ptr),_T16);_T18= (struct _fat_ptr*)_T17;_T22.f1= *_T18;_T13= _T22;}{struct Cyc_String_pa_PrintArg_struct _T22=_T13;void*_T23[2];_T23[0]= & _T21;_T23[1]= & _T22;_T19= Cyc_stderr;_T1A= 
 # 163
-_tag_fat("%s: extra arguments ignored after '%s'\n",sizeof(char),40U);_T1A= _tag_fat(_T21,sizeof(void*),2);Cyc_fprintf(_T18,_T19,_T1A);}}goto _TL7;_TL6: _TL7: _T1B= argv;_T1C= Cyc_optind;_T1D= _check_fat_subscript(_T1B,sizeof(struct _fat_ptr),_T1C);_T1E= (struct _fat_ptr*)_T1D;
+_tag_fat("%s: extra arguments ignored after '%s'\n",sizeof(char),40U);_T1B= _tag_fat(_T23,sizeof(void*),2);Cyc_fprintf(_T19,_T1A,_T1B);}}goto _TL7;_TL6: _TL7: _T1C= argv;_T1D= Cyc_optind;_T1E= (size_t)_T1D;_T1F= _check_fat_subscript(_T1C,sizeof(struct _fat_ptr),_T1E);_T20= (struct _fat_ptr*)_T1F;
 # 166
-Cyc_infile= *_T1E;}
+Cyc_infile= *_T20;}

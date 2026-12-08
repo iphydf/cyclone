@@ -1,0 +1,58 @@
+// Overrides of `extern "C include"` declarations (`cifc.cyc`). The errors are
+// reported at the start of the block.
+
+extern "C include" {  // expect-error {{User-defined type for var_type incompatible with system version : type char *@aqual(`EQ1)@nozeroterm`EE2 != int}}
+  int var_type;
+} cyclone_override {
+  char *var_type;
+} export { * }
+
+extern "C include" {  // expect-error {{User-defined type for not_function incompatible with system version : type must be a function type to match decl}}
+  int not_function(int x) { return x; }
+} cyclone_override {
+  int not_function;
+} export { * }
+
+extern "C include" {  // expect-error {{User-defined type for function_type incompatible with system version : type int (int x) != char *@aqual(`EQ1)`EE2 (int x)}}
+  int function_type(int x) { return x; }
+} cyclone_override {
+  char *function_type(int x);
+} export { * }
+
+extern "C include" {  // expect-error {{User-defined type for Field_type incompatible with system version : type char *@aqual(`EQ1)@nozeroterm`EE2 of user definition of field x != int}}
+  struct Field_type { int x; int y; };
+} cyclone_override {
+  struct Field_type { char *x; };
+} export { * }
+
+extern "C include" {  // expect-error {{User-defined type for No_definition incompatible with system version : no user definition}}
+  struct No_definition { int x; };
+} cyclone_override {
+  struct No_definition;
+} export { * }
+
+extern "C include" {  // expect-error {{User-defined type for Tagged incompatible with system version : user @tagged annotation not allowed (ignoring)}}
+  union Tagged { int x; };
+} cyclone_override {
+  @tagged union Tagged { int x; };
+} export { * }
+
+extern "C include" {  // expect-error {{User-defined type for Enum incompatible with system version : enum merging not currently supported}}
+  enum Enum { ENUM_A, ENUM_B };
+} cyclone_override {
+  enum Enum { ENUM_A, ENUM_B };
+} export { * }
+
+extern "C include" {  // expect-error {{bad (or unsupported) user-defined type}}
+  struct Other_kind { int x; };
+} cyclone_override {
+  int Other_kind;
+} export { * }
+
+extern "C include" {  // expect-error {{Suspected mutually recursive structs -- abandoning cifc}}
+  struct Seed { int a; void *field; };
+  struct Recursive1 { struct Seed *a; struct Recursive2 *b; };  // expect-error {{hidden type variable `EB1 isn't abstracted in type struct Recursive2<}}
+  struct Recursive2 { int a; struct Recursive1 *b; };
+} cyclone_override {
+  struct Seed<`a> { int a; `a field; };
+} export { * }

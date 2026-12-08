@@ -32,7 +32,7 @@ int decode_symbol(int cum_freq[])		/* Cumulative symbol frequencies            *
     int symbol;			/* Symbol decoded                           */
     range = (long)(high-low)+1;
     cum = 					/* Find cum freq for value. */
-      (((long)(value-low)+1)*cum_freq[0]-1)/range;
+      (int)((((long)(value-low)+1)*cum_freq[0]-1)/range);
     for (symbol = 1; cum_freq[symbol]>cum; symbol++) ; /* Then find symbol. */
     high = low +				/* Narrow the code region   */
       (range*cum_freq[symbol-1])/cum_freq[0]-1;	/* to that allotted to this */

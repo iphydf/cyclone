@@ -110,9 +110,9 @@ static void dump_end() {
  *   nest properly. */
 static void pr_comment(FILE @outf, string_t s) {
   int depth = 0;
-  int len = strlen(s);
+  size_t len = strlen(s);
 
-  for (int i = 0; i < len; i++) {
+  for (size_t i = 0; i < len; i++) {
     char c = s[i];
     if (c != '[') {
       fputc(c, outf);
@@ -155,7 +155,8 @@ static void dumpdecl(decl_t d, string_t comment) {
    * out to be NULL.  puts throws Null_exception, but printf just
    * returns.  Maybe puts should not throw an exception ??
    * Actually it's weirder: puts should be throwing Failure!! */
-  printf("%s", PP::string_of_doc(Absynpp::decl2doc(d), 50));
+  let pp = Absynpp::new_printer(&Absynpp::tc_params_r);
+  printf("%s", PP::string_of_doc(Absynpp::decl2doc(pp, d), 50));
   dump_middle();
   pr_comment(stdout, comment);
   printf("\n");
@@ -211,7 +212,7 @@ static string_t sh_escape_string(string_t<`H> s) {
   /* We'll quote all special chars by prefixing with a backslash */
   let len2 = len + single_quotes + other_special;
   mstring_t s2 = new { for
-      i < len2 + 1 : '\0'
+      i < (unsigned)(len2 + 1) : '\0'
   };  // add trailing NUL
   let i = 0;
   let j = 0;
@@ -303,11 +304,11 @@ static void process_file(string_t<`H> filename) {
   }
 
   /* Parse the file into a list of declarations */
-  Warn::reset(preprocfile);
+  let sess = Session::new_session(Warn::reset(preprocfile));
   FILE @in_file = (FILE @)fopen(preprocfile, "r");
-  Lex::lex_init(true);  // must forget typedefs, may as well flush symbols too
-  let decls = Parse::parse_file(in_file);
-  Lex::lex_init(true);  // garbage collect those big tries
+  let lines = Lex::new_lines();
+  Position::set_resolver(Lex::resolver(lines));
+  let decls = Parse::parse_file(sess, lines, true, in_file);
   file_close((FILE @)in_file);
   decls = flatten_decls(decls);
   /* Find the location (pos_t) of each declaration */
@@ -329,7 +330,7 @@ static void process_file(string_t<`H> filename) {
   while ((tok = token(lb)) != NULL) {
     let $(index, comment) = *tok;
     comments = new List(comment, comments);
-    indices = new List(index, indices);
+    indices = new List((intptr_t)index, indices);
   }
   fclose(f);
   comments = List::imp_rev(comments);
@@ -401,7 +402,6 @@ int main(int argc, string_t<`H> ?`H argv)
   PP::tex_output = true;
 
   /* Set this so the absyn printer does not print out extern, etc. */
-  Absynpp::set_params(&Absynpp::tc_params_r);
   Absynpp::print_for_cycdoc = true;
 
   for (let l = List::rev(cycdoc_files); l != NULL; l = l->tl)

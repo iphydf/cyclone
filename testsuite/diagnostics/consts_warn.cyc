@@ -1,0 +1,5 @@
+// Constant evaluation (`evexp.cyc`).
+
+int left_shift[1 << -1];  // expect-warning {{left shift count is negative}}
+
+int right_shift[8 >> -1];  // expect-warning {{right shift count is negative}}

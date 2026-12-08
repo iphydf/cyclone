@@ -20,7 +20,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/types.h>
-#include <sys/wait.h>
 
 #include "core.h"
 #include "execinfo.h"
@@ -28,6 +27,7 @@
 using Core;
 
 #ifdef __linux__
+#include <sys/wait.h>
 #include <unistd.h>
 namespace Cexecinfo {
   extern "C" int backtrace(int *, int);
@@ -81,7 +81,7 @@ int bt(void) {
         "--basenames",
         "--functions",
         "--exe",
-        aprintf("/proc/%d/exe", self_pid),
+        (char const *)aprintf("/proc/%d/exe", self_pid),
         0,
     };
     if (execvp("addr2line", args) == -1)
@@ -103,7 +103,7 @@ int bt(void) {
   int outfd = tochild[1];
 
   /* Write out the addresses to look up */
-  int n = backtrace(bt, numelts(bt));
+  int n = backtrace(bt, (int)numelts(bt));
 
   for (int c = 0; c < n; c++) {
     char buf[100];
@@ -119,7 +119,8 @@ int bt(void) {
   for (int c = 0; c < n; c++) {
     bool unknown = true;
     char d;
-    int ret, pos = 0;
+    ssize_t ret;
+    int pos = 0;
 
     printf("  ");
     do {

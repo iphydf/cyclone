@@ -1,0 +1,55 @@
+// Warnings for declarations and their types.
+
+void region_kind(int *`r::R x);  // expect-warning {{Region kind ::R is deprecated; use effect kind ::E instead}}
+
+void hint_kind(`a::UB x);  // expect-warning {{Usage of deprecated kind: UB}}
+
+void hint_region_kind(int *`r::TR x);  // expect-warning {{Usage of deprecated kind: TR}} expect-warning {{Region kind ::R is deprecated; use effect kind ::E instead}}
+
+datatype Field_scope { static Field_scope_a, Field_scope_b };  // expect-warning {{ignoring scope of field Field_scope_a}}
+
+extern "C" {
+  static int static_in_c;  // expect-warning {{static declaration within extern "C"}}
+  extern "C" int nested_c;  // expect-warning {{nested extern "C" declaration}}
+}
+
+__cyclone_port_on__;  // expect-warning {{spurious __cyclone_port_on__}}
+
+// An `enum` field is exported but is no variable or function.
+extern "C include" {
+  int exported(int x) { return x; }
+  enum Not_exported { not_exported };
+} export { exported, not_exported }  // expect-warning {{not_exported is exported but not defined}}
+
+void main() {}  // expect-warning {{main declared with return type void}}
+
+typedef const int const_int_t;
+const const_int_t extra_const = 3;  // expect-warning {{extra const}}
+
+struct Wide_bitfield { int a : 40; };  // expect-warning {{bitfield larger than type}}
+
+struct Sizeof_bitfield { int a : sizeof(int); };  // expect-warning {{cannot evaluate bitfield width at compile time}}
+struct Sizeof_padding { int a; int : sizeof(int) * 0; };
+
+void pointer_offset(int *p, long long i) {
+  p + i;  // expect-warning {{integral size mismatch; conversion supplied}}
+}
+
+int array_bound[4LL];  // expect-warning {{integral size mismatch; conversion supplied}}
+
+void sizeof_typedef() {
+  sizeof(const_int_t);  // expect-warning {{qualifier within typedef type const_int_t is ignored}}
+}
+
+void shorthand(int *@aqual(ALIASABLE) `U p);  // expect-warning {{`U and `RC shorthands override explicit aqual}}
+
+extern int no_bound[];  // expect-warning {{array bound defaults to 1 here}}
+
+extern char empty_zeroterm[0] @zeroterm;  // expect-warning {{zero terminated array cannot have zero elements}}
+
+struct NeverDefined;
+extern struct NeverDefined never_defined;  // expect-warning {{struct NeverDefined was never defined.}}
+
+struct LaterAbstract<`b::A>;
+extern struct LaterAbstract<int> later_abstract;  // expect-warning {{struct LaterAbstract ended up being abstract.}}
+struct LaterAbstract<`b::A> { int n; `b last; };

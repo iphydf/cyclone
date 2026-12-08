@@ -12,7 +12,7 @@ void end() {
 
 void array_test() {
   // could definitely use more tests
-  unsigned int ?x = new { for i < 6 : 2*i }; // Note, not int ?x
+  unsigned int ?x = new { for i < 6 : 2*(unsigned int)i }; // Note, not int ?x
   unsigned int ?xp = x+3;
   CT_ASSERT(Core::arr_prevsize(xp,sizeof(*xp)) == 3);
   unsigned char ?c = new { for i < 8 : '\0' };

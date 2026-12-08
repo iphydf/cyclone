@@ -1,0 +1,7 @@
+// The pointers of `sort` in the header keep the bounds of its library.
+// flags: --inf
+#include <sort.h>
+
+static int cmp(int @a, int @b) { return *(a + 1) - *b; }
+
+void sort_all(int ?x, int n) { sort(cmp, x, n); }  // expect-error {{different pointer bounds}}

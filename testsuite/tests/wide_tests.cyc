@@ -35,10 +35,118 @@ void test_while() {
   CT_ASSERT(n == 1);
 }
 
+// The prover used to assume that every value fits in an int, so it saw the
+// branch as dead and dropped the bounds check.
+static int first_if_large(int ?a, long long n) {
+  if (n > 2147483647LL)
+    return a[0];
+  return 0;
+}
+
+void test_checks_in_large_branch() {
+  int ?a = NULL;
+  try {
+    first_if_large(a, (long long)1 << 31);
+    CT_FAIL();
+  } catch {
+    case &Array_bounds:
+      CT_OK();
+      break;
+  }
+}
+
+// The prover cut 2^31 down to 32 bits, so it read n <= 2^31 as n <= INT_MIN.
+static int first_if_at_most_2_31(int ?a, long long n) {
+  if (n >= 0 && n <= 2147483648LL)
+    return a[0];
+  return 0;
+}
+
+void test_checks_below_large_constant() {
+  int ?a = NULL;
+  try {
+    first_if_at_most_2_31(a, 1);
+    CT_FAIL();
+  } catch {
+    case &Array_bounds:
+      CT_OK();
+      break;
+  }
+}
+
+// The prover added 0xFFFFFFFF and 1 in 32 bits, so it thought x + 1 was 0.
+static int first_if_no_wrap(int ?a, long long x) {
+  if (x == 0xFFFFFFFFLL && x + 1 != 0)
+    return a[0];
+  return 0;
+}
+
+void test_checks_after_32_bit_wrap() {
+  int ?a = NULL;
+  try {
+    first_if_no_wrap(a, 0xFFFFFFFFLL);
+    CT_FAIL();
+  } catch {
+    case &Array_bounds:
+      CT_OK();
+      break;
+  }
+}
+
+// The prover took (int)n to be n, but for n = 2^31 only n is positive.
+static int at_truncated(int @{10} a, long n) {
+  if (n >= 0 && (int)n < 10)
+    return a[(int)n];
+  return 0;
+}
+
+void test_checks_truncated_index() {
+  if (sizeof(long) == sizeof(int))
+    return;  // n can't be 2^31
+  int a[10] = {for i < 10 : 0};
+  try {
+    at_truncated(a, (long)((long long)1 << 31));
+    CT_FAIL();
+  } catch {
+    case &Array_bounds:
+      CT_OK();
+      break;
+  }
+}
+
+// Subscripts and offsets were cut down to an int, so a[2^32 + 5] read a[5].
+void test_wide_subscript() {
+  if (sizeof(size_t) == sizeof(int))
+    return;  // a[n] is a[5] there
+  int ?a = new {for i < 10 : 0};
+  long long n = ((long long)1 << 32) + 5;
+  try {
+    a[n] = 1;
+    CT_FAIL();
+  } catch {
+    case &Array_bounds:
+      CT_OK();
+      break;
+  }
+  try {
+    *(a + n) = 1;
+    CT_FAIL();
+  } catch {
+    case &Array_bounds:
+      CT_OK();
+      break;
+  }
+}
+
 CT_SUITE_INIT
+CT_ADD_TEST(test_checks_after_32_bit_wrap)
+CT_ADD_TEST(test_checks_below_large_constant)
+CT_ADD_TEST(test_checks_in_large_branch)
+CT_ADD_TEST(test_checks_truncated_index)
 CT_ADD_TEST(test_if)
 CT_ADD_TEST(test_operators)
 CT_ADD_TEST(test_while)
+CT_ADD_TEST(test_wide_subscript)
 CT_SUITE_END
 
 CT_MAIN_BEGIN(print_level)

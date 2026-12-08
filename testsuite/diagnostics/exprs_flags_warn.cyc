@@ -1,0 +1,12 @@
+// Warnings of the expression type checker (`tcexp.cyc`) that need `-Wall`.
+// flags: -Wall
+int assignment_in_test(int x) {
+  if (x = 1)  // expect-warning {{assignment in test}}
+    return 1;
+  return 0;
+}
+
+void callee();
+void deref_function() {
+  (*callee)();  // expect-warning {{unnecessary dereference for function type}}
+}

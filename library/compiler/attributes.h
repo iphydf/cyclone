@@ -53,14 +53,18 @@ namespace Atts {
   extern_datacon(Attribute, Transparent_union_att);
   extern_datacon(Attribute, Overloadable_att);
   extern_datacon(Attribute, Unavailable_att);
+  extern_datacon(Attribute, Returns_twice_att);
+  extern_datacon(Attribute, Nodebug_att);
 
   // parsing: locations just in case of errors
-  attribute_t parse_nullary_att(seg_t, string_t<`H>);
-  attribute_t parse_unary_att(seg_t sloc, string_t s, seg_t eloc, exp_t e);
-  attribute_t parse_binary_att(seg_t sloc, string_t s, unsigned u1, unsigned u2);
-  attribute_t parse_format_att(seg_t loc, seg_t s2loc, string_t s1, string_t s2, unsigned u1,
+  attribute_t parse_nullary_att(Session::session_t sess, seg_t, string_t<`H>);
+  attribute_t parse_unary_att(Session::session_t sess, seg_t sloc, string_t s, seg_t eloc, exp_t e);
+  attribute_t parse_binary_att(Session::session_t sess, seg_t sloc, string_t s, unsigned u1,
                                unsigned u2);
-  attribute_t parse_args_att(seg_t loc, string_t<`H> s, List::list_t<exp_t> args);
+  attribute_t parse_format_att(Session::session_t sess, seg_t loc, seg_t s2loc, string_t s1,
+                               string_t s2, unsigned u1, unsigned u2);
+  attribute_t parse_args_att(Session::session_t sess, seg_t loc, string_t<`H> s,
+                             List::list_t<exp_t> args);
 
   // does the function (or fn pointer) type have the "noreturn" attribute?
   bool is_noreturn_fn_type(type_t);
@@ -81,11 +85,11 @@ namespace Atts {
   // returns true when a is an attribute for function types
   bool fntype_att(attribute_t);
 
-  void check_fndecl_atts(seg_t, attributes_t, bool is_defn);
-  void check_variable_atts(seg_t, vardecl_t, attributes_t);
-  void check_field_atts(seg_t, stringptr_t<`H> fn, attributes_t);
+  void check_fndecl_atts(Session::session_t sess, seg_t, attributes_t, bool is_defn);
+  void check_variable_atts(Session::session_t sess, seg_t, vardecl_t, attributes_t);
+  void check_field_atts(Session::session_t sess, seg_t, stringptr_t<`H> fn, attributes_t);
 
-  void fnTypeAttsOK(seg_t, type_t);
+  void fnTypeAttsOK(Session::session_t sess, seg_t, type_t);
 
   // returns true when a1 is equal to a2
   bool equal_att(attribute_t, attribute_t);

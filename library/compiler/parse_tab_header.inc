@@ -33,7 +33,6 @@ extern void yyprint(int, union YYSTYPE<`yy>);
 
 #include "cyclone/library/compiler/absynpp.h"
 #include "cyclone/library/compiler/attributes.h"
-#include "cyclone/library/compiler/bansheeif.h"
 #include "cyclone/library/compiler/currgn.h"
 #include "cyclone/library/compiler/flags.h"
 #include "cyclone/library/compiler/kinds.h"
@@ -50,12 +49,17 @@ using Core;
 using Hashtable;
 using List;
 
-typedef Lexing::Lexbuf<Lexing::Function_lexbuf_state<FILE @>> lexbuf_t;
+// The state of the buffer is a type variable. The parser reads from a file
+// or from a string.
+typedef Lexing::Lexbuf<`lb> lexbuf_t<`lb>;
 
 // State that we thread through the lexer and parser.
-#define YYLEX_PARAM_ARG lexbuf_t yylex_buf, union YYSTYPE<`yy> @yylval_ptr, YYLTYPE @yylloc
-#define YYLEX_ARG yylex_buf, &yylval, &yylloc
-#define YYPARSE_PARAM_ARG region_t<`yy> yyr, lexbuf_t yylex_buf
+#define YYLEX_PARAM_ARG \
+  lexbuf_t<`lb> yylex_buf, union YYSTYPE<`yy> @yylval_ptr, YYLTYPE @yylloc, Lex::state_t
+#define YYLEX_ARG yylex_buf, &yylval, &yylloc, pstate->lex
+#define YYPARSE_PARAM_ARG region_t<`yy> yyr, lexbuf_t<`lb> yylex_buf, Parse::parse_state_t pstate
+#define YYERROR_PARAM_ARG , Lex::state_t, Session::session_t, seg_t
+#define YYERROR_ARG , pstate->lex, pstate->sess, yylloc.first_line
 
 #define LOC(s, e) (Position::loc_to_seg(s.first_line))
 #define SLOC(s) (Position::loc_to_seg(s.first_line))
@@ -63,10 +67,20 @@ typedef Lexing::Lexbuf<Lexing::Function_lexbuf_state<FILE @>> lexbuf_t;
 
 namespace Parse {
 
-  // Flag that's turned on when processing tempest code instead of cyclone.
-  // We interpreter "*" as a fat pointer there and intend for regions to
-  // default to the heap (along with some other trickery).
-  static bool parsing_tempest = false;  // FLAG
+  // The state of the parser for one source.
+  struct ParseState {
+    Session::session_t sess;
+    Lex::state_t lex;
+    list_t<decl_t> result;
+    // Flag that's turned on when processing tempest code instead of cyclone.
+    // We interpreter "*" as a fat pointer there and intend for regions to
+    // default to the heap (along with some other trickery).
+    bool parsing_tempest;
+    int inside_noinference_block;
+    // How many enums without a name have got one.
+    int enums;
+  };
+  typedef struct ParseState @parse_state_t;
 
   // flattened lists
   struct FlatList<`a::A, `r> {
@@ -156,38 +170,34 @@ enum Storage_class
   typedef struct Tms @`r tms_t<`r>;
 
   ////////////////////////// forward references //////////////////////
-  static type_t collapse_type_specifiers(type_specifier_t, seg_t);
+  static type_t collapse_type_specifiers(parse_state_t, type_specifier_t, seg_t);
   static $(tqual_t, type_t, list_t<tvar_t>, list_t<attribute_t>)
-      apply_tms(tqual_t, type_t, list_t<attribute_t, `H>, list_t<type_modifier_t>);
+      apply_tms(parse_state_t, tqual_t, type_t, list_t<attribute_t, `H>, list_t<type_modifier_t>);
 
-  ////////////////// global state (we're not re-entrant) ////////////////
-  static list_t<decl_t> parse_result = NULL;
-  static list_t<$(type_t, list_t<BansheeIf::constraint_t, `H>) @`H, `H> constraint_graph = NULL;
-  static bool inside_function_definition = false;
-  static int inside_noinference_block = 0;
-
-  static `a parse_abort(seg_t loc, string_t<`H> msg) __attribute__((noreturn)) {
-    Warn::err2(loc, msg);
+  static `a parse_abort(parse_state_t pstate, seg_t loc, string_t<`H> msg)
+      __attribute__((noreturn)) {
+    Warn::error2(pstate->sess->diag, loc, msg);
     throw new Exit;
   }
 
-  static type_t type_name_to_type($(var_opt_t, tqual_t, type_t) @tqt, seg_t loc) {
+  static type_t type_name_to_type(parse_state_t pstate, $(var_opt_t, tqual_t, type_t) @tqt,
+                                  seg_t loc) {
     let &$(_, tq, t) = tqt;
     if (tq.print_const || tq.q_volatile || tq.q_restrict) {
       if (tq.loc != 0)
         loc = tq.loc;
-      Warn::warn(loc, "qualifier on type is ignored");
+      Warn::warning(pstate->sess->diag, Warn::WQualifier, loc, "qualifier on type is ignored");
     }
     return t;
   }
 
   ////////////////// Collapsing pointer qualifiers ///////////////////////////
-  static type_modifier_t<`r> make_pointer_mod(region_t<`r> r, ptrloc_t loc, booltype_t nullable,
-                                              ptrbound_t bound, type_t eff, pointer_quals_t pqs,
-                                              tqual_t tqs) {
+  static type_modifier_t<`r> make_pointer_mod(parse_state_t pstate, region_t<`r> r, ptrloc_t loc,
+                                              booltype_t nullable, ptrbound_t bound, type_t eff,
+                                              pointer_quals_t pqs, tqual_t tqs) {
     // for now, the last qualifier wins and overrides previous ones
-    booltype_t zeroterm = Tcutil::any_bool(NULL);
-    booltype_t autoreleased = Tcutil::any_bool(NULL);
+    booltype_t zeroterm = Tcutil::any_bool(pstate->sess, NULL);
+    booltype_t autoreleased = Tcutil::any_bool(pstate->sess, NULL);
     type_opt_t aqual = NULL;  // default determined by usage -- non-functions are `q <= RESTRICTED
 
     for (; pqs != NULL; pqs = pqs->tl)
@@ -227,16 +237,17 @@ enum Storage_class
           break;
       }
     return rnew(r) Pointer_mod(
-        PtrAtts(
-            eff, nullable, bound, zeroterm, loc, autoreleased,
-            aqual != NULL ? aqual : aqual_var_type(new_evar(&Kinds::aqko, NULL), rtd_qual_type)),
+        PtrAtts(eff, nullable, bound, zeroterm, loc, autoreleased,
+                aqual != NULL
+                    ? aqual
+                    : aqual_var_type(new_evar(pstate->sess, &Kinds::aqko, NULL), rtd_qual_type)),
         tqs);
   }
 
   ////////////////// Functions for creating abstract syntax //////////////////
-  static void check_single_constraint(seg_t loc, string_t id) {
+  static void check_single_constraint(parse_state_t pstate, seg_t loc, string_t id) {
     if (zstrcmp(id, "single"))
-      Warn::err(loc, id, " is not a valid effect constraint");
+      Warn::error(pstate->sess->diag, loc, "%s is not a valid effect constraint", id);
   }
 
   static type_t effect_from_atomic(types_t effs) {
@@ -246,19 +257,19 @@ enum Storage_class
       return join_eff(effs);
   }
 
-  static qvar_t gensym_enum() {
+  static qvar_t gensym_enum(parse_state_t pstate) {
     // a way to gensym an enum name
-    static int enum_counter = 0;
-
-    return new $(Rel_n(NULL), new (string_t) aprintf("__anonymous_enum_%d__", enum_counter++));
+    return new $(Rel_n(NULL), new (string_t) aprintf("__anonymous_enum_%d__", pstate->enums++));
   }
 
-  static aggrfield_t make_aggr_field(seg_t loc, $(tms_t, $(exp_opt_t, exp_opt_t) @) @field_info) {
+  static aggrfield_t make_aggr_field(parse_state_t pstate, seg_t loc,
+                                     $(tms_t, $(exp_opt_t, exp_opt_t) @) @field_info) {
     let &$(&$(varloc, qid, tq, t, tvs, atts), &$(widthopt, reqopt)) = field_info;
     if (tvs != NULL)
-      Warn::err(loc, "bad type params in struct field");
+      Warn::error(pstate->sess->diag, loc, "bad type params in struct field");
     if (is_qvar_qualified(qid))
-      Warn::err(loc, "struct or union field cannot be qualified with a namespace");
+      Warn::error(pstate->sess->diag, loc,
+                  "struct or union field cannot be qualified with a namespace");
     return new Aggrfield{
         .name = (*qid)[1],
         .tq = tq,
@@ -327,11 +338,12 @@ enum Storage_class
   }
 
   // convert any array types to pointer types
-  static type_t array2ptr(type_t t, bool argposn) {
+  static type_t array2ptr(parse_state_t pstate, type_t t, bool argposn) {
     // FIX: don't lose zero-term location
     return Tcutil::is_array_type(t)
-               ? Tcutil::promote_array(t, argposn ? new_evar(&Kinds::eko, NULL) : heap_rgn_type,
-                                       al_qual_type, false)
+               ? Tcutil::promote_array(
+                     t, argposn ? new_evar(pstate->sess, &Kinds::eko, NULL) : heap_rgn_type,
+                     al_qual_type, false)
                : t;
   }
 
@@ -463,7 +475,8 @@ enum Storage_class
 
   // convert an identifier to a type -- if it's the special identifier
   // `H then return HeapRgn, otherwise, return a type variable.
-  static type_t id2type(string_t<`H> s, kindbound_t k, type_opt_t aliashint, seg_t loc) {
+  static type_t id2type(parse_state_t pstate, string_t<`H> s, kindbound_t k, type_opt_t aliashint,
+                        seg_t loc) {
     if (zstrcmp(s, "`H") == 0)
       return heap_rgn_type;
     // eventually parse these as regular type vars
@@ -472,12 +485,12 @@ enum Storage_class
     if (zstrcmp(s, "`RC") == 0)
       return refcnt_rgn_shorthand_type;
     if (zstrcmp(s, CurRgn::curr_rgn_name) == 0)
-      return CurRgn::curr_rgn_type();
-    aliashint = Kinds::consistent_aliashint(loc, k, aliashint);
+      return CurRgn::curr_rgn_type(pstate->sess);
+    aliashint = Kinds::consistent_aliashint(pstate->sess, loc, k, aliashint);
     return var_type(new Tvar(new s, -1, k, aliashint));
   }
 
-  static type_t id2aqual(seg_t loc, string_t<`H> s) {
+  static type_t id2aqual(parse_state_t pstate, seg_t loc, string_t<`H> s) {
     if (strlen(s) == 2) {
       switch (s[1]) {
         case 'A':
@@ -492,16 +505,16 @@ enum Storage_class
     } else if (strlen(s) == 3)
       if (s[1] == 'R' && s[2] == 'C')
         return rc_qual_type;
-    Warn::err2(loc, "bad aqual bound ", s);
+    Warn::error2(pstate->sess->diag, loc, "bad aqual bound ", s);
     return al_qual_type;
   }
 
-  static pointer_quals_t<`yy> insert_aqual(region_t<`yy> yy, pointer_quals_t<`yy> qlist,
-                                           aqualtype_t aq, seg_t loc) {
+  static pointer_quals_t<`yy> insert_aqual(parse_state_t pstate, region_t<`yy> yy,
+                                           pointer_quals_t<`yy> qlist, aqualtype_t aq, seg_t loc) {
     for (_ l = qlist; l != NULL; l = l->tl) {
       switch (l->hd) {
         case &Alias_ptrqual(...):
-          Warn::err2(loc, "Multiple alias qualifiers");
+          Warn::error2(pstate->sess->diag, loc, "Multiple alias qualifiers");
           return qlist;
         default:
           break;
@@ -510,28 +523,35 @@ enum Storage_class
     return rnew(yy) List{rnew(yy) Alias_ptrqual(aq), qlist};
   }
 
-  static void tvar_ok(string_t<`H> s, seg_t loc) {
+  static void tvar_ok(parse_state_t pstate, string_t<`H> s, seg_t loc) {
     if (zstrcmp(s, "`H") == 0)
-      Warn::err(loc, "bad occurrence of heap region");
+      Warn::error(pstate->sess->diag, loc, "bad occurrence of heap region");
     if (zstrcmp(s, "`U") == 0)
-      Warn::err(loc, "bad occurrence of unique region");
+      Warn::error(pstate->sess->diag, loc, "bad occurrence of unique region");
     if (zstrcmp(s, "`RC") == 0)
-      Warn::err(loc, "bad occurrence of refcounted region");
+      Warn::error(pstate->sess->diag, loc, "bad occurrence of refcounted region");
     if (zstrcmp(s, CurRgn::curr_rgn_name) == 0)
-      Warn::err(loc, "bad occurrence of \"current\" region");
+      Warn::error(pstate->sess->diag, loc, "bad occurrence of \"current\" region");
   }
 
   // convert a list of types to a list of typevars -- the parser can't
   // tell lists of types apart from lists of typevars easily so we parse
   // them as types and then convert them back to typevars.  See
   // productions "struct_or_union_specifier" and "datatype_specifier";
-  static tvar_t typ2tvar(seg_t loc, type_t t) {
+  static tvar_t typ2tvar(parse_state_t pstate, seg_t loc, type_t t) {
     switch (t) {
       case &VarType(pr):
         return pr;
       default:
-        parse_abort(loc, "expecting a list of type variables, not types");
+        parse_abort(pstate, loc, "expecting a list of type variables, not types");
     }
+  }
+
+  static list_t<tvar_t> typs2tvars(parse_state_t pstate, seg_t loc, list_t<type_t> ts) {
+    list_t<tvar_t> tvs = NULL;
+    for (; ts != NULL; ts = ts->tl)
+      tvs = new List(typ2tvar(pstate, loc, ts->hd), tvs);
+    return List::imp_rev(tvs);
   }
 
   // if tvar's kind is unconstrained, set it to k
@@ -551,7 +571,7 @@ enum Storage_class
   }
 
   // Convert an old-style function into a new-style function
-  static list_t<type_modifier_t<`yy>, `yy> oldstyle2newstyle(region_t<`yy> yy,
+  static list_t<type_modifier_t<`yy>, `yy> oldstyle2newstyle(parse_state_t pstate, region_t<`yy> yy,
                                                              list_t<type_modifier_t<`yy>, `yy> tms,
                                                              List_t<decl_t> tds, seg_t loc) {
     // If no function is found, or the function is not innermost, then
@@ -567,13 +587,13 @@ enum Storage_class
           // Yes
           switch (args) {
             case &WithTypes(...):
-              Warn::warn(loc,
+              Warn::warning(pstate->sess->diag, Warn::WIgnored, loc,
                          "function declaration with both new- and old-style "
                          "parameter declarations; ignoring old-style");
               return tms;
             case &NoTypes(ids, _):
               if (length(ids) != length(tds))
-                parse_abort(loc,
+                parse_abort(pstate, loc,
                             "wrong number of parameter declarations in old-style "
                             "function declaration");
               // replace each parameter with the right typed version
@@ -587,19 +607,20 @@ enum Storage_class
                       if (zstrptrcmp((*vd->name)[1], ids->hd) != 0)
                         continue;
                       if (vd->initializer != NULL)
-                        parse_abort(x->loc, "initializer found in parameter declaration");
+                        parse_abort(pstate, x->loc, "initializer found in parameter declaration");
                       if (is_qvar_qualified(vd->name))
-                        parse_abort(x->loc, "namespaces forbidden in parameter declarations");
+                        parse_abort(pstate, x->loc,
+                                    "namespaces forbidden in parameter declarations");
                       rev_new_params =
                           new List(new $((*vd->name)[1], vd->tq, vd->type), rev_new_params);
                       goto L;
                     default:
-                      parse_abort(x->loc, "nonvariable declaration in parameter type");
+                      parse_abort(pstate, x->loc, "nonvariable declaration in parameter type");
                   }
                 }
               L:
                 if (tds2 == NULL)
-                  parse_abort(loc, strconcat(*ids->hd, " is not given a type"));
+                  parse_abort(pstate, loc, strconcat(*ids->hd, " is not given a type"));
               }
               return rnew(yy) List(rnew(yy) Function_mod(rnew(yy) WithTypes(
                                        imp_rev(rev_new_params), false, NULL, NULL, NULL, NULL, NULL,
@@ -610,18 +631,18 @@ enum Storage_class
         // No, keep looking for the innermost function
         fallthru;
       default:
-        return rnew(yy) List(tms->hd, oldstyle2newstyle(yy, tms->tl, tds, loc));
+        return rnew(yy) List(tms->hd, oldstyle2newstyle(pstate, yy, tms->tl, tds, loc));
     }
   }
 
   // make a top-level function declaration out of a declaration-specifier
   // (return type, etc.), a declarator (the function name and args),
   // a declaration list (for old-style function definitions), and a statement.
-  static fndecl_t make_function(region_t<`yy> yy, decl_spec_t *dso, declarator_t<`yy> d,
-                                list_t<decl_t> tds, stmt_t body, seg_t loc) {
+  static fndecl_t make_function(parse_state_t pstate, region_t<`yy> yy, decl_spec_t *dso,
+                                declarator_t<`yy> d, list_t<decl_t> tds, stmt_t body, seg_t loc) {
     // Handle old-style parameter declarations
     if (tds != NULL)
-      d = Declarator(d.id, d.varloc, oldstyle2newstyle(yy, d.tms, tds, loc));
+      d = Declarator(d.id, d.varloc, oldstyle2newstyle(pstate, yy, d.tms, tds, loc));
     scope_t sc = Public;
     type_specifier_t tss = empty_spec(loc);
     tqual_t tq = empty_tqual(0);
@@ -644,32 +665,28 @@ enum Storage_class
           sc = Static;
           break;
         default:
-          Warn::err(loc, "bad storage class on function");
+          Warn::error(pstate->sess->diag, loc, "bad storage class on function");
           break;
       }
     }
 
-    let t = collapse_type_specifiers(tss, loc);
-    let $(fn_tqual, fn_type, x, out_atts) = apply_tms(tq, t, atts, d.tms);
+    let t = collapse_type_specifiers(pstate, tss, loc);
+    let $(fn_tqual, fn_type, x, out_atts) = apply_tms(pstate, tq, t, atts, d.tms);
     // what to do with the left-over attributes out_atts?  I'm just
     // going to append them to the function declaration and let the
     // type-checker deal with it.
     if (x != NULL)  // Example:   `a f<`b><`a>(`a x) {...}
-      Warn::warn(loc, "bad type params, ignoring");
+      Warn::warning(pstate->sess->diag, Warn::WIgnored, loc, "bad type params, ignoring");
 
     switch (fn_type)  // fn_type had better be a FnType
     {
       case &FnType(i):
         for (let args2 = i.args; args2 != NULL; args2 = args2->tl)
           if ((*args2->hd)[0] == NULL) {
-            Warn::err(loc, "missing argument variable in function prototype");
+            Warn::error(pstate->sess->diag, loc, "missing argument variable in function prototype");
             (*args2->hd)[0] = new "?";
           }
 
-#if 0
-      if (Flags::interproc)
-	Tcutil::introduce_cvars (fn_type);
-#endif
         // We don't fill in the cached type here because we may need
         // to figure out the bound type variables and the effect.
         i.attributes = append(i.attributes, out_atts);
@@ -684,7 +701,7 @@ enum Storage_class
                           .orig_scope = sc,
                           .escapes = false};
       default:
-        parse_abort(loc, "declarator is not a function prototype");
+        parse_abort(pstate, loc, "declarator is not a function prototype");
     }
   }
 
@@ -695,26 +712,30 @@ enum Storage_class
   // to produce a new type specifier.  Warns when you have duplicates
   // such as "signed signed" but ignores conflicts such as "signed unsigned".
   // These are caught when collapse_type_specifiers is called.
-  static type_specifier_t combine_specifiers(seg_t loc, type_specifier_t s1, type_specifier_t s2) {
+  static type_specifier_t combine_specifiers(parse_state_t pstate, seg_t loc, type_specifier_t s1,
+                                             type_specifier_t s2) {
     if (s1.Signed_spec && s2.Signed_spec)
-      Warn::warn(loc, sign_msg);
+      Warn::warning(pstate->sess->diag, Warn::WSpecifiers, loc, sign_msg);
     s1.Signed_spec |= s2.Signed_spec;
     if (s1.Unsigned_spec && s2.Unsigned_spec)
-      Warn::warn(loc, sign_msg);
+      Warn::warning(pstate->sess->diag, Warn::WSpecifiers, loc, sign_msg);
     s1.Unsigned_spec |= s2.Unsigned_spec;
     if (s1.Short_spec && s2.Short_spec)
-      Warn::warn(loc, "too many occurrences of short in specifiers");
+      Warn::warning(pstate->sess->diag, Warn::WSpecifiers, loc,
+                    "too many occurrences of short in specifiers");
     s1.Short_spec |= s2.Short_spec;
     if (s1.Complex_spec && s2.Complex_spec)
-      Warn::warn(loc, "too many occurrences of _Complex or __complex__ in specifiers");
+      Warn::warning(pstate->sess->diag, Warn::WSpecifiers, loc,
+                 "too many occurrences of _Complex or __complex__ in specifiers");
     s1.Complex_spec |= s2.Complex_spec;
     if ((s1.Long_Long_spec && s2.Long_Long_spec) || (s1.Long_Long_spec && s2.Long_spec) ||
         (s2.Long_Long_spec && s1.Long_spec))
-      Warn::warn(loc, "too many occurrences of long in specifiers");
+      Warn::warning(pstate->sess->diag, Warn::WSpecifiers, loc,
+                    "too many occurrences of long in specifiers");
     s1.Long_Long_spec = (s1.Long_Long_spec || s2.Long_Long_spec || (s1.Long_spec && s2.Long_spec));
     s1.Long_spec = !s1.Long_Long_spec && (s1.Long_spec || s2.Long_spec);
     if (s1.Valid_type_spec && s2.Valid_type_spec)
-      Warn::err(loc,
+      Warn::error(pstate->sess->diag, loc,
                 "at most one type may appear within a type specifier \n\t(missing ';' or ','?)");
     else if (s2.Valid_type_spec) {
       s1.Type_spec = s2.Type_spec;
@@ -726,7 +747,7 @@ enum Storage_class
   // Given a type-specifier, determines the type.  This just really
   // needs to look for conflicts (e.g., "signed unsigned") and collapse
   // the specifier down to a type.
-  static type_t collapse_type_specifiers(type_specifier_t ts, seg_t loc) {
+  static type_t collapse_type_specifiers(parse_state_t pstate, type_specifier_t ts, seg_t loc) {
     bool seen_type = ts.Valid_type_spec;
     bool seen_sign = ts.Signed_spec || ts.Unsigned_spec;
     bool seen_size = ts.Short_spec || ts.Long_spec || ts.Long_Long_spec;
@@ -737,12 +758,12 @@ enum Storage_class
     if (seen_size || seen_sign)  // optimization: avoid these for non-ints
     {
       if (ts.Signed_spec && ts.Unsigned_spec)
-        Warn::err(loc, sign_msg);
+        Warn::error(pstate->sess->diag, loc, sign_msg);
       if (ts.Unsigned_spec)
         sgn = Unsigned;
       if ((ts.Short_spec && (ts.Long_spec || ts.Long_Long_spec)) ||
           (ts.Long_spec && ts.Long_Long_spec))
-        Warn::err(loc, sign_msg);
+        Warn::error(pstate->sess->diag, loc, sign_msg);
       if (ts.Short_spec)
         sz = Short_sz;
       if (ts.Long_spec)
@@ -756,7 +777,7 @@ enum Storage_class
       if (!seen_sign && !seen_size) {
         if (ts.Complex_spec)
           return complex_type(double_type);
-        Warn::warn(loc, "missing type within specifier");
+        Warn::warning(pstate->sess->diag, Warn::WSpecifiers, loc, "missing type within specifier");
       }
       if (ts.Complex_spec)
         return complex_type(int_type(sgn, sz));
@@ -775,6 +796,8 @@ enum Storage_class
           t = complex_type(t);
         break;
       case &AppType(&FloatCon(_), _):
+        if (seen_sign)
+          Warn::error(pstate->sess->diag, loc, "sign specification on non-integral type");
         if (seen_size)  // hack: if we've seen "long" then sz will be long_double_type
           t = long_double_type;
         if (ts.Complex_spec)
@@ -782,37 +805,43 @@ enum Storage_class
         break;
       default:
         if (seen_sign)
-          Warn::err(loc, "sign specification on non-integral type");
+          Warn::error(pstate->sess->diag, loc, "sign specification on non-integral type");
         if (seen_size)
-          Warn::err(loc, "size qualifier on non-integral type");
+          Warn::error(pstate->sess->diag, loc, "size qualifier on non-integral type");
         break;
     }
     return t;
   }
 
-  static list_t<tms_t<`r>, `r> apply_tmss(region_t<`r> r, tqual_t tq, type_t t,
-                                          declarators_t<`r> ds, attributes_t shared_atts) {
+  static list_t<tms_t<`r>, `r> apply_tmss(parse_state_t pstate, region_t<`r> r, tqual_t tq,
+                                          type_t t, declarators_t<`r> ds,
+                                          attributes_t shared_atts) {
     if (ds == NULL)
       return NULL;
     declarator_t d = ds->hd;
     let q = d.id;
     let varloc = d.varloc;
-    let $(tq2, new_typ, tvs, atts) = apply_tms(tq, t, shared_atts, d.tms);
+    let $(tq2, new_typ, tvs, atts) = apply_tms(pstate, tq, t, shared_atts, d.tms);
     // NB: we copy the type here to avoid sharing definitions
     // but we avoid the copy when ds->tl is NULL
-    let tl = (ds->tl == NULL) ? NULL : apply_tmss(r, tq, Tcutil::copy_type(t), ds->tl, shared_atts);
+    let tl = (ds->tl == NULL)
+                 ? NULL
+                 : apply_tmss(pstate, r, tq, Tcutil::copy_type(t), ds->tl, shared_atts);
     return rnew(r) List(rnew(r) Tms(varloc, q, tq2, new_typ, tvs, atts), tl);
   }
 
   static $(tqual_t, type_t, list_t<tvar_t>, list_t<attribute_t>)
-      apply_tms(tqual_t tq, type_t t, list_t<attribute_t, `H> atts, list_t<type_modifier_t> tms) {
+      apply_tms(parse_state_t pstate, tqual_t tq, type_t t, list_t<attribute_t, `H> atts,
+                list_t<type_modifier_t> tms) {
     if (tms == NULL)
       return $(tq, t, NULL, atts);
     switch (tms->hd) {
       case &Carray_mod(zeroterm, ztloc):
-        return apply_tms(empty_tqual(0), array_type(t, tq, NULL, zeroterm, ztloc), atts, tms->tl);
+        return apply_tms(pstate, empty_tqual(0), array_type(t, tq, NULL, zeroterm, ztloc), atts,
+                         tms->tl);
       case &ConstArray_mod(e, zeroterm, ztloc):
-        return apply_tms(empty_tqual(0), array_type(t, tq, e, zeroterm, ztloc), atts, tms->tl);
+        return apply_tms(pstate, empty_tqual(0), array_type(t, tq, e, zeroterm, ztloc), atts,
+                         tms->tl);
       case &Function_mod(args): {
         switch (args) {
           case &WithTypes(args2, c_vararg, cyc_vararg, eff, effc, qb, chks, req, ens, thrw):
@@ -879,14 +908,14 @@ enum Storage_class
             // convert result type from array to pointer result
             if (tags != NULL)
               t = substitute_tags(tags, t);
-            t = array2ptr(t, false);
+            t = array2ptr(pstate, t, false);
             // convert any array arguments to suitable	pointer arguments
             // and substitute away any implicit tag arguments.
             for (let a = args2; a != NULL; a = a->tl) {
               let &$(vopt, tq, *t) = a->hd;
               if (tags != NULL)
                 *t = substitute_tags(tags, *t);
-              *t = array2ptr(*t, true);
+              *t = array2ptr(pstate, *t, true);
             }
             // Note, we throw away the tqual argument.	An example where
             // this comes up is "const int f (char c)"; it doesn't really
@@ -894,12 +923,12 @@ enum Storage_class
             // (or volatile, or restrict).  The result will be copied
             // anyway.	TODO: maybe we should issue a warning.	But right
             // now we don't have a loc so the warning will be confusing.
-            return apply_tms(empty_tqual(tq.loc),
-                             function_type(typvars, eff, tq, t, args2, c_vararg, cyc_vararg, effc,
-                                           qb, fn_atts, chks, req, ens, thrw),
+            return apply_tms(pstate, empty_tqual(tq.loc),
+                             function_type(pstate->sess, typvars, eff, tq, t, args2, c_vararg,
+                                           cyc_vararg, effc, qb, fn_atts, chks, req, ens, thrw),
                              new_atts, tms->tl);
           case &NoTypes(_, loc):
-            parse_abort(loc, "function declaration without parameter types");
+            parse_abort(pstate, loc, "function declaration without parameter types");
         }
       }
       case &TypeParams_mod(ts, loc, _):
@@ -911,23 +940,38 @@ enum Storage_class
         // Otherwise, it is an error in the program if we get here;
         // TypeParams should already have been consumed by an outer
         // Function (see last case).
-        parse_abort(loc,
+        parse_abort(pstate, loc,
                     "type parameters must appear before function arguments "
                     "in declarator");
       case &Pointer_mod(ptratts, tq2):
-        return apply_tms(tq2, pointer_type(PtrInfo(t, tq, ptratts)), atts, tms->tl);
+        return apply_tms(pstate, tq2, pointer_type(PtrInfo(t, tq, ptratts)), atts, tms->tl);
       case &Attributes_mod(loc, atts2):
         // FIX: get this in line with GCC
         // attributes get attached to function types -- I doubt that this
         // is GCC's behavior but what else to do?
-        return apply_tms(tq, t, List::append(atts, atts2), tms->tl);
+        switch (t) {
+          // The attributes right after a function are its own, like the
+          // `__cdecl` in `void (__cdecl *)(void)`.
+          case &FnType(i):
+            attributes_t fn_atts = NULL, other_atts = NULL;
+            for (_ as = atts2; as != NULL; as = as->tl)
+              if (Atts::fntype_att(as->hd))
+                fn_atts = new List(as->hd, fn_atts);
+              else
+                other_atts = new List(as->hd, other_atts);
+            i.attributes = List::append(i.attributes, List::imp_rev(fn_atts));
+            let rest_atts = List::append(atts, List::imp_rev(other_atts));
+            return apply_tms(pstate, tq, new FnType(i), rest_atts, tms->tl);
+          default:
+            return apply_tms(pstate, tq, t, List::append(atts, atts2), tms->tl);
+        }
     }
   }
 
   // given a specifier-qualifier list, warn and ignore about any nested type
   // definitions and return the collapsed type.
-  type_t speclist2typ(type_specifier_t tss, seg_t loc) {
-    return collapse_type_specifiers(tss, loc);
+  type_t speclist2typ(parse_state_t pstate, type_specifier_t tss, seg_t loc) {
+    return collapse_type_specifiers(pstate, tss, loc);
   }
 
   // convert an (optional) variable, tqual, type, and type
@@ -935,10 +979,10 @@ enum Storage_class
   // the typedef with the lexer.
   // TJ: FIX the tqual should make it into the typedef as well,
   // e.g., typedef const int CI;
-  static decl_t v_typ_to_typedef(seg_t loc, tms_t<`r> t) {
+  static decl_t v_typ_to_typedef(parse_state_t pstate, seg_t loc, tms_t<`r> t) {
     let &$(varloc, x, tq, typ, tvs, atts) = t;
     // tell the lexer that x is a typedef identifier
-    Lex::register_typedef(x);
+    Lex::register_typedef(pstate->lex, x);
     // if the "type" is an evar, then the typedef is abstract
     opt_t<kind_t> kind;
     type_opt_t type;
@@ -991,15 +1035,16 @@ enum Storage_class
   // `a, const, etc.), and a list of declarators and initializers,
   // produce a list of top-level declarations.  By far, this is the most
   // involved function and thus I expect a number of subtle errors.
-  static list_t<decl_t> make_declarations(decl_spec_t ds, declarator_list_t ids, seg_t tqual_loc,
-                                          seg_t loc) {
+  static list_t<decl_t> make_declarations(parse_state_t pstate, decl_spec_t ds,
+                                          declarator_list_t ids, seg_t tqual_loc, seg_t loc) {
     region mkrgn;
     let Declaration_spec(_, tq, tss, _, atts) = ds;
 
     if (tq.loc == 0)
       tq.loc = tqual_loc;
     if (ds.is_inline)
-      Warn::warn(loc, "inline qualifier on non-function definition");
+      Warn::warning(pstate->sess->diag, Warn::WQualifier, loc,
+                    "inline qualifier on non-function definition");
 
     scope_t s = Public;
     bool istypedef = false;
@@ -1045,7 +1090,7 @@ enum Storage_class
       }
 
     // Collapse the type specifiers to get the base type.
-    let base_type = collapse_type_specifiers(tss, loc);
+    let base_type = collapse_type_specifiers(pstate, tss, loc);
     if (declarators == NULL)
       // here we should have a type declaration -- either a struct, union,
       // enum, or datatype as in: "struct Foo { ... };"
@@ -1056,56 +1101,59 @@ enum Storage_class
           return new List(new_decl(new Aggr_d(ad), loc), NULL);
         case &TypeDeclType(&{.r = &Enum_td(ed), ...}, _):
           if (atts != NULL)
-            Warn::err(loc, "attributes on enum not supported");
+            Warn::error(pstate->sess->diag, loc, "attributes on enum not supported");
           ed->sc = s;
           return new List(new_decl(new Enum_d(ed), loc), NULL);
         case &TypeDeclType(&{.r = &Datatype_td(dd), ...}, _):
           if (atts != NULL)
-            Warn::err(loc, "attributes on datatypes not supported");
+            Warn::error(pstate->sess->diag, loc, "attributes on datatypes not supported");
           dd->sc = s;
           return new List(new_decl(new Datatype_d(dd), loc), NULL);
         case &AppType(&AggrCon({.UnknownAggr = $(k, n, _)}), ts):
-          let ts2 = List::map_c(typ2tvar, loc, ts);
+          let ts2 = typs2tvars(pstate, loc, ts);
           let ad = new Aggrdecl(k, s, n, ts2, NULL, NULL, false);
           if (atts != NULL)
-            Warn::err(loc, "bad attributes on type declaration");
+            Warn::error(pstate->sess->diag, loc, "bad attributes on type declaration");
           return new List(new_decl(new Aggr_d(ad), loc), NULL);
         case &AppType(&DatatypeCon({.KnownDatatype = tudp}), _):
           if (atts != NULL)
-            Warn::err(loc, "bad attributes on datatype");
+            Warn::error(pstate->sess->diag, loc, "bad attributes on datatype");
           return new List(new_decl(new Datatype_d(*tudp), loc), NULL);
         case &AppType(&DatatypeCon({.UnknownDatatype = UnknownDatatypeInfo(n, isx)}), ts):
-          let ts2 = List::map_c(typ2tvar, loc, ts);
+          let ts2 = typs2tvars(pstate, loc, ts);
           let tud = datatype_decl(s, n, ts2, NULL, isx, loc);
           if (atts != NULL)
-            Warn::err(loc, "bad attributes on datatype");
+            Warn::error(pstate->sess->diag, loc, "bad attributes on datatype");
           return new List(tud, NULL);
         case &AppType(&EnumCon(n, _), _):
           let ed = new Enumdecl{s, n, NULL};
           if (atts != NULL)
-            Warn::err(loc, "bad attributes on enum");
+            Warn::error(pstate->sess->diag, loc, "bad attributes on enum");
           return new List(new Decl(new Enum_d(ed), loc), NULL);
         case &AppType(&AnonEnumCon(fs), _):
           // someone's written:  enum {A,B,C}; which is a perfectly good
           // way to declare symbolic constants A, B, and C.
-          let ed = new Enumdecl{s, gensym_enum(), new Opt(fs)};
+          let ed = new Enumdecl{s, gensym_enum(pstate), new Opt(fs)};
           if (atts != NULL)
-            Warn::err(loc, "bad attributes on enum");
+            Warn::error(pstate->sess->diag, loc, "bad attributes on enum");
           return new List(new Decl(new Enum_d(ed), loc), NULL);
         default:
-          Warn::err(loc, "missing declarator");
+          Warn::error(pstate->sess->diag, loc, "missing declarator");
           return NULL;
       }
 
     // declarators != NULL
-    let fields = apply_tmss(mkrgn, tq, base_type, declarators, atts);
+    let fields = apply_tmss(pstate, mkrgn, tq, base_type, declarators, atts);
     if (istypedef) {
       // we can have a nested struct, union, or datatype
       // declaration within the typedef as in:
       // typedef struct Foo {...} t;
       if (!exps_empty)
-        Warn::err(loc, "initializer in typedef declaration");
-      list_t<decl_t> decls = List::map_c(v_typ_to_typedef, loc, fields);
+        Warn::error(pstate->sess->diag, loc, "initializer in typedef declaration");
+      list_t<decl_t> decls = NULL;
+      for (; fields != NULL; fields = fields->tl)
+        decls = new List(v_typ_to_typedef(pstate, loc, fields->hd), decls);
+      decls = List::imp_rev(decls);
       return decls;
     }
     // here, we have a bunch of variable declarations
@@ -1113,11 +1161,11 @@ enum Storage_class
     for (let ds = fields; ds != NULL; ds = ds->tl, exprs = exprs->tl, renames = renames->tl) {
       let &$(varloc, x, tq2, t2, tvs2, atts2) = ds->hd;
       if (tvs2 != NULL)
-        Warn::warn(loc, "bad type params, ignoring");
+        Warn::warning(pstate->sess->diag, Warn::WIgnored, loc, "bad type params, ignoring");
       if (exprs == NULL)
-        parse_abort(loc, "unexpected NULL in parse!");
+        parse_abort(pstate, loc, "unexpected NULL in parse!");
       if (renames == NULL)
-        parse_abort(loc, "unexpected NULL in parse!");
+        parse_abort(pstate, loc, "unexpected NULL in parse!");
       let vd = new_vardecl(varloc, x, t2, exprs->hd, renames->hd);
       vd->tq = tq2;
       vd->sc = s;
@@ -1128,7 +1176,7 @@ enum Storage_class
   }
 
   // extract an unsigned integer from a cnst_t
-  static unsigned cnst2uint(seg_t loc, cnst_t x) {
+  static unsigned cnst2uint(parse_state_t pstate, seg_t loc, cnst_t x) {
     switch (x) {
       case {.Int_c = $(_, i)}:
         return i;
@@ -1136,24 +1184,27 @@ enum Storage_class
         return (unsigned)c;
       case {.LongLong_c = $(_, x)}:
         unsigned long long y = x;
-        if (y > 0xffffffff)
-          Warn::err(loc, "integer constant too large");
+        if (y > 0xffffffff) {
+          Warn::error(pstate->sess->diag, loc, "integer constant too large");
+          return 0;
+        }
         return (unsigned)x;
       default:
-        Warn::err(loc, "expected integer constant but found %s", Absynpp::cnst2string(x));
+        Warn::error(pstate->sess->diag, loc, "expected integer constant but found %s",
+                    Absynpp::cnst2string(x));
         return 0;
     }
   }
 
   // convert a pattern back into an expression
-  static exp_t pat2exp(pat_t p) {
+  static exp_t pat2exp(parse_state_t pstate, pat_t p) {
     switch (p->r) {
       case &UnknownId_p(x):
         return unknownid_exp(x, p->loc);
       case &Reference_p(vd, &Pat{.r = &Wild_p, ...}):
         return deref_exp(unknownid_exp(vd->name, p->loc), p->loc);
       case &Pointer_p(p2):
-        return address_exp(pat2exp(p2), p->loc);
+        return address_exp(pat2exp(pstate, p2), p->loc);
       case &Null_p:
         return null_exp(p->loc);
       case &Int_p(s, i):
@@ -1164,12 +1215,15 @@ enum Storage_class
         return float_exp(s, i, p->loc);
       case &UnknownCall_p(x, ps, false):
         exp_t e1 = unknownid_exp(x, p->loc);
-        list_t<exp_t> es = List::map(pat2exp, ps);
+        list_t<exp_t> es = NULL;
+        for (; ps != NULL; ps = ps->tl)
+          es = new List(pat2exp(pstate, ps->hd), es);
+        es = List::imp_rev(es);
         return unknowncall_exp(e1, es, p->loc);
       case &Exp_p(e):
         return e;
       default:
-        Warn::err(p->loc, "cannot mix patterns and expressions in case");
+        Warn::error(pstate->sess->diag, p->loc, "cannot mix patterns and expressions in case");
         return null_exp(p->loc);
     }
   }
@@ -1204,74 +1258,14 @@ enum Storage_class
     return $(c, r, e, t);
   }
 
-  static type_t assign_cvar_pos(string_t<`H> posstr, bool ovfat, type_t cv) {
-    switch (cv) {
-      case &Cvar(_, _, _, _, _, *pos, *ov):
-        *pos = (const char *)posstr;
-        *ov = ovfat;
-        return cv;
-      default:
-        return cv;
-    }
-  }
-
-  static type_t typevar2cvar(string_t<`H> s) {
-    //`C_<kind>_<name>
-    // hash consing for Cvars
-    static struct Table<stringptr_t, type_t> *cvmap = NULL;
-    if (!cvmap)
-      cvmap = create(101, strptrcmp, hash_stringptr);
-    try  // sharing of Cvars is important
-    {
-      return Hashtable::lookup(cvmap, new s);
-    } catch {
-      case &Not_found:
-        let kind = strchr(s, '_');
-        let name = strchr(kind + 1, '_');
-        name++;
-        if (!strncmp(kind, "_PTRBND", 7)) {
-          let t = cvar_type_name(&Kinds::ptrbko, name);
-          Hashtable::insert((_ @)cvmap, new s, t);
-          return t;
-        } else  // unknown kind for now
-          parse_abort(0, "Constraint variable unknown kind");
-    }
-  }
-
-  // cvar constants
-  static type_t str2type(seg_t loc, string_t<`H> s) {
-    if (!strcmp(s, "@fat"))
-      return (type_t)Tcutil::ptrbnd_cvar_equivalent(fat_bound_type);
-    else if (!strcmp(s, "@thin @numelts{valueof_t(1U)}"))
-      return (type_t)Tcutil::ptrbnd_cvar_equivalent(bounds_one());
-    parse_abort(loc, aprintf("Unknown type constant:: %s", s));
-  }
-
-  static BansheeIf::constraint_t composite_constraint(enum ConstraintOps op,
-                                                      BansheeIf::constraint_t t1,
-                                                      BansheeIf::constraint_opt_t t2) {
-    switch (op) {
-      case C_AND_OP:
-        return BansheeIf::and_constraint(t1, (BansheeIf::constraint_t)t2);
-      case C_OR_OP:
-        return BansheeIf::or_constraint(t1, (BansheeIf::constraint_t)t2);
-      case C_NOT_OP:
-        return BansheeIf::not_constraint(t1);
-      default:  // bad op
-        parse_abort(0, "Unexpected operator for composite constraint");
-    }
-  }
-
-  static BansheeIf::constraint_t comparison_constraint(enum ConstraintOps op, type_t t1,
-                                                       type_t t2) {
-    switch (op) {
-      case C_EQ_OP:
-        return BansheeIf::cmpeq_constraint(t1, t2);
-      case C_INCL_OP:
-        return BansheeIf::inclusion_constraint(t1, t2);
-      default:  // bad op
-        parse_abort(0, "Unexpected operator for composite constraint");
-    }
+  // Whether a pointer without a bound gets a variable to infer: outside of
+  // `__noinference__`, in the source under `--inf`, and in the headers of
+  // inferred libraries (`Session::bound_headers`). A declaration from another
+  // file keeps the default bound, the one that its library has.
+  static bool infer_bound(parse_state_t pstate) {
+    if (pstate->inside_noinference_block > 0)
+      return false;
+    return (Flags::interproc && Lex::in_source(pstate->lex)) || Lex::in_bound_header(pstate->lex);
   }
 
 }  // end namespace Parse

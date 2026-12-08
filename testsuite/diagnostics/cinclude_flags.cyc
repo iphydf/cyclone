@@ -1,0 +1,10 @@
+// Overrides of `extern "C include"` declarations (`cifc.cyc`), with type
+// variables instantiated.
+// flags: --cifc-inst-tvar
+
+extern "C include" {
+  struct Sized { int a; char *field; };
+  struct Uses_sized { struct Sized *a; };  // expect-error {{Unable to instantiate tvar `i}} expect-error {{type void has kind M but as used here needs kind I}}
+} cyclone_override {
+  struct Sized<`i::I> { int a; char *{valueof(`i)}@nozeroterm field; };
+} export { * }

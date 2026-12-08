@@ -22,7 +22,7 @@ typedef struct Location @ location_t;
 
 SYNTAX_EXTERN_DEFINITION datatype Regular_expression {
   Epsilon(int);
-  Characters(list_t<intptr_t>);
+  Characters(list_t<int>);
   Sequence(datatype Regular_expression@, datatype Regular_expression@);
   Alternative(datatype Regular_expression@, datatype Regular_expression@);
   Repetition(datatype Regular_expression@);

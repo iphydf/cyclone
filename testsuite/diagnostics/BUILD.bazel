@@ -1,0 +1,74 @@
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
+load("//third_party/python:build_defs.bzl", "mypy_test")
+
+# Each test file says on its lines what the compiler reports there (`check.py`).
+# A line `// flags: ...` in it gives more flags for the compiler.
+TESTS = [src[:-4] for src in glob(["*.cyc"])]
+
+[genrule(
+    name = name + "_out",
+    srcs = [name + ".cyc"] + glob(["lib/*"]),
+    outs = [name + ".out"],
+    cmd = " ".join([
+        "$(CC)",
+        "-nostdinc",
+        "-xc",
+        "-E",
+        # Not `-isystem`: zig puts its own C library first even with
+        # `-nostdinc`.
+        "-I cyclone/testsuite/diagnostics/lib",
+        "$(execpath %s.cyc)" % name,
+        "-o $(@D)/%s.cyp" % name,
+        "&&",
+        "$(execpath //cyclone/tools/cyclone)",
+        "--manyerrors",
+        "$$(sed -n 's|^// flags: ||p' $(execpath %s.cyc))" % name,
+        "$(@D)/%s.cyp" % name,
+        "-o /dev/null",
+        "> $@ 2>&1",
+        "&& status=0 || status=$$?;",
+        "echo \"exit status: $$status\" >> $@",
+    ]),
+    toolchains = ["@rules_cc//cc:current_cc_toolchain"],
+    tools = ["//cyclone/tools/cyclone"],
+) for name in TESTS]
+
+py_library(
+    name = "check",
+    srcs = ["check.py"],
+    imports = ["."],
+    precompile = "disabled",
+)
+
+[py_test(
+    name = name,
+    size = "small",
+    srcs = ["check.py"],
+    args = [
+        "$(rootpath %s.cyc)" % name,
+        "$(rootpath :%s_out)" % name,
+    ],
+    data = [
+        name + ".cyc",
+        ":%s_out" % name,
+    ],
+    main = "check.py",
+    # Every test has `check.py`, and precompiling it would write the same file.
+    precompile = "disabled",
+) for name in TESTS]
+
+py_test(
+    name = "check_test",
+    size = "small",
+    srcs = ["check_test.py"],
+    deps = [":check"],
+)
+
+mypy_test(
+    name = "mypy_test",
+    srcs = [
+        "check.py",
+        "check_test.py",
+        "coverage.py",
+    ],
+)

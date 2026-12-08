@@ -1,0 +1,21 @@
+// Warnings of the expression type checker (`tcexp.cyc`).
+void plus_thin_zeroterm(char *@zeroterm p) {
+  p + 1;  // expect-warning {{pointer arithmetic on thin, zero-terminated pointer may be expensive.}}
+}
+
+char subscript_thin_zeroterm(char *@zeroterm p, int i) {
+  return p[i];  // expect-warning {{subscript on thin, zero-terminated pointer could be expensive.}}
+}
+
+int *cast_malloc_to_thin() {
+  return (int *)malloc(3 * sizeof(int));  // expect-warning {{cast from ? pointer to * pointer will lose size information}}
+}
+
+char ?@zeroterm malloc_zeroterm() {
+  char ?@zeroterm s = malloc(3 * sizeof(char));  // expect-warning {{converting malloc to calloc to ensure zero-termination}}
+  return s;
+}
+
+void address_past_thin_bound(int *@numelts(3) p) {
+  &p[5];  // expect-warning {{a dereference is out of bounds: 3 <= 5}}
+}

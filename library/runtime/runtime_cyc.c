@@ -92,8 +92,6 @@ int __attribute__((weak)) Cyc_main(int argc, struct _fat_argv argv) {
 }
 #endif
 
-extern char *_set_top_handler();  // defined in runtime_exception.c
-
 #if 0
 #ifdef _HAVE_PTHREAD_
 static pthread_once_t key_once = PTHREAD_ONCE_INIT;
@@ -119,7 +117,11 @@ int main(int argc, char **argv) {
   _init_stack();
   _init_exceptions();
   // install outermost exception handler
-  _set_top_handler();
+  // The setjmp is here because longjmp can only return to a function that is
+  // still running.
+  if (setjmp(top_handler.handler))
+    _uncaught_exception();
+  _push_handler(&top_handler);
   // set standard file descriptors
   Cyc_stdin->file = stdin;
   Cyc_stdout->file = stdout;

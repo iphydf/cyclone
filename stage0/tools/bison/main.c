@@ -8,13 +8,13 @@ extern struct _fat_ptr Cyc_aprintf(struct _fat_ptr,struct _fat_ptr);
 extern int Cyc_fprintf(struct Cyc___cycFILE*,struct _fat_ptr,struct _fat_ptr);
 # 129 "bazel-out/k8-fastbuild/bin/cyclone/library/std/libc/stdlib.h"
 extern void*abort (void);struct Cyc___cycFILE;
-# 53 "./cyclone/library/std/cycboot.h"
+# 52 "./cyclone/library/std/cycboot.h"
 extern struct Cyc___cycFILE*Cyc_stderr;
-# 75
+# 74
 extern struct _fat_ptr Cyc_aprintf(struct _fat_ptr,struct _fat_ptr);
-# 100
+# 99
 extern int Cyc_fprintf(struct Cyc___cycFILE*,struct _fat_ptr,struct _fat_ptr);
-# 318
+# 317
 extern void*abort (void);
 # 25 "cyclone/tools/bison/main.cyc"
 extern int Cyc_lineno;
@@ -30,7 +30,7 @@ extern void Cyc_set_derives (void);extern void Cyc_set_nullable (void);extern vo
 extern void Cyc_lalr (void);extern void Cyc_initialize_conflicts (void);extern void Cyc_verbose (void);extern void Cyc_terse (void);
 extern void Cyc_output (void);extern void Cyc_done(int);
 # 41
-int Cyc_main(int argc,struct _fat_ptr argv){struct _fat_ptr _T0;unsigned char*_T1;struct _fat_ptr*_T2;int _T3;int _T4;_T0= argv;_T1= _check_fat_subscript(_T0,sizeof(struct _fat_ptr),0);_T2= (struct _fat_ptr*)_T1;
+int Cyc_main(int argc,struct _fat_ptr argv){struct _fat_ptr _T0;unsigned char*_T1;struct _fat_ptr*_T2;int _T3;int _T4;_T0= argv;_T1= _check_fat_subscript(_T0,sizeof(struct _fat_ptr),0U);_T2= (struct _fat_ptr*)_T1;
 Cyc_program_name= *_T2;
 Cyc_failure= 0;
 Cyc_lineno= 0;

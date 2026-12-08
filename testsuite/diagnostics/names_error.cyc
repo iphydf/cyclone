@@ -1,0 +1,11 @@
+// A warning that `-Werror=` makes an error. The other warnings stay warnings,
+// and don't show next to an error.
+// flags: -Werror=null-check
+
+int @`r not_null(int *`r p) {
+  return p;  // expect-error {{inserted null check due to implicit cast from * to @ type [-Werror=null-check]}}
+}
+
+int narrow(int ?a) {
+  return numelts(a);
+}

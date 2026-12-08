@@ -134,7 +134,7 @@ int XP_div(int n, T q, T x, int m, T y, T r, T tmp) {
           int km           = k + m;
           unsigned long y2 = y[m - 1] * BASE + y[m - 2];
           unsigned long r3 = rem[km] * (BASE * BASE) + rem[km - 1] * BASE + rem[km - 2];
-          qk               = r3 / y2;
+          qk               = (int)(r3 / y2);
           if (qk >= BASE)
             qk = BASE - 1;
         }

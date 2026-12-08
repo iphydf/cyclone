@@ -1,7 +1,7 @@
 #include <cyc_include.h>
  struct Cyc_Core_Opt{void*v;};
-# 101 "./cyclone/library/std/core.h"
-struct _fat_ptr Cyc_Core_new_string(unsigned);struct Cyc___cycFILE;
+# 105 "./cyclone/library/std/core.h"
+struct _fat_ptr Cyc_Core_new_string(size_t);struct Cyc___cycFILE;
 # 98 "bazel-out/k8-fastbuild/bin/cyclone/library/std/libc/stdio.h"
 extern struct Cyc___cycFILE*Cyc_stderr;struct Cyc_String_pa_PrintArg_struct{int tag;struct _fat_ptr f1;};struct Cyc_Int_pa_PrintArg_struct{int tag;unsigned long f1;};
 # 127
@@ -10,20 +10,20 @@ extern struct _fat_ptr Cyc_aprintf(struct _fat_ptr,struct _fat_ptr);
 extern int Cyc_fflush(struct Cyc___cycFILE*);
 # 161
 extern int Cyc_fprintf(struct Cyc___cycFILE*,struct _fat_ptr,struct _fat_ptr);struct Cyc___cycFILE;
-# 53 "./cyclone/library/std/cycboot.h"
+# 52 "./cyclone/library/std/cycboot.h"
 extern struct Cyc___cycFILE*Cyc_stderr;
-# 75
+# 74
 extern struct _fat_ptr Cyc_aprintf(struct _fat_ptr,struct _fat_ptr);
-# 88
+# 87
 extern int Cyc_fflush(struct Cyc___cycFILE*);
-# 100
+# 99
 extern int Cyc_fprintf(struct Cyc___cycFILE*,struct _fat_ptr,struct _fat_ptr);struct Cyc_List_List{void*hd;struct Cyc_List_List*tl;};
 # 51 "./cyclone/library/std/string.h"
 extern int Cyc_strcmp(struct _fat_ptr,struct _fat_ptr);
 # 74
-extern struct _fat_ptr Cyc_strncpy(struct _fat_ptr,struct _fat_ptr,unsigned long);
+extern struct _fat_ptr Cyc_strncpy(struct _fat_ptr,struct _fat_ptr,size_t);
 # 112
-extern struct _fat_ptr Cyc_substring(struct _fat_ptr,int,unsigned long);extern char Cyc_Lexing_Error[6U];struct Cyc_Lexing_Error_exn_struct{char*tag;struct _fat_ptr f1;};struct Cyc_Lexing_lexbuf{const struct _CycFn*refill_buff;void*refill_state;struct _fat_ptr lex_buffer;int lex_buffer_len;int lex_abs_pos;int lex_start_pos;int lex_curr_pos;int lex_last_pos;int lex_last_action;intptr_t lex_eof_reached;};
+extern struct _fat_ptr Cyc_substring(struct _fat_ptr,size_t,size_t);extern char Cyc_Lexing_Error[6U];struct Cyc_Lexing_Error_exn_struct{char*tag;struct _fat_ptr f1;};struct Cyc_Lexing_lexbuf{const struct _CycFn*refill_buff;void*refill_state;struct _fat_ptr lex_buffer;int lex_buffer_len;int lex_abs_pos;int lex_start_pos;int lex_curr_pos;int lex_last_pos;int lex_last_action;_Bool lex_eof_reached;};
 # 82 "./cyclone/library/std/lexing.h"
 extern struct _fat_ptr Cyc_Lexing_lexeme(struct Cyc_Lexing_lexbuf*);
 extern char Cyc_Lexing_lexeme_char(struct Cyc_Lexing_lexbuf*,int);
@@ -54,21 +54,21 @@ static char Cyc_Lexer_string_buff_v[38U];
 static struct _fat_ptr Cyc_Lexer_string_buff={(void*)Cyc_Lexer_string_buff_v,(void*)Cyc_Lexer_string_buff_v,(void*)(Cyc_Lexer_string_buff_v + 38U)};
 static int Cyc_Lexer_string_index=0;
 # 63
-void Cyc_Lexer_reset_string_buffer (void){struct _fat_ptr _T0;unsigned _T1;char*_T2;_T0= Cyc_Lexer_string_buff;_T1= 
-_get_fat_size(_T0,sizeof(char));if(_T1 <= 16384U)goto _TL0;_T2= Cyc_Lexer_string_buff_v;
-Cyc_Lexer_string_buff= _tag_fat(_T2,sizeof(char),38U);goto _TL1;_TL0: _TL1:
+void Cyc_Lexer_reset_string_buffer (void){struct _fat_ptr _T0;size_t _T1;size_t _T2;char*_T3;_T0= Cyc_Lexer_string_buff;_T1= 
+_get_fat_size(_T0,sizeof(char));_T2= (size_t)16384;if(_T1 <= _T2)goto _TL0;_T3= Cyc_Lexer_string_buff_v;
+Cyc_Lexer_string_buff= _tag_fat(_T3,sizeof(char),38U);goto _TL1;_TL0: _TL1:
  Cyc_Lexer_string_index= 0;}
 # 69
-void Cyc_Lexer_store_string_char(char c){int _T0;unsigned _T1;struct _fat_ptr _T2;unsigned _T3;struct _fat_ptr _T4;unsigned _T5;unsigned _T6;struct _fat_ptr _T7;struct _fat_ptr _T8;struct _fat_ptr _T9;struct _fat_ptr _TA;unsigned _TB;unsigned long _TC;struct _fat_ptr _TD;int _TE;unsigned char*_TF;char*_T10;unsigned _T11;unsigned char*_T12;char*_T13;_T0= Cyc_Lexer_string_index + 1;_T1= (unsigned)_T0;_T2= Cyc_Lexer_string_buff;_T3= 
+void Cyc_Lexer_store_string_char(char c){int _T0;size_t _T1;struct _fat_ptr _T2;size_t _T3;struct _fat_ptr _T4;size_t _T5;size_t _T6;size_t _T7;struct _fat_ptr _T8;struct _fat_ptr _T9;struct _fat_ptr _TA;struct _fat_ptr _TB;size_t _TC;struct _fat_ptr _TD;int _TE;size_t _TF;unsigned char*_T10;char*_T11;size_t _T12;unsigned char*_T13;char*_T14;_T0= Cyc_Lexer_string_index + 1;_T1= (size_t)_T0;_T2= Cyc_Lexer_string_buff;_T3= 
 _get_fat_size(_T2,sizeof(char));if(_T1 < _T3)goto _TL2;_T4= Cyc_Lexer_string_buff;_T5= 
-_get_fat_size(_T4,sizeof(char));_T6= _T5 * 2U;{struct _fat_ptr new_buff=Cyc_Core_new_string(_T6);_T7= new_buff;_T8= 
-_fat_ptr_decrease_size(_T7,sizeof(char),1U);_T9= Cyc_Lexer_string_buff;_TA= Cyc_Lexer_string_buff;_TB= _get_fat_size(_TA,sizeof(char));_TC= (unsigned long)_TB;Cyc_strncpy(_T8,_T9,_TC);
-Cyc_Lexer_string_buff= new_buff;}goto _TL3;_TL2: _TL3: _TD= Cyc_Lexer_string_buff;_TE= Cyc_Lexer_string_index;{struct _fat_ptr _T14=_fat_ptr_plus(_TD,sizeof(char),_TE);_TF= _check_fat_subscript(_T14,sizeof(char),0U);_T10= (char*)_TF;{char _T15=*_T10;char _T16=c;_T11= _get_fat_size(_T14,sizeof(char));if(_T11!=1U)goto _TL4;if(_T15!=0)goto _TL4;if(_T16==0)goto _TL4;_throw_arraybounds();goto _TL5;_TL4: _TL5: _T12= _T14.curr;_T13= (char*)_T12;*_T13= _T16;}}
+_get_fat_size(_T4,sizeof(char));_T6= (size_t)2;_T7= _T5 * _T6;{struct _fat_ptr new_buff=Cyc_Core_new_string(_T7);_T8= new_buff;_T9= 
+_fat_ptr_decrease_size(_T8,sizeof(char),1U);_TA= Cyc_Lexer_string_buff;_TB= Cyc_Lexer_string_buff;_TC= _get_fat_size(_TB,sizeof(char));Cyc_strncpy(_T9,_TA,_TC);
+Cyc_Lexer_string_buff= new_buff;}goto _TL3;_TL2: _TL3: _TD= Cyc_Lexer_string_buff;_TE= Cyc_Lexer_string_index;_TF= (size_t)_TE;{struct _fat_ptr _T15=_fat_ptr_plus(_TD,sizeof(char),_TF);_T10= _check_fat_subscript(_T15,sizeof(char),0U);_T11= (char*)_T10;{char _T16=*_T11;char _T17=c;_T12= _get_fat_size(_T15,sizeof(char));if(_T12!=1U)goto _TL4;if(_T16!=0)goto _TL4;if(_T17==0)goto _TL4;_throw_arraybounds();goto _TL5;_TL4: _TL5: _T13= _T15.curr;_T14= (char*)_T13;*_T14= _T17;}}
 # 76
 Cyc_Lexer_string_index= Cyc_Lexer_string_index + 1;}
 # 79
-struct _fat_ptr Cyc_Lexer_get_stored_string (void){struct _fat_ptr _T0;int _T1;unsigned long _T2;struct _fat_ptr _T3;_T0= Cyc_Lexer_string_buff;_T1= Cyc_Lexer_string_index;_T2= (unsigned long)_T1;_T3= 
-Cyc_substring(_T0,0,_T2);return _T3;}
+struct _fat_ptr Cyc_Lexer_get_stored_string (void){struct _fat_ptr _T0;size_t _T1;int _T2;size_t _T3;struct _fat_ptr _T4;_T0= Cyc_Lexer_string_buff;_T1= (size_t)0U;_T2= Cyc_Lexer_string_index;_T3= (size_t)_T2;_T4= 
+Cyc_substring(_T0,_T1,_T3);return _T4;}
 # 83
 char Cyc_Lexer_char_for_backslash(char c){char _T0;int _T1;char _T2;_T0= c;_T1= (int)_T0;switch(_T1){case 97:
 # 85
@@ -86,7 +86,7 @@ Cyc_Lexing_lexeme_char(lbuf,i);_T1= (int)_T0;_T2= _T1 - 48;_T3= 64 * _T2;_T4= lb
 Cyc_Lexing_lexeme_char(_T4,_T5);_T7= (int)_T6;_T8= _T7 - 48;_T9= 8 * _T8;_TA= _T3 + _T9;_TB= lbuf;_TC= i + 2;_TD= 
 Cyc_Lexing_lexeme_char(_TB,_TC);_TE= (int)_TD;_TF= _TE - 48;_T10= _TA + _TF;_T11= (char)_T10;
 # 97
-return _T11;}struct _try_envF{int exit;int ret;const struct _CycFn**v0;struct Cyc_Lexing_lexbuf**v1;};static void _try_bodyF(void*env_void){void*_T0;int _T1;struct _try_envF*_T2;const struct _CycFn**_T3;void(*_T4)(void);int(*_T5)(const struct _CycFn*self,void*);struct _try_envF*_T6;struct Cyc_Lexing_lexbuf**_T7;struct Cyc_Lexing_lexbuf*_T8;void*_T9;struct _try_envF*_TA;struct _try_envF*_TB;_T0= env_void;{struct _try_envF*env=(struct _try_envF*)_T0;_T2= env;_T3= _T2->v0;{const struct _CycFn*_TC=*_T3;_T4= _TC->call;_T5= (int(*)(const struct _CycFn*self,void*))_T4;_T6= env;_T7= _T6->v1;_T8= *_T7;_T9= (void*)_T8;_T1= _T5(_TC,_T9);}{int _TC=_T1;_npop_handler(0);_TA= env;_TA->ret= _TC;_TB= env;_TB->exit= 1;return;}_pop_handler();}}
+return _T11;}struct _try_envF{int exit;int ret;const struct _CycFn**v0;struct Cyc_Lexing_lexbuf**v1;};static void _try_bodyF(void*env_void){void*_T0;int _T1;struct _try_envF*_T2;const struct _CycFn**_T3;void(*_T4)(void);void*(*_T5)(const struct _CycFn*self,void*);struct _try_envF*_T6;struct Cyc_Lexing_lexbuf**_T7;struct Cyc_Lexing_lexbuf*_T8;void*_T9;void*_TA;intptr_t _TB;struct _try_envF*_TC;struct _try_envF*_TD;_T0= env_void;{struct _try_envF*env=(struct _try_envF*)_T0;_T2= env;_T3= _T2->v0;{const struct _CycFn*_TE=*_T3;_T4= _TE->call;_T5= (void*(*)(const struct _CycFn*self,void*))_T4;_T6= env;_T7= _T6->v1;_T8= *_T7;_T9= (void*)_T8;_TA= _T5(_TE,_T9);_TB= (intptr_t)_TA;_T1= (int)_TB;}{int _TE=_T1;_npop_handler(0);_TC= env;_TC->ret= _TE;_TD= env;_TD->exit= 1;return;}_pop_handler();}}
 # 102
 static int Cyc_Lexer_handle_lexical_error(const struct _CycFn*fn,struct Cyc_Lexing_lexbuf*lbuf){int _T0;int _T1;void(*_T2)(void*env_void);struct _try_envF*_T3;int _T4;void*_T5;char**_T6;char*_T7;char*_T8;struct Cyc_Lexer_Lexical_error_exn_struct*_T9;void*_TA;int _TB;int _TC;
 # 104
@@ -115,7 +115,7 @@ const int Cyc_Lexer_lex_backtrk[74U]={- 1,- 1,- 1,- 1,- 1,- 1,- 1,9,9,9,- 1,- 1,
 const int Cyc_Lexer_lex_default[74U]={45,31,20,4,0,0,0,13,- 1,- 1,0,0,0,- 1,0,- 1,- 1,- 1,- 1,- 1,0,0,0,0,0,- 1,- 1,- 1,0,- 1,- 1,44,0,0,38,- 1,0,0,- 1,- 1,- 1,- 1,- 1,- 1,44,0,- 1,0,0,67,0,0,0,0,0,- 1,0,0,- 1,0,0,0,0,0,0,0,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1};
 const int Cyc_Lexer_lex_trans[686U]={0,0,0,0,0,0,0,0,0,46,47,0,46,46,23,0,0,0,0,0,32,0,5,0,0,0,0,0,0,0,0,0,46,27,48,0,27,27,24,49,50,51,52,53,33,54,6,55,12,34,11,7,22,21,8,20,27,35,20,9,14,56,22,57,21,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,59,14,60,61,62,25,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,63,64,39,28,16,21,20,10,0,0,36,0,37,17,17,17,17,17,17,17,17,68,15,18,18,18,18,18,18,18,18,19,19,19,19,19,19,19,19,0,- 1,0,0,26,27,0,26,26,26,27,73,26,26,73,73,73,0,16,73,73,0,0,0,16,- 1,0,26,0,28,- 1,0,26,0,73,0,16,0,- 1,73,16,0,16,29,29,29,29,29,29,29,29,0,0,0,0,0,0,0,28,30,30,30,30,30,30,30,30,14,14,14,14,14,14,14,14,42,42,42,42,42,42,42,42,0,0,0,0,28,0,0,0,0,28,28,65,0,0,28,22,0,0,0,0,0,10,28,10,0,40,28,0,28,- 1,28,- 1,0,- 1,41,41,41,41,41,41,41,41,0,0,- 1,43,43,43,43,43,43,43,43,- 1,0,0,0,0,- 1,69,0,0,0,- 1,- 1,0,- 1,0,70,70,70,70,70,70,70,70,0,0,40,0,0,0,0,69,40,71,71,71,71,71,71,71,71,0,0,0,40,0,0,0,40,0,40,72,72,72,72,72,72,72,72,0,69,0,0,0,0,69,69,0,0,0,69,0,0,0,0,0,0,0,69,0,0,0,69,0,69,0,69,66,0,0,- 1,0,- 1,0,0,0,66,66,66,66,66,66,66,66,66,66,0,0,0,0,0,0,- 1,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,0,0,0,0,66,0,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,0,0,0,0,0,0,0,0,66,66,66,66,66,66,66,66,66,66,0,0,0,0,0,0,0,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,- 1,0,0,0,66,0,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
 const int Cyc_Lexer_lex_check[686U]={- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,0,0,- 1,0,0,2,- 1,- 1,- 1,- 1,- 1,1,- 1,3,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,0,27,0,- 1,27,27,2,0,0,0,0,0,1,0,3,0,8,1,9,3,13,16,3,19,27,1,35,3,38,0,40,0,43,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,34,55,15,67,69,72,- 1,- 1,1,- 1,1,15,15,15,15,15,15,15,15,49,7,17,17,17,17,17,17,17,17,18,18,18,18,18,18,18,18,- 1,31,- 1,- 1,25,25,- 1,25,25,26,26,46,26,26,46,46,73,- 1,15,73,73,- 1,- 1,- 1,15,31,- 1,25,- 1,25,31,- 1,26,- 1,46,- 1,15,- 1,31,73,15,- 1,15,25,25,25,25,25,25,25,25,- 1,- 1,- 1,- 1,- 1,- 1,- 1,25,29,29,29,29,29,29,29,29,30,30,30,30,30,30,30,30,41,41,41,41,41,41,41,41,- 1,- 1,- 1,- 1,25,- 1,- 1,- 1,- 1,25,25,0,- 1,- 1,25,2,- 1,- 1,- 1,- 1,- 1,1,25,3,- 1,39,25,- 1,25,44,25,31,- 1,31,39,39,39,39,39,39,39,39,- 1,- 1,34,42,42,42,42,42,42,42,42,44,- 1,- 1,- 1,- 1,44,68,- 1,- 1,- 1,49,7,- 1,44,- 1,68,68,68,68,68,68,68,68,- 1,- 1,39,- 1,- 1,- 1,- 1,68,39,70,70,70,70,70,70,70,70,- 1,- 1,- 1,39,- 1,- 1,- 1,39,- 1,39,71,71,71,71,71,71,71,71,- 1,68,- 1,- 1,- 1,- 1,68,68,- 1,- 1,- 1,68,- 1,- 1,- 1,- 1,- 1,- 1,- 1,68,- 1,- 1,- 1,68,- 1,68,- 1,68,58,- 1,- 1,44,- 1,44,- 1,- 1,- 1,58,58,58,58,58,58,58,58,58,58,- 1,- 1,- 1,- 1,- 1,- 1,31,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,- 1,- 1,- 1,- 1,58,- 1,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,58,66,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,66,66,66,66,66,66,66,66,66,66,- 1,- 1,- 1,- 1,- 1,- 1,- 1,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,44,- 1,- 1,- 1,66,- 1,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,66,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1,- 1};
-int Cyc_Lexer_lex_engine(int start_state,struct Cyc_Lexing_lexbuf*lbuf){struct Cyc_Lexing_lexbuf*_T0;struct Cyc_Lexing_lexbuf*_T1;struct Cyc_Lexing_lexbuf*_T2;struct Cyc_Lexing_lexbuf*_T3;int _T4;intptr_t _T5;const int*_T6;int _T7;const char*_T8;const int*_T9;int _TA;int _TB;const int*_TC;int _TD;struct Cyc_Lexing_lexbuf*_TE;struct Cyc_Lexing_lexbuf*_TF;struct Cyc_Lexing_lexbuf*_T10;struct Cyc_Lexing_lexbuf*_T11;int _T12;struct Cyc_Lexing_lexbuf*_T13;int _T14;struct Cyc_Lexing_lexbuf*_T15;intptr_t _T16;int _T17;int _T18;struct Cyc_Lexing_lexbuf*_T19;struct _fat_ptr _T1A;struct Cyc_Lexing_lexbuf*_T1B;int _T1C;int _T1D;unsigned char*_T1E;char*_T1F;char _T20;int _T21;int _T22;const int*_T23;int _T24;const char*_T25;const int*_T26;int _T27;int _T28;const int*_T29;int _T2A;const int*_T2B;int _T2C;struct Cyc_Lexing_lexbuf*_T2D;struct Cyc_Lexing_lexbuf*_T2E;struct Cyc_Lexing_lexbuf*_T2F;int _T30;int _T31;struct Cyc_Lexing_Error_exn_struct*_T32;void*_T33;struct Cyc_Lexing_lexbuf*_T34;int _T35;struct Cyc_Lexing_lexbuf*_T36;
+int Cyc_Lexer_lex_engine(int start_state,struct Cyc_Lexing_lexbuf*lbuf){struct Cyc_Lexing_lexbuf*_T0;struct Cyc_Lexing_lexbuf*_T1;struct Cyc_Lexing_lexbuf*_T2;struct Cyc_Lexing_lexbuf*_T3;int _T4;_Bool _T5;const int*_T6;int _T7;size_t _T8;const char*_T9;const int*_TA;int _TB;int _TC;const int*_TD;int _TE;size_t _TF;struct Cyc_Lexing_lexbuf*_T10;struct Cyc_Lexing_lexbuf*_T11;struct Cyc_Lexing_lexbuf*_T12;struct Cyc_Lexing_lexbuf*_T13;int _T14;struct Cyc_Lexing_lexbuf*_T15;int _T16;struct Cyc_Lexing_lexbuf*_T17;_Bool _T18;int _T19;int _T1A;struct Cyc_Lexing_lexbuf*_T1B;struct _fat_ptr _T1C;struct Cyc_Lexing_lexbuf*_T1D;int _T1E;int _T1F;size_t _T20;unsigned char*_T21;char*_T22;char _T23;int _T24;int _T25;const int*_T26;int _T27;size_t _T28;const char*_T29;const int*_T2A;int _T2B;int _T2C;const int*_T2D;int _T2E;size_t _T2F;const int*_T30;int _T31;size_t _T32;struct Cyc_Lexing_lexbuf*_T33;struct Cyc_Lexing_lexbuf*_T34;struct Cyc_Lexing_lexbuf*_T35;int _T36;int _T37;struct Cyc_Lexing_Error_exn_struct*_T38;void*_T39;struct Cyc_Lexing_lexbuf*_T3A;int _T3B;struct Cyc_Lexing_lexbuf*_T3C;
 # 144
 int state;int base;int backtrk;
 int c;
@@ -128,42 +128,42 @@ _T3->lex_last_action= - 1;goto _TLF;
 # 154
 _TLE: _T4= - state;state= _T4 - 1;_TLF:
 # 156
- _TL10: _T5= (intptr_t)1;if(_T5)goto _TL11;else{goto _TL12;}
-_TL11: _T6= Cyc_Lexer_lex_base;_T7= state;_T8= _check_known_subscript_notnull(_T6,74U,sizeof(int),_T7);_T9= (const int*)_T8;base= *_T9;
-if(base >= 0)goto _TL13;_TA= - base;_TB= _TA - 1;return _TB;_TL13: _TC= Cyc_Lexer_lex_backtrk;_TD= state;
+ _TL10: _T5= (_Bool)1;if(_T5)goto _TL11;else{goto _TL12;}
+_TL11: _T6= Cyc_Lexer_lex_base;_T7= state;_T8= (size_t)_T7;_T9= _check_known_subscript_notnull(_T6,74U,sizeof(int),_T8);_TA= (const int*)_T9;base= *_TA;
+if(base >= 0)goto _TL13;_TB= - base;_TC= _TB - 1;return _TC;_TL13: _TD= Cyc_Lexer_lex_backtrk;_TE= state;_TF= (size_t)_TE;
 # 160
-backtrk= _TC[_TD];
-if(backtrk < 0)goto _TL15;_TE= lbuf;_TF= lbuf;
-_TE->lex_last_pos= _TF->lex_curr_pos;_T10= lbuf;
-_T10->lex_last_action= backtrk;goto _TL16;_TL15: _TL16: _T11= lbuf;_T12= _T11->lex_curr_pos;_T13= lbuf;_T14= _T13->lex_buffer_len;
+backtrk= _TD[_TF];
+if(backtrk < 0)goto _TL15;_T10= lbuf;_T11= lbuf;
+_T10->lex_last_pos= _T11->lex_curr_pos;_T12= lbuf;
+_T12->lex_last_action= backtrk;goto _TL16;_TL15: _TL16: _T13= lbuf;_T14= _T13->lex_curr_pos;_T15= lbuf;_T16= _T15->lex_buffer_len;
 # 166
-if(_T12 < _T14)goto _TL17;_T15= lbuf;_T16= _T15->lex_eof_reached;
-if(_T16)goto _TL19;else{goto _TL1B;}
-_TL1B: _T17= - state;_T18= _T17 - 1;return _T18;
+if(_T14 < _T16)goto _TL17;_T17= lbuf;_T18= _T17->lex_eof_reached;
+if(_T18)goto _TL19;else{goto _TL1B;}
+_TL1B: _T19= - state;_T1A= _T19 - 1;return _T1A;
 # 170
 _TL19: c= 256;goto _TL18;
 # 173
-_TL17: _T19= lbuf;_T1A= _T19->lex_buffer;_T1B= lbuf;_T1C= _T1B->lex_curr_pos;_T1B->lex_curr_pos= _T1C + 1;_T1D= _T1C;_T1E= _check_fat_subscript(_T1A,sizeof(char),_T1D);_T1F= (char*)_T1E;_T20= *_T1F;c= (int)_T20;_T21= c;_T22= - 1;
-if(_T21!=_T22)goto _TL1C;c= 256;goto _TL1D;
+_TL17: _T1B= lbuf;_T1C= _T1B->lex_buffer;_T1D= lbuf;_T1E= _T1D->lex_curr_pos;_T1D->lex_curr_pos= _T1E + 1;_T1F= _T1E;_T20= (size_t)_T1F;_T21= _check_fat_subscript(_T1C,sizeof(char),_T20);_T22= (char*)_T21;_T23= *_T22;c= (int)_T23;_T24= c;_T25= - 1;
+if(_T24!=_T25)goto _TL1C;c= 256;goto _TL1D;
 # 176
-_TL1C: if(c >= 0)goto _TL1E;c= 256 + c;goto _TL1F;_TL1E: _TL1F: _TL1D: _TL18: _T23= Cyc_Lexer_lex_check;_T24= base + c;_T25= _check_known_subscript_notnull(_T23,686U,sizeof(int),_T24);_T26= (const int*)_T25;_T27= *_T26;_T28= state;
+_TL1C: if(c >= 0)goto _TL1E;c= 256 + c;goto _TL1F;_TL1E: _TL1F: _TL1D: _TL18: _T26= Cyc_Lexer_lex_check;_T27= base + c;_T28= (size_t)_T27;_T29= _check_known_subscript_notnull(_T26,686U,sizeof(int),_T28);_T2A= (const int*)_T29;_T2B= *_T2A;_T2C= state;
 # 179
-if(_T27!=_T28)goto _TL20;_T29= Cyc_Lexer_lex_trans;_T2A= base + c;
-state= _T29[_T2A];goto _TL21;
+if(_T2B!=_T2C)goto _TL20;_T2D= Cyc_Lexer_lex_trans;_T2E= base + c;_T2F= (size_t)_T2E;
+state= _T2D[_T2F];goto _TL21;
 # 182
-_TL20: _T2B= Cyc_Lexer_lex_default;_T2C= state;state= _T2B[_T2C];_TL21:
+_TL20: _T30= Cyc_Lexer_lex_default;_T31= state;_T32= (size_t)_T31;state= _T30[_T32];_TL21:
 # 184
- if(state >= 0)goto _TL22;_T2D= lbuf;_T2E= lbuf;
-_T2D->lex_curr_pos= _T2E->lex_last_pos;_T2F= lbuf;_T30= _T2F->lex_last_action;_T31= - 1;
-if(_T30!=_T31)goto _TL24;{struct Cyc_Lexing_Error_exn_struct*_T37=_cycalloc(sizeof(struct Cyc_Lexing_Error_exn_struct));_T37->tag= Cyc_Lexing_Error;
-({__typeof__(_tag_fat("empty token",sizeof(char),12U))_T38=_tag_fat("empty token",sizeof(char),12U);_T37->f1= _T38;});_T32= (struct Cyc_Lexing_Error_exn_struct*)_T37;}_T33= (void*)_T32;_rethrow(_T33);goto _TL25;
+ if(state >= 0)goto _TL22;_T33= lbuf;_T34= lbuf;
+_T33->lex_curr_pos= _T34->lex_last_pos;_T35= lbuf;_T36= _T35->lex_last_action;_T37= - 1;
+if(_T36!=_T37)goto _TL24;{struct Cyc_Lexing_Error_exn_struct*_T3D=_cycalloc(sizeof(struct Cyc_Lexing_Error_exn_struct));_T3D->tag= Cyc_Lexing_Error;
+({__typeof__(_tag_fat("empty token",sizeof(char),12U))_T3E=_tag_fat("empty token",sizeof(char),12U);_T3D->f1= _T3E;});_T38= (struct Cyc_Lexing_Error_exn_struct*)_T3D;}_T39= (void*)_T38;_rethrow(_T39);goto _TL25;
 # 189
-_TL24: _T34= lbuf;_T35= _T34->lex_last_action;return _T35;_TL25: goto _TL23;
+_TL24: _T3A= lbuf;_T3B= _T3A->lex_last_action;return _T3B;_TL25: goto _TL23;
 # 194
-_TL22: if(c!=256)goto _TL26;_T36= lbuf;_T36->lex_eof_reached= (intptr_t)0;goto _TL27;_TL26: _TL27: _TL23: goto _TL10;_TL12:;}extern int Cyc_Lexer_comment(struct Cyc_Lexing_lexbuf*);int  __attribute__((weak )) Cyc_Lexer_comment__entry(const struct _CycFn*self,void*a0){return Cyc_Lexer_comment((struct Cyc_Lexing_lexbuf*)a0);}const struct _CycFn Cyc_Lexer_comment__fn  __attribute__((weak )) ={(void(*)(void))Cyc_Lexer_comment__entry,(void(*)(void))Cyc_Lexer_comment};struct _try_env1B{int exit;struct Cyc_Lexing_lexbuf**v0;};static void _try_body1B(void*env_void){void*_T0;struct _try_env1B*_T1;struct Cyc_Lexing_lexbuf**_T2;struct Cyc_Lexing_lexbuf*_T3;int _T4;_T0= env_void;{struct _try_env1B*env=(struct _try_env1B*)_T0;
+_TL22: if(c!=256)goto _TL26;_T3C= lbuf;_T3C->lex_eof_reached= (_Bool)0;goto _TL27;_TL26: _TL27: _TL23: goto _TL10;_TL12:;}extern int Cyc_Lexer_comment(struct Cyc_Lexing_lexbuf*);void* __attribute__((weak )) Cyc_Lexer_comment__entry(const struct _CycFn*self,void*a0){return(void*)((intptr_t)Cyc_Lexer_comment((struct Cyc_Lexing_lexbuf*)a0));}const struct _CycFn Cyc_Lexer_comment__fn  __attribute__((weak )) ={(void(*)(void))Cyc_Lexer_comment__entry,(void(*)(void))Cyc_Lexer_comment};struct _try_env1B{int exit;struct Cyc_Lexing_lexbuf**v0;};static void _try_body1B(void*env_void){void*_T0;struct _try_env1B*_T1;struct Cyc_Lexing_lexbuf**_T2;struct Cyc_Lexing_lexbuf*_T3;int _T4;_T0= env_void;{struct _try_env1B*env=(struct _try_env1B*)_T0;
 # 158 "cyclone/tools/cyclex/lexer.cyl"
 _TL28: _T1= env;_T2= _T1->v0;_T3= *_T2;_T4= Cyc_Lexer_strng(_T3);if(_T4)goto _TL29;else{goto _TL2A;}
-_TL29: goto _TL28;_TL2A: _pop_handler();}}extern int Cyc_Lexer_action(struct Cyc_Lexing_lexbuf*);int  __attribute__((weak )) Cyc_Lexer_action__entry(const struct _CycFn*self,void*a0){return Cyc_Lexer_action((struct Cyc_Lexing_lexbuf*)a0);}const struct _CycFn Cyc_Lexer_action__fn  __attribute__((weak )) ={(void(*)(void))Cyc_Lexer_action__entry,(void(*)(void))Cyc_Lexer_action};
+_TL29: goto _TL28;_TL2A: _pop_handler();}}extern int Cyc_Lexer_action(struct Cyc_Lexing_lexbuf*);void* __attribute__((weak )) Cyc_Lexer_action__entry(const struct _CycFn*self,void*a0){return(void*)((intptr_t)Cyc_Lexer_action((struct Cyc_Lexing_lexbuf*)a0));}const struct _CycFn Cyc_Lexer_action__fn  __attribute__((weak )) ={(void(*)(void))Cyc_Lexer_action__entry,(void(*)(void))Cyc_Lexer_action};
 # 198 "cyclone/tools/cyclex/lexer.cyl"
 int Cyc_Lexer_lexmain_rec(struct Cyc_Lexing_lexbuf*lexbuf,int lexstate){int _T0;int _T1;int _T2;int _T3;const struct _CycFn*_T4;struct Cyc_Lexing_lexbuf*_T5;int _T6;struct _fat_ptr _T7;struct _fat_ptr _T8;int _T9;struct _fat_ptr _TA;struct _fat_ptr _TB;int _TC;struct _fat_ptr _TD;struct _fat_ptr _TE;int _TF;struct _fat_ptr _T10;struct _fat_ptr _T11;int _T12;struct _fat_ptr _T13;struct _fat_ptr _T14;int _T15;int _T16;int _T17;void(*_T18)(void*env_void);struct _try_env1B*_T19;int _T1A;void*_T1B;char**_T1C;char*_T1D;char*_T1E;struct Cyc_Lexer_Lexical_error_exn_struct*_T1F;void*_T20;char _T21;char _T22;char _T23;char _T24;const struct _CycFn*_T25;struct Cyc_Lexing_lexbuf*_T26;struct Cyc_Syntax_Location*_T27;int _T28;struct Cyc_Lexer_Lexical_error_exn_struct*_T29;struct _fat_ptr _T2A;struct Cyc_String_pa_PrintArg_struct _T2B;struct _fat_ptr _T2C;struct _fat_ptr _T2D;int _T2E;int _T2F;void*_T30;struct Cyc_Lexing_lexbuf*_T31;void(*_T32)(void);void(*_T33)(const struct _CycFn*self,void*);struct Cyc_Lexing_lexbuf*_T34;void*_T35;int _T36;struct Cyc_Lexing_Error_exn_struct*_T37;void*_T38;
 lexstate= Cyc_Lexer_lex_engine(lexstate,lexbuf);_T0= lexstate;_T1= (int)_T0;switch(_T1){case 0: _T2= 

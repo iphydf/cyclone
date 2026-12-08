@@ -18,6 +18,7 @@
    Suite 330, Boston, MA 02111-1307, USA. */
 
 #include "attributes.h"
+#include "session.h"
 
 #include "evexp.h"
 #include "tcutil.h"
@@ -60,13 +61,15 @@ datacon(Attribute, MayAlias_att);
 datacon(Attribute, Transparent_union_att);
 datacon(Attribute, Overloadable_att);
 datacon(Attribute, Unavailable_att);
+datacon(Attribute, Returns_twice_att);
+datacon(Attribute, Nodebug_att);
 
-static attribute_t bad_attribute(seg_t loc) {
-  Warn::err(loc, "unrecognized attribute");
+static attribute_t bad_attribute(Session::session_t sess, seg_t loc) {
+  Warn::error(sess->diag, loc, "unrecognized attribute");
   return &Atts::Cdecl_att_val;  // just return something
 }
 
-attribute_t parse_nullary_att(seg_t loc, string_t<`H> s) {
+attribute_t parse_nullary_att(Session::session_t sess, seg_t loc, string_t<`H> s) {
   static datatype Attribute.Aligned_att att_aligned  = Aligned_att(NULL);
   static $(string_t, datatype Attribute @) att_map[] = {
     $("stdcall", &Atts::Stdcall_att_val),
@@ -100,6 +103,8 @@ attribute_t parse_nullary_att(seg_t loc, string_t<`H> s) {
     $("transparent_union", &Atts::Transparent_union_att_val),
     $("overloadable", &Atts::Overloadable_att_val),
     $("unavailable", &Atts::Unavailable_att_val),
+    $("returns_twice", &Atts::Returns_twice_att_val),
+    $("nodebug", &Atts::Nodebug_att_val),
   };
 
   // drop the surrounding __ in s, if it's there
@@ -111,41 +116,41 @@ attribute_t parse_nullary_att(seg_t loc, string_t<`H> s) {
     if (strcmp(s, att_map[i][0]) == 0)
       return att_map[i][1];
 
-  return bad_attribute(loc);
+  return bad_attribute(sess, loc);
 }
 
-static int exp2int(seg_t loc, exp_t e) {
+static int exp2int(Session::session_t sess, seg_t loc, exp_t e) {
   switch (e->r) {
     case &Const_e({.Int_c = $(_, i)}):
       return i;
     default:
-      Warn::err(loc, "expecting integer constant");
+      Warn::error(sess->diag, loc, "expecting integer constant");
       return 0;
   }
 }
 
-static string_t exp2string(seg_t loc, exp_t e) {
+static string_t exp2string(Session::session_t sess, seg_t loc, exp_t e) {
   switch (e->r) {
     case &Const_e({.String_c = s}):
       return s;
     case &Var_e(&Unresolved_b(q)):
       return *((*q)[1]);
     default:
-      Warn::err(loc, "expecting string constant");
+      Warn::error(sess->diag, loc, "expecting string constant");
       return NULL;
   }
 }
 
-static list_t<intptr_t> exps2ints(seg_t loc, list_t<exp_t> es) {
-  list_t<intptr_t> ints = NULL;
+static list_t<int> exps2ints(Session::session_t sess, seg_t loc, list_t<exp_t> es) {
+  list_t<int> ints = NULL;
   for (; es != NULL; es = es->tl)
-    ints = new List(exp2int(loc, es->hd), ints);
+    ints = new List(exp2int(sess, loc, es->hd), ints);
   return imp_rev(ints);
 }
 
-attribute_t parse_args_att(seg_t loc, string_t<`H> s, list_t<exp_t> args) {
+attribute_t parse_args_att(Session::session_t sess, seg_t loc, string_t<`H> s, list_t<exp_t> args) {
   if (zstrcmp(s, "nonnull") == 0 || zstrcmp(s, "__nonnull__") == 0)
-    return new Nonnull_att(exps2ints(loc, args));
+    return new Nonnull_att(exps2ints(sess, loc, args));
   if (zstrcmp(s, "deprecated") == 0 || zstrcmp(s, "__deprecated__") == 0)
     return &Deprecated_att_val;
   if (zstrcmp(s, "malloc") == 0 || zstrcmp(s, "__malloc__") == 0)
@@ -153,46 +158,49 @@ attribute_t parse_args_att(seg_t loc, string_t<`H> s, list_t<exp_t> args) {
   if (zstrcmp(s, "availability") == 0 || zstrcmp(s, "__availability__") == 0)
     return &Availability_att_val;
 
-  if (args == NULL) return parse_nullary_att(loc, s);
+  if (args == NULL) return parse_nullary_att(sess, loc, s);
 
   if (args->tl == NULL) {
-      return parse_unary_att(loc, s, loc, args->hd);
+      return parse_unary_att(sess, loc, s, loc, args->hd);
   }
 
   if (args->tl->tl == NULL) {
       // 2 args
       if (zstrcmp(s, "alloc_size") == 0 || zstrcmp(s, "__alloc_size__") == 0) {
-          return new AllocSize_att((unsigned)exp2int(loc, args->hd), (unsigned)exp2int(loc, args->tl->hd));
+        return new AllocSize_att((unsigned)exp2int(sess, loc, args->hd),
+                                 (unsigned)exp2int(sess, loc, args->tl->hd));
       }
   }
 
   if (args->tl->tl != NULL && args->tl->tl->tl == NULL) {
       // 3 args: format or access
-      string_t archetype = exp2string(loc, args->hd);
+      string_t archetype = exp2string(sess, loc, args->hd);
       if (archetype != NULL) {
-          return parse_format_att(loc, loc, s, archetype, 
-                                  (unsigned)exp2int(loc, args->tl->hd), 
-                                  (unsigned)exp2int(loc, args->tl->tl->hd));
+          return parse_format_att(sess, loc, loc, s, archetype,
+                                  (unsigned)exp2int(sess, loc, args->tl->hd),
+                                  (unsigned)exp2int(sess, loc, args->tl->tl->hd));
       }
   }
 
-  Warn::err(loc, "unrecognized attribute");
-  return bad_attribute(loc);
+  Warn::error(sess->diag, loc, "unrecognized attribute");
+  return bad_attribute(sess, loc);
 }
 
-attribute_t parse_unary_att(seg_t sloc, string_t s, seg_t eloc, exp_t e) {
+attribute_t parse_unary_att(Session::session_t sess, seg_t sloc, string_t s, seg_t eloc, exp_t e) {
   if (zstrcmp(s, "aligned") == 0 || zstrcmp(s, "__aligned__") == 0)
     return new Aligned_att(e);
   if (zstrcmp(s, "section") == 0 || zstrcmp(s, "__section__") == 0)
-    return new Section_att(exp2string(eloc, e));
+    return new Section_att(exp2string(sess, eloc, e));
   if (zstrcmp(s, "__mode__") == 0)
-    return new Mode_att(exp2string(eloc, e));
+    return new Mode_att(exp2string(sess, eloc, e));
   if (zstrcmp(s, "alias") == 0)
-    return new Alias_att(exp2string(eloc, e));
-  int n = exp2int(eloc, e);
+    return new Alias_att(exp2string(sess, eloc, e));
+  if (zstrcmp(s, "warning") == 0 || zstrcmp(s, "__warning__") == 0)
+    return new Warning_att(exp2string(sess, eloc, e));
+  int n = exp2int(sess, eloc, e);
   if (zstrcmp(s, "regparm") == 0 || zstrcmp(s, "__regparm__") == 0) {
     if (n < 0 || n > 3)
-      Warn::err(eloc, "regparm requires value between 0 and 3");
+      Warn::error(sess->diag, eloc, "regparm requires value between 0 and 3");
     return new Regparm_att(n);
   }
   if (zstrcmp(s, "initializes") == 0 || zstrcmp(s, "__initializes__") == 0)
@@ -208,40 +216,43 @@ attribute_t parse_unary_att(seg_t sloc, string_t s, seg_t eloc, exp_t e) {
   if (zstrcmp(s, "vector_size") == 0 || zstrcmp(s, "__vector_size__") == 0)
     return new VectorSize_att(n);
   if (zstrcmp(s, "nonnull") == 0 || zstrcmp(s, "__nonnull__") == 0)
-    return new Nonnull_att(new List(exp2int(eloc, e), NULL));
+    return new Nonnull_att(new List(exp2int(sess, eloc, e), NULL));
 
-  Warn::err(sloc, "unrecognized attribute");
+  Warn::error(sess->diag, sloc, "unrecognized attribute");
 
-  return bad_attribute(sloc);
+  return bad_attribute(sess, sloc);
 }
 
-attribute_t parse_binary_att(seg_t sloc, string_t s, unsigned u1, unsigned u2) {
+attribute_t parse_binary_att(Session::session_t sess, seg_t sloc, string_t s, unsigned u1,
+                             unsigned u2) {
   if (zstrcmp(s, "alloc_size") == 0 || zstrcmp(s, "__alloc_size__") == 0)
     return new AllocSize_att(u1, u2);
   if (zstrcmp(s, "nonnull") == 0 || zstrcmp(s, "__nonnull__") == 0)
     return new Nonnull_att(new List((int)u1, new List((int)u2, NULL)));
 
-  Warn::err(sloc, "unrecognized attribute");
+  Warn::error(sess->diag, sloc, "unrecognized attribute");
 
-  return bad_attribute(sloc);
+  return bad_attribute(sess, sloc);
 }
 
-attribute_t parse_format_att(seg_t loc, seg_t s2loc, string_t s1, string_t s2, unsigned u1,
-                             unsigned u2) {
+attribute_t parse_format_att(Session::session_t sess, seg_t loc, seg_t s2loc, string_t s1,
+                             string_t s2, unsigned u1, unsigned u2) {
   if (zstrcmp(s1, "format") == 0 || zstrcmp(s1, "__format__") == 0) {
     if (zstrcmp(s2, "printf") == 0 || zstrcmp(s2, "__printf__") == 0)
       return new Format_att(Printf_ft, u1, u2);
     if (zstrcmp(s2, "scanf") == 0 || zstrcmp(s2, "__scanf__") == 0)
       return new Format_att(Scanf_ft, u1, u2);
-    Warn::err(loc, "unrecognized format type");
+    if (zstrcmp(s2, "strftime") == 0 || zstrcmp(s2, "__strftime__") == 0)
+      return new Format_att(Strftime_ft, u1, u2);
+    Warn::error(sess->diag, loc, "unrecognized format type");
     return &Atts::Cdecl_att_val;  // just return something
   } else if (zstrcmp(s1, "access") == 0 || zstrcmp(s1, "__access__") == 0) {
     if (zstrcmp(s2, "write_only") == 0 || zstrcmp(s2, "__write_only__") == 0)
       return new Access_att(WriteOnly_at, u1, u2);
-    Warn::err(loc, "unrecognized access type");
+    Warn::error(sess->diag, loc, "unrecognized access type");
     return &Atts::Cdecl_att_val;  // just return something
   } else {
-    return bad_attribute(loc);
+    return bad_attribute(sess, loc);
   }
 }
 
@@ -311,24 +322,26 @@ attributes_t transfer_fn_type_atts(type_t t, attributes_t atts) {
   }
 }
 
-static bool fnTypeAttsRangeOK(seg_t loc, int i, int nargs, attribute_t att) {
+static bool fnTypeAttsRangeOK(Session::session_t sess, seg_t loc, int i, int nargs,
+                              attribute_t att) {
   if (i < 1 || i > nargs) {
-    Warn::err2(loc, att, " has an out-of-range index");
+    Warn::error2(sess->diag, loc, att, " has an out-of-range index");
     return false;
   }
   return true;
 }
 
-static void fnTypeAttsOverlap(seg_t loc, int i, $(list_t<intptr_t>, string_t) lst1,
-                              $(list_t<intptr_t>, string_t) lst2) {
+static void fnTypeAttsOverlap(Session::session_t sess, seg_t loc, int i,
+                              $(list_t<int>, string_t) lst1, $(list_t<int>, string_t) lst2) {
   if (List::memq(lst2[0], i))
-    Warn::err(loc, "incompatible %s() and %s() attributes on parameter %d", lst1[1], lst2[1], i);
+    Warn::error(sess->diag, loc, "incompatible %s() and %s() attributes on parameter %d", lst1[1],
+                lst2[1], i);
 }
 
-void fnTypeAttsOK(seg_t loc, type_t t) {
-  $(list_t<intptr_t>, string_t) init_params          = $(NULL, "initializes");
-  $(list_t<intptr_t>, string_t) nolive_unique_params = $(NULL, "noliveunique");
-  $(list_t<intptr_t>, string_t) consume_params       = $(NULL, "consume");
+void fnTypeAttsOK(Session::session_t sess, seg_t loc, type_t t) {
+  $(list_t<int>, string_t) init_params          = $(NULL, "initializes");
+  $(list_t<int>, string_t) nolive_unique_params = $(NULL, "noliveunique");
+  $(list_t<int>, string_t) consume_params       = $(NULL, "consume");
 
   switch (compress(t)) {
     case &FnType(FnInfo{.attributes = atts, .args = args, .qual_bnd = aqb, ...}):
@@ -336,43 +349,43 @@ void fnTypeAttsOK(seg_t loc, type_t t) {
       for (; atts != NULL; atts = atts->tl) {
         switch (atts->hd) {
           case &Initializes_att(i):
-            if (!fnTypeAttsRangeOK(loc, i, nargs, atts->hd))
+            if (!fnTypeAttsRangeOK(sess, loc, i, nargs, atts->hd))
               break;
-            fnTypeAttsOverlap(loc, i, init_params, nolive_unique_params);
-            fnTypeAttsOverlap(loc, i, init_params, consume_params);
+            fnTypeAttsOverlap(sess, loc, i, init_params, nolive_unique_params);
+            fnTypeAttsOverlap(sess, loc, i, init_params, consume_params);
             string_t s = "initializes attribute allowed only on";
             switch (compress((*List::nth(args, i - 1))[2])) {
               case &PointerType(PtrInfo(_, _, PtrAtts(_, nullable, bd, zt, _, _, _))):
-                if (Tcutil::force_type2bool(false, nullable))
-                  Warn::err2(loc, s, " non-null pointers");
-                if (!Tcutil::is_bound_one(bd, true))
-                  Warn::err2(loc, s, " pointers of size 1");
-                if (Tcutil::force_type2bool(false, zt))
-                  Warn::err2(loc, s, " pointers to non-zero-terminated arrays");
+                if (Tcutil::force_type2bool(sess, false, nullable))
+                  Warn::error2(sess->diag, loc, s, " non-null pointers");
+                if (!Tcutil::is_bound_one(sess, bd, true))
+                  Warn::error2(sess->diag, loc, s, " pointers of size 1");
+                if (Tcutil::force_type2bool(sess, false, zt))
+                  Warn::error2(sess->diag, loc, s, " pointers to non-zero-terminated arrays");
                 break;
               default:
-                Warn::err2(loc, s, " pointers");
+                Warn::error2(sess->diag, loc, s, " pointers");
             }
             init_params[0] = new List(i, init_params[0]);
             break;
           case &Noliveunique_att(i):
-            if (!fnTypeAttsRangeOK(loc, i, nargs, atts->hd))
+            if (!fnTypeAttsRangeOK(sess, loc, i, nargs, atts->hd))
               break;
-            fnTypeAttsOverlap(loc, i, nolive_unique_params, init_params);
+            fnTypeAttsOverlap(sess, loc, i, nolive_unique_params, init_params);
             // NB. noliveunique and consume can overlap
             let &$(_, _, t) = List::nth(args, i - 1);
             if (!Tcutil::is_noalias_pointer(aqb, t, false))
-              Warn::err2(loc, "noliveunique allowed only on unique pointers");
+              Warn::error2(sess->diag, loc, "noliveunique allowed only on unique pointers");
             nolive_unique_params[0] = new List(i, nolive_unique_params[0]);
             break;
           case &Consume_att(i):
-            if (!fnTypeAttsRangeOK(loc, i, nargs, atts->hd))
+            if (!fnTypeAttsRangeOK(sess, loc, i, nargs, atts->hd))
               break;
-            fnTypeAttsOverlap(loc, i, consume_params, init_params);
+            fnTypeAttsOverlap(sess, loc, i, consume_params, init_params);
             // NB. noliveunique and consume can overlap
             let &$(_, _, t) = List::nth(args, i - 1);
             if (!Tcutil::is_noalias_pointer(aqb, t, false))
-              Warn::err2(loc, "consume allowed only on unique pointers");
+              Warn::error2(sess->diag, loc, "consume allowed only on unique pointers");
             consume_params[0] = new List(i, consume_params[0]);
             break;
           default:
@@ -500,6 +513,12 @@ static int attribute_case_number(attribute_t att) {
       return 42;
     case &Unavailable_att:
       return 43;
+    case &Returns_twice_att:
+      return 44;
+    case &Nodebug_att:
+      return 45;
+    case &Warning_att(_):
+      return 46;
   }
 }
 
@@ -518,9 +537,11 @@ int attribute_cmp(attribute_t att1, attribute_t att2) {
         return 1;
       return Evexp::exp_cmp(e1, e2);
     case $(&Section_att(s1), &Section_att(s2)):
+      fallthru(s1, s2);
+    case $(&Warning_att(s1), &Warning_att(s2)):
       return strcmp(s1, s2);
     case $(&Nonnull_att(l1), &Nonnull_att(l2)):
-      return List::list_cmp(Core::intptrcmp, l1, l2);
+      return List::list_cmp(Core::intcmp, l1, l2);
     case $(&Format_att(ft1, i1, j1), &Format_att(ft2, i2, j2)):
       let ftc = Core::intcmp((unsigned)ft1, (unsigned)ft2);
       if (ftc != 0)
@@ -562,18 +583,21 @@ bool fntype_att(attribute_t a) {
     case &Nonnull_att(_):
     case &Overloadable_att:
     case &Unavailable_att:
+    case &Returns_twice_att:
+    case &Nodebug_att:
+    case &Warning_att(_):
       return true;
     default:
       return false;
   }
 }
 
-void check_fndecl_atts(seg_t loc, attributes_t atts, bool is_defn) {
+void check_fndecl_atts(Session::session_t sess, seg_t loc, attributes_t atts, bool is_defn) {
   for (; atts != NULL; atts = atts->tl)
     switch (atts->hd) {
       case &Aligned_att(_):
       case &Packed_att:
-        Warn::err2(loc, "bad attribute ", atts->hd, " in function declaration");
+        Warn::error2(sess->diag, loc, "bad attribute ", atts->hd, " in function declaration");
         return;
       default:
         if (!is_defn && fntype_att(atts->hd))
@@ -582,7 +606,7 @@ void check_fndecl_atts(seg_t loc, attributes_t atts, bool is_defn) {
 }
 
 // check_variable_atts not for functios prototypes (see above)
-void check_variable_atts(seg_t loc, vardecl_t vd, attributes_t atts) {
+void check_variable_atts(Session::session_t sess, seg_t loc, vardecl_t vd, attributes_t atts) {
   for (; atts != NULL; atts = atts->tl)
     switch (atts->hd) {
       case &Aligned_att(_):
@@ -600,18 +624,18 @@ void check_variable_atts(seg_t loc, vardecl_t vd, attributes_t atts) {
       case &Dllexport_att:
         continue;
       default:
-        Warn::err2(loc, "bad attribute ", atts->hd, " for variable ", vd);
+        Warn::error2(sess->diag, loc, "bad attribute ", atts->hd, " for variable ", vd);
     }
 }
 
-void check_field_atts(seg_t loc, stringptr_t<`H> fn, attributes_t atts) {
+void check_field_atts(Session::session_t sess, seg_t loc, stringptr_t<`H> fn, attributes_t atts) {
   for (; atts != NULL; atts = atts->tl)
     switch (atts->hd) {
       case &Packed_att:
       case &Aligned_att(_):
         continue;
       default:
-        Warn::err2(loc, "bad attribute ", atts->hd, " on ", *fn);
+        Warn::error2(sess->diag, loc, "bad attribute ", atts->hd, " on ", *fn);
     }
 }
 

@@ -1,0 +1,40 @@
+// goto enters local scope or exception handler
+void j1() {
+  goto L;  // expect-error {{goto enters local scope or exception handler}}
+  int x;
+ L: 37;
+}
+// goto enters local scope or exception handler
+void j2() {
+  goto L;  // expect-error {{goto enters local scope or exception handler}}
+  try { L: 37; } catch { default: break; }
+}
+// jump has no target
+void j3() {
+  break;  // expect-error {{jump has no target}}
+}
+// jump has no target
+void j4() {
+  switch(34) {
+  case x: continue;  // expect-error {{jump has no target}}
+  }
+}
+// break causes outer switch to implicitly fallthru
+void j5(int x, int y) {
+  switch(x) {
+  case 1:
+    switch (y) {
+    default: break;  // expect-error {{break causes outer switch to implicitly fallthru}}
+    }
+  default: break;
+  }
+}
+// label L undefined
+void j6() {
+  goto L;  // expect-error {{label L undefined}}
+}
+// repeated label
+void j7() {
+ L: ;
+ L: ;  // expect-error {{repated label}}
+}

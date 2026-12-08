@@ -1,0 +1,174 @@
+// Errors of the expression type checker (`tcexp.cyc`).
+#include "core.h"
+struct S { int x; };
+datatype D { A(int); B; };
+struct Abs;
+
+int *@notnull null_for_notnull() {
+  return NULL;  // expect-error {{Used NULL when expecting a value of type int @}}
+}
+
+int not_of_struct(struct S s) {
+  return !s;  // expect-error {{expecting integral or * type but found struct S}}
+}
+
+int bitnot_of_double(double d) {
+  return ~d;  // expect-error {{expecting integral type but found double}}
+}
+
+unsigned numelts_of_int(int x) {
+  return numelts(x);  // expect-error {{numelts requires pointer type, not int}}
+}
+
+unsigned numelts_abstract(tag_t<`n> n, int *@numelts(valueof(`n)) p) {
+  return numelts(p);  // expect-error {{cannot use numelts on a pointer with abstract bounds}}
+}
+
+unsigned tagof_int(int x) {
+  return tagof(x);  // expect-error {{expecting @thin@numelts(1)@nozeroterm pointer type but found int}}
+}
+
+unsigned tagof_fat(datatype D ?p) {
+  return tagof(p);  // expect-error {{expecting @thin@numelts(1)@nozeroterm pointer type but found datatype D ?`GE1}}
+}
+
+unsigned tagof_non_datatype(int @p) {
+  return tagof(p);  // expect-error {{expecting pointer to datatype but found int}}
+}
+
+void plus_abstract(struct Abs *p) {
+  p + 1;  // expect-error {{can't do arithmetic on abstract pointer type}}
+}
+
+void plus_unique(int ?`U p) {
+  p + 1;  // expect-error {{can't do arithmetic on unique pointer}}
+}
+
+void plus_non_integral(int ?p, double d) {
+  p + d;  // expect-error {{expecting integral type but found double}}
+}
+
+int ?minus_thin(int *p) {
+  return p - 1;  // expect-error {{Expected fat pointer type but got int *`GE1}} expect-error {{returns value of type int *`GE1 but requires int ?}}
+}
+
+void minus_non_integral(int ?p, double d) {
+  p - d;  // expect-error {{expecting integral type but found double}}
+}
+
+int minus_fat_for_int(int ?p) {
+  int x = p - 1;  // expect-error {{Expected thin pointer type but got int ?`GE1}}
+  return x;
+}
+
+int minus_different(int *p, struct S *q) {
+  return p - q;  // expect-error {{pointer arithmetic on values of different types (int *`GE1 != struct S *`GE2)}}
+}
+
+int compare_struct_int(struct S s, int x) {
+  return s == x;  // expect-error {{comparison not allowed between struct S and int}}
+}
+
+void assign_abstract(struct Abs *p, struct Abs *q) {
+  *p = *q;  // expect-error {{cannot dereference abstract pointer type}} expect-error {{cannot dereference abstract pointer type}} expect-error {{type is abstract (can't determine size)}} expect-error {{attempt to write abstract struct Abs}}
+}
+
+void assign_op_pointers(int *p, int *q) {
+  p -= q;  // expect-error {{Cannot use this operator in an assignment when the arguments have types int *`GE1 and int *`GE2}}
+}
+
+int bad_format(const char ?fmt, ...) __attribute__((format(printf, 3, 4)));  // expect-error {{bad format descriptor}}
+void call_bad_format() {
+  bad_format("x");  // expect-error {{bad format arguments}}
+}
+
+datatype NoFields;
+void inject_abstract(... inject datatype NoFields @args);
+void call_inject_abstract() {
+  inject_abstract(1);  // expect-error {{can't inject into abstract datatype NoFields @`EE1}} expect-error {{can't find a field in datatype NoFields to inject value of type int}}
+}
+
+struct Gen<`a::A> { int n; `a x; };
+void abstract_member(struct Gen<`a> *p) {
+  p->x;  // expect-error {{cannot get member x since its type is abstract}}
+}
+
+int subscript_double(int ?p, double d) {
+  return p[d];  // expect-error {{expecting integral subscript, found double}}
+}
+
+int tuple_index($(int, int) t) {
+  return t[2];  // expect-error {{index is 2 but tuple has only 2 fields}}
+}
+
+void field_designator() {
+  int a[2] = {.x = 1, 2};  // expect-error {{only array index designators are supported}}
+}
+
+void sizeof_designator() {
+  int a[2] = {[sizeof(int)] = 1, 2};  // expect-error {{index designator cannot use sizeof or offsetof}}
+}
+
+void wrong_designator() {
+  int a[2] = {[1] = 1, 2};  // expect-error {{expecting index designator 0 but found 1}}
+}
+
+int global_n;
+int comprehension_bound[3] = {for i < global_n : 0};  // expect-error {{bound is not constant}} expect-error {{comprehension_bound declared with type}} expect-error {{initializer is not a constant expression}}
+int comprehension_body[3] = {for i < 3 : global_n};  // expect-error {{body is not constant}} expect-error {{initializer is not a constant expression}}
+int noinit_bound[3] = {for i < global_n : int};  // expect-error {{bound is not constant}} expect-error {{noinit_bound declared with type}} expect-error {{initializer is not a constant expression}}
+
+void noinit_zeroterm() {
+  char ?@zeroterm s = new {for i < 3 : char};  // expect-error {{non-initializing comprehensions do not currently support @zeroterm arrays}}
+}
+
+struct Ex { <`r::E> int *`r p; };
+void bad_witness() {
+  Ex{<int> NULL};  // expect-error {{bad instantiation of existential type}}
+}
+
+struct Eff<`r::E, `e::E> { : {`r} <= `e int *`r p; };
+void effect_constraint(int *`r p, int *`q q) {
+  struct Eff<`r, `q> s = Eff{p};  // expect-error {{Effect equality constraint not satisfied}}
+}
+
+union U { int i; double d; };
+union U union_second = U{.d = 1.0};  // expect-error {{you can only initialize a union at top-level with the first member}}
+
+void anon_union() {
+  union { int i; double d; } u = {.i = 1};  // expect-error {{expecting struct but found union}} expect-error {{too few arguments to struct}}
+}
+
+void qmalloc_bad_qual() {
+  int *p = qmalloc(Core::heap_region,
+                   3, sizeof(int));  // expect-error {{expecting aqual_t type but found int}}
+}
+
+void qnew_bad_qual() {
+  int *p = qnew(3) 1;  // expect-error {{expecting aqual_t type but found int}}
+}
+
+void calloc_pointers() {
+  int @?p = calloc(3, sizeof(int @));  // expect-error {{calloc cannot be used with type int @@aqual(`EQ1)`EE2}}
+}
+
+void malloc_autoreleased() {
+  int *@autoreleased p = malloc(sizeof(int));  // expect-error {{cannot malloc() an autoreleased pointer}}
+}
+
+char subscript_past_bound(char *@zeroterm @numelts(3) p) {
+  return p[7];  // expect-error {{subscript will fail at run-time}}
+}
+
+int difference_of_number_types(int *p, double *q) {
+  return p - q;  // expect-error {{pointer arithmetic on values of different types (int *`GE1 != double *`GE2)}}
+}
+
+int thin_minus_int_for_int(int *p) {
+  int x = p - 1;
+  return x;
+}
+
+int subscript_past_thin_bound(int *@numelts(3) p) {
+  return p[5];  // expect-error {{a dereference is out of bounds: 3 <= 5}}
+}

@@ -1,0 +1,3 @@
+// A parser error that ends the parse: parameters without types.
+int no_types(a);  // expect-error {{function declaration without parameter types}}
+int not_reached = ;

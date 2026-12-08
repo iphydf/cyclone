@@ -18,6 +18,7 @@
    Suite 330, Boston, MA 02111-1307, USA. */
 #include <string.h>
 #include "absynpp.h"
+#include "session.h"
 #include "cyclone/library/std/dict.h"
 #include "cyclone/library/std/set.h"
 #include "evexp.h"
@@ -55,15 +56,19 @@ static void resolve_pat(Tc::tc_context_t ctx, tenv_t te, type_t *topt, pat_t p) 
           for (int i = 0; i < n; ++i) {
             let &FieldName(n) = tuple_field_designator(i);
             let f =
-                new Aggrfield{n,    empty_tqual(0), new_evar(&Kinds::mko, lookup_opt_type_vars(te)),
-                              NULL, NULL,           NULL};
+                new Aggrfield{n,
+                              empty_tqual(0),
+                              new_evar(ctx->sess, &Kinds::mko, lookup_opt_type_vars(te)),
+                              NULL,
+                              NULL,
+                              NULL};
             fields = new List{f, fields};
           }
           fields   = List::imp_rev(fields);
           type_t t = new AnonAggrType(StructA, is_tuple, fields);
           p->r     = new Aggr_p(t, is_tuple, exist_ts, dps, dots);
         } else
-          Warn::err2(p->loc, "cannot determine pattern type");
+          Warn::error2(ctx->sess->diag, p->loc, "cannot determine pattern type");
       } else {
         let type = compress(*topt);
         switch (type) {
@@ -76,7 +81,8 @@ static void resolve_pat(Tc::tc_context_t ctx, tenv_t te, type_t *topt, pat_t p) 
             resolve_pat(ctx, te, topt, p);
             break;
           default:
-            Warn::err2(p->loc, "pattern expects aggregate type instead of ", *topt);
+            Warn::error2(ctx->sess->diag, p->loc, "pattern expects aggregate type instead of ",
+                         *topt);
             break;
         }
       }
@@ -87,13 +93,13 @@ static void resolve_pat(Tc::tc_context_t ctx, tenv_t te, type_t *topt, pat_t p) 
         case &AppType(&AggrCon(AggrInfo{.KnownAggr = adp}), _):
           let ad = *adp;
           if (ad->impl == NULL) {
-            Warn::err2(p->loc, "can't destructure an abstract", ad);
+            Warn::error2(ctx->sess->diag, p->loc, "can't destructure an abstract ", ad);
             p->r = &Wild_p_val;
             return;
           }
           int more_exists = length(ad->impl->exist_vars) - length(*exist_ts);
           if (more_exists < 0) {
-            Warn::err2(p->loc, "too many existential type variables in pattern");
+            Warn::error2(ctx->sess->diag, p->loc, "too many existential type variables in pattern");
             let ts = exist_ts;
             for (int n = length(ad->impl->exist_vars); n != 0; n--)
               ts = &(*ts)->tl;
@@ -102,7 +108,7 @@ static void resolve_pat(Tc::tc_context_t ctx, tenv_t te, type_t *topt, pat_t p) 
             // add missing type variables for user here
             let new_ts = NULL;
             for (; more_exists != 0; more_exists--)
-              new_ts = new List(new_tvar(new Unknown_kb(NULL)), new_ts);
+              new_ts = new List(new_tvar(ctx->sess, new Unknown_kb(NULL)), new_ts);
             *exist_ts = List::imp_append(*exist_ts, new_ts);
           }
           return;
@@ -114,13 +120,13 @@ static void resolve_pat(Tc::tc_context_t ctx, tenv_t te, type_t *topt, pat_t p) 
     case &Exp_p(e):
       Tcexp::tcExp(ctx, te, NULL, e);
       if (!is_const_exp(e)) {
-        Warn::err2(p->loc, "non-constant expression in case pattern");
+        Warn::error2(ctx->sess->diag, p->loc, "non-constant expression in case pattern");
         p->r = &Wild_p_val;
         return;
       }
-      let $(i, known) = Evexp::eval_const_uint_exp(e);
+      let $(i, known) = Evexp::eval_const_uint_exp(ctx->sess, e);
       if (!known) {
-        Warn::err(p->loc,
+        Warn::error(ctx->sess->diag, p->loc,
                   "cannot evaluate expression at compile time\nWe suggest "
                   "using x && x == %s instead",
                   exp2string(e));
@@ -143,18 +149,19 @@ static void resolve_pat(Tc::tc_context_t ctx, tenv_t te, type_t *topt, pat_t p) 
 static pat_t wild_pat(seg_t loc) { return new Pat{.loc = loc, .topt = NULL, .r = &Wild_p_val}; }
 static $(list_t<designator_t>, pat_t) @wild_dlp(seg_t loc) { return new $(NULL, wild_pat(loc)); }
 
-static list_t<`a> remove_dots(list_t<`a,`H> earlier, int num_pats, int num_fields,
+static list_t<`a> remove_dots(Session::session_t sess, list_t<`a,`H> earlier, int num_pats,
+                              int num_fields,
 			      `a(@f)(seg_t), seg_t loc, string_t<`H> msg_str) {
   if (num_pats >= num_fields)
-    Warn::warn2(loc, "unnecessary ... in ", msg_str, " pattern");
+    Warn::warning2(sess->diag, Warn::WPattern, loc, "unnecessary ... in ", msg_str, " pattern");
   list_t<`a> new_ps = NULL;
   for (int i = 0; i < num_fields - num_pats; ++i)
     new_ps = new List(f(loc), new_ps);
   return List::imp_append(earlier, new_ps);
 }
 static var_t get_name(vardecl_t vd) { return (*vd->name)[1]; }
-static type_t any_type(list_t<tvar_t,`H> s, type_t *topt) {
-  return (topt == NULL) ? new_evar(&Kinds::mko, new Opt(s)) : *topt;
+static type_t any_type(Session::session_t sess, list_t<tvar_t,`H> s, type_t *topt) {
+  return (topt == NULL) ? new_evar(sess, &Kinds::mko, new Opt(s)) : *topt;
 }
 static type_t num_type(type_t *topt, type_t numt) {
   // by setting to whatever topt is, unification will succeed.  Because
@@ -199,12 +206,13 @@ static tcpat_result_t combine_results(tcpat_result_t res1, tcpat_result_t res2) 
 
 // Promote an array, using an evar for the region if necessary.
 static type_t pat_promote_array(tenv_t te, type_t t, type_opt_t rgn_opt) {
-  return is_array_type(t) ? promote_array(t,
-                                          (rgn_opt == NULL)
-                                              ? new_evar(&Kinds::eko, new Opt(lookup_type_vars(te)))
-                                              : rgn_opt,
-                                          al_qual_type, false)
-                          : t;
+  return is_array_type(t)
+             ? promote_array(t,
+                             (rgn_opt == NULL) ? new_evar(te->sess, &Kinds::eko,
+                                                          new Opt(lookup_type_vars(te)))
+                                               : rgn_opt,
+                             al_qual_type, false)
+             : t;
 }
 
 #define DL 0
@@ -220,14 +228,15 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
   // Figure out what t should be; assign to p->topt and return after switch
   switch (p->r) {
     case &Wild_p:
-      t = any_type(lookup_type_vars(te), topt);
+      t = any_type(ctx->sess, lookup_type_vars(te), topt);
       break;
 
     case &Var_p(vd, p2):
       // warn if the variable is "true" or "false"
       let &$(_, &v) = vd->name;
       if (strcmp(v, "true") == 0 || strcmp(v, "false") == 0)
-        Warn::warn2(p->loc, "you probably do not want to use ", v, " as a local variable");
+        Warn::warning2(ctx->sess->diag, Warn::WPattern, p->loc, "you probably do not want to use ",
+                       v, " as a local variable");
       res = tcPatRec(ctx, te, p2, topt, rgn_pat, allow_ref_pat, access_exp);
       t   = (type_t)p2->topt;
       // We allow arrays as long as the rgn_pat is defined, since
@@ -235,11 +244,12 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
       switch (compress(t)) {
         case &ArrayType(_):
           if (rgn_pat == NULL || !allow_ref_pat)
-            Warn::err2(p->loc, "array reference would point into unknown/unallowed region");
+            Warn::error2(ctx->sess->diag, p->loc,
+                         "array reference would point into unknown/unallowed region");
           break;
         default:
-          if (!Kinds::kind_leq(type_kind(t), &Kinds::mk))
-            Warn::err2(p->loc, "pattern would point to an abstract member");
+          if (!Kinds::kind_leq(type_kind(ctx->sess, t), &Kinds::mk))
+            Warn::error2(ctx->sess->diag, p->loc, "pattern would point to an abstract member");
           break;
       }
       set_vd(new vd, access_exp, &res.patvars, pat_promote_array(te, t, rgn_pat));
@@ -255,23 +265,25 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
                            // type variable
         case &PointerType(PtrInfo{_, _, PtrAtts { eff, ... }}):
           let atv = var_type(tv);
-          if (!Unify::unify(eff, var_type(tv)))
-            Warn::err2(p->loc, "Mismatched effect variables in alias pattern:", eff, ", ", atv);
+          if (!Unify::unify(ctx->sess, eff, var_type(tv)))
+            Warn::error2(ctx->sess->diag, p->loc,
+                         "Mismatched effect variables in alias pattern:", eff, ", ", atv);
           break;
         default:
           break;
       }
       // Now we repeat checks for the Var_p case above (except the var's type)
       //   this is the type of the access expression
-      t = any_type(lookup_type_vars(te), topt);
+      t = any_type(ctx->sess, lookup_type_vars(te), topt);
       switch (compress(t)) {
         case &ArrayType(_):
           if (rgn_pat == NULL || !allow_ref_pat)
-            Warn::err2(p->loc, "array reference would point into unknown/unallowed region");
+            Warn::error2(ctx->sess->diag, p->loc,
+                         "array reference would point into unknown/unallowed region");
           break;
         default:
-          if (!Kinds::kind_leq(type_kind(t), &Kinds::mk))
-            Warn::err2(p->loc, "pattern would point to an abstract member");
+          if (!Kinds::kind_leq(type_kind(ctx->sess, t), &Kinds::mk))
+            Warn::error2(ctx->sess->diag, p->loc, "pattern would point to an abstract member");
           break;
       }
       set_vd(new vd, access_exp, &res.patvars, vd->type);
@@ -281,10 +293,12 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
       res = tcPatRec(ctx, te, p2, topt, rgn_pat, allow_ref_pat, access_exp);
       t   = (type_t)p2->topt;
       if (!allow_ref_pat || rgn_pat == NULL) {
-        Warn::err2(p->loc, "* pattern would point into an unknown/unallowed region");
+        Warn::error2(ctx->sess->diag, p->loc,
+                     "* pattern would point into an unknown/unallowed region");
         break;
-      } else if (is_noalias_pointer_or_aggr(curr_aquals_bounds(te), t))
-        Warn::err2(p->loc, "* pattern cannot take the address of an alias-free path");
+      } else if (is_noalias_pointer_or_aggr(ctx->sess, curr_aquals_bounds(te), t))
+        Warn::error2(ctx->sess->diag, p->loc,
+                     "* pattern cannot take the address of an alias-free path");
       exp_opt_t new_access_exp = NULL;
       let pi                   = Tcexp::fresh_pointer_type(te);
       pi.elt_type              = t;
@@ -310,7 +324,7 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
         res.tvars_and_effconstr_opt = new $(NULL, NULL);
       (*res.tvars_and_effconstr_opt)[0] =
           new List(new $(tv, false), (*res.tvars_and_effconstr_opt)[0]);
-      t = uint_type;  // this is what we match against
+      t = size_type;  // this is what we match against
       break;
 
     case &Int_p(Unsigned, _):
@@ -365,7 +379,7 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
       // we put in an unconstrained region.  Then the client calls
       // check_pat_regions after unifying against the type they're
       // destructuring.
-      type_t ptr_rgn           = new_evar(&Kinds::eko, lookup_opt_type_vars(te));
+      type_t ptr_rgn = new_evar(ctx->sess, &Kinds::eko, lookup_opt_type_vars(te));
       exp_opt_t new_access_exp = NULL;
       if (access_exp)
         new_access_exp = deref_exp(access_exp, DL);
@@ -388,10 +402,11 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
           type_t new_type = datatype_type(KnownDatatype(new tud), targs);
           // change the type of p2 to reflect this
           p2->topt = new_type;
-          t = new PointerType(PtrInfo(new_type, (elt_const ? const_tqual(0) : empty_tqual(0)),
-                                      PtrAtts(ptr_rgn, any_bool(lookup_type_vars(te)), bounds_one(),
-                                              false_type, NULL, any_bool(lookup_type_vars(te)),
-                                              new_evar(&Kinds::aqko, lookup_opt_type_vars(te)))));
+          t = new PointerType(
+              PtrInfo(new_type, (elt_const ? const_tqual(0) : empty_tqual(0)),
+                      PtrAtts(ptr_rgn, any_bool(ctx->sess, lookup_type_vars(te)), bounds_one(),
+                              false_type, NULL, any_bool(ctx->sess, lookup_type_vars(te)),
+                              new_evar(ctx->sess, &Kinds::aqko, lookup_opt_type_vars(te)))));
           break;
         default:
         DONT_PROMOTE:
@@ -409,15 +424,15 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
       let dps = *dps_p;
       if (atype == NULL) {
         // error has already been issued
-        t = wildtyp(lookup_opt_type_vars(te));
+        t = wildtyp(ctx->sess, lookup_opt_type_vars(te));
         break;
       }
       t = (type_t)atype;
       switch (compress(t)) {
         case &AppType(&AggrCon(ainfo as{.KnownAggr = &ad}), _):
           if (ad->impl == NULL) {
-            Warn::err2(p->loc, "can't destructure abstract ", ad);
-            t = wildtyp(lookup_opt_type_vars(te));
+            Warn::error2(ctx->sess->diag, p->loc, "can't destructure abstract ", ad);
+            t = wildtyp(ctx->sess, lookup_opt_type_vars(te));
             break;
           }
           // don't allow reference patterns for existentials or tagged unions --
@@ -428,7 +443,7 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
             // we can allow a reference as long as the whole structure is
             // abstract; this is because there's no way to alter the structure
             // and thus violate the assumption of the open existential
-            if (topt == NULL || type_kind(*topt) != &Kinds::ak)
+            if (topt == NULL || type_kind(ctx->sess, *topt) != &Kinds::ak)
               allow_ref_pat = false;
           }
           {
@@ -457,7 +472,7 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
                   // ensure that kind of quantified var <:: kind of pattern var
                 case &Eq_kb(k1):
                   if (!Kinds::kind_leq(k2, k1))
-                    Warn::err2(p->loc, "type variable ", tv, " has kind ", kb1,
+                    Warn::error2(ctx->sess->diag, p->loc, "type variable ", tv, " has kind ", kb1,
                                " but must have at least kind ", k2);
                   break;
                 case &Less_kb(*f, k):
@@ -487,7 +502,7 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
 
             tenv_t te2 = add_type_vars(p->loc, te, exist_ts);
 
-            let env        = $(lookup_type_vars(te2), rgn);
+            let env        = $(te2->sess, lookup_type_vars(te2), rgn);
             let all_inst   = List::rmap_c(rgn, r_make_inst_var, &env, ad->tvs);
             let exist_inst = List::rzip(rgn, rgn, ad->impl->exist_vars, var_tvs);
             let all_typs   = List::map(snd, all_inst);
@@ -503,14 +518,14 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
               /*           (*res.tvars_and_effconstr_opt)[1] =  */
               /*             append((*res.tvars_and_effconstr_opt)[1],outlives_constraints);
                */
-              let ec_inst = rsubst_effconstr(rgn, inst, ad->impl->effconstr);
+              let ec_inst = rsubst_effconstr(ctx->sess, rgn, inst, ad->impl->effconstr);
               //          rpo_inst = imp_rev(rpo_inst);
               (*res.tvars_and_effconstr_opt)[1] =
                   append((*res.tvars_and_effconstr_opt)[1], ec_inst);
               let aqb_inst = NULL;
               for (let aqb = ad->impl->qual_bnd; aqb != NULL; aqb = aqb->tl) {
-                let $(tv, b) =
-                    $(rsubstitute(rgn, inst, (*aqb->hd)[0]), rsubstitute(rgn, inst, (*aqb->hd)[1]));
+                let $(tv, b) = $(rsubstitute(ctx->sess, rgn, inst, (*aqb->hd)[0]),
+                                 rsubstitute(ctx->sess, rgn, inst, (*aqb->hd)[1]));
                 aqb_inst = new List(new $(tv, b), aqb_inst);
               }
               aqb_inst          = imp_rev(aqb_inst);
@@ -520,17 +535,18 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
             //*tsp = all_typs;
             t = aggr_type(KnownAggr(new ad), all_typs);
             if (dots && ad->kind == UnionA)
-              Warn::warn(p->loc, "`...' pattern not allowed in union pattern");
+              Warn::warning(ctx->sess->diag, Warn::WPattern, p->loc,
+                            "`...' pattern not allowed in union pattern");
             else if (dots) {
-              *dps_p = remove_dots(dps, length(dps), length(ad->impl->fields), wild_dlp, p->loc,
-                                   "struct");
+              *dps_p = remove_dots(ctx->sess, dps, length(dps), length(ad->impl->fields), wild_dlp,
+                                   p->loc, "struct");
               dps    = *dps_p;
             }
-            list_t<$(aggrfield_t, pat_t) @`rgn,`rgn> fields =
-                resolve_aggregate_designators(rgn, p->loc, dps, ad->kind, ad->impl->fields);
+            list_t<$(aggrfield_t, pat_t) @`rgn,`rgn> fields = resolve_aggregate_designators(
+                ctx->sess, rgn, p->loc, dps, ad->kind, ad->impl->fields);
             for (; fields != NULL; fields = fields->tl) {
               let &$(field, pat) = fields->hd;
-              let inst_fieldtyp  = rsubstitute(rgn, inst, field->type);
+              let inst_fieldtyp  = rsubstitute(ctx->sess, rgn, inst, field->type);
               // inst_fieldtyp = pat_promote_array(te,inst_fieldtyp,rgn_pat);
               exp_opt_t new_access_exp = NULL;
               if (access_exp)
@@ -540,9 +556,9 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
               // must unify here or the type we gave pat won't ever get checked
               // against the exp we're matching against.  Even if we succeed
               // now, we could be constraining so as to catch an error later.
-              if (!Unify::unify_and_constrain(p->loc, (type_t)pat->topt, inst_fieldtyp))
-                Warn::err2(p->loc, "field ", *field->name, " of ", ad, " pattern expects type ",
-                           inst_fieldtyp, " != ", (type_t)pat->topt);
+              if (!Unify::unify_and_constrain(ctx->sess, p->loc, (type_t)pat->topt, inst_fieldtyp))
+                Warn::error2(ctx->sess->diag, p->loc, "field ", *field->name, " of ", ad,
+                             " pattern expects type ", inst_fieldtyp, " != ", (type_t)pat->topt);
               if (new_access_exp)
                 new_access_exp->topt = pat->topt;
             }
@@ -551,18 +567,19 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
         case &AnonAggrType(ak, is_tuple, afs):
           // FIX: lots of code duplicated from above.
           if (exist_ts != NULL)
-            Warn::err2(p->loc, "bad existentially-bound type variables");
+            Warn::error2(ctx->sess->diag, p->loc, "bad existentially-bound type variables");
           if (dots && ak == UnionA)
-            Warn::warn(p->loc, "`...' patterns not allowed in union pattern");
+            Warn::warning(ctx->sess->diag, Warn::WPattern, p->loc,
+                          "`...' patterns not allowed in union pattern");
           else if (dots) {
-            *dps_p = remove_dots(dps, length(dps), length(afs), wild_dlp, p->loc,
+            *dps_p = remove_dots(ctx->sess, dps, length(dps), length(afs), wild_dlp, p->loc,
                                  is_tuple ? "tuple" : "struct");
             dps    = *dps_p;
           }
           {
             region rgn;
             list_t<$(aggrfield_t, pat_t) @`rgn,`rgn> fields =
-                resolve_aggregate_designators(rgn, p->loc, dps, ak, afs);
+                resolve_aggregate_designators(ctx->sess, rgn, p->loc, dps, ak, afs);
             for (; fields != NULL; fields = fields->tl) {
               let &$(field, pat)       = fields->hd;
               let fieldtyp             = field->type;
@@ -574,9 +591,9 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
               // must unify here or the type we gave pat won't ever get checked
               // against the exp we're matching against.  Even if we succeed
               // now, we could be constraining so as to catch an error later.
-              if (!Unify::unify_and_constrain(p->loc, (type_t)pat->topt, fieldtyp))
-                Warn::err2(p->loc, "field ", *field->name, " pattern expects type ", fieldtyp,
-                           " != ", (type_t)pat->topt);
+              if (!Unify::unify_and_constrain(ctx->sess, p->loc, (type_t)pat->topt, fieldtyp))
+                Warn::error2(ctx->sess->diag, p->loc, "field ", *field->name,
+                             " pattern expects type ", fieldtyp, " != ", (type_t)pat->topt);
               if (new_access_exp)
                 new_access_exp->topt = pat->topt;
             }
@@ -591,19 +608,20 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
       let ps                            = *ps_p;
       list_t<$(tqual_t, type_t) @> tqts = tuf->typs;
 
-      let env      = $(lookup_type_vars(te), heap_region);
+      let env      = $(te->sess, lookup_type_vars(te), heap_region);
       let inst     = List::map_c(r_make_inst_var, &env, tud->tvs);
       let all_typs = List::map(snd, inst);
       t            = datatype_field_type(KnownDatatypefield(tud, tuf), all_typs);
       if (dots) {
-        *ps_p = remove_dots(ps, length(ps), length(tqts), wild_pat, p->loc, "datatype field");
+        *ps_p = remove_dots(ctx->sess, ps, length(ps), length(tqts), wild_pat, p->loc,
+                            "datatype field");
         ps    = *ps_p;
       }
       for (; ps != NULL && tqts != NULL; ps = ps->tl, tqts = tqts->tl) {
         let p2 = ps->hd;
         // Note:  we don't pass in ptr_rgn here because for value-carrying
         // constructors, the pointer's region is passed down as rgn_pat.
-        let field_typ = substitute(inst, (*tqts->hd)[1]);
+        let field_typ = substitute(ctx->sess, inst, (*tqts->hd)[1]);
         // set just the expression here to indicate that the entire
         // datatype must be escaped/consumed
         if (access_exp)
@@ -612,20 +630,22 @@ static tcpat_result_t tcPatRec(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t 
         // must unify here or the type we gave pat won't ever get checked
         // against the exp we're matching against.  Even if we succeed now,
         // we could be constraining so as to catch an error later.
-        if (!Unify::unify_and_constrain(p2->loc, (type_t)p2->topt, field_typ))
-          Warn::err2(p2->loc, tuf->name, " expects argument type ", field_typ, " not ",
-                     (type_t)p2->topt);
+        if (!Unify::unify_and_constrain(ctx->sess, p2->loc, (type_t)p2->topt, field_typ))
+          Warn::error2(ctx->sess->diag, p2->loc, tuf->name, " expects argument type ", field_typ,
+                       " not ", (type_t)p2->topt);
       }
       if (ps != NULL)
-        Warn::err2(p->loc, "too many arguments for datatype constructor ", tuf->name);
+        Warn::error2(ctx->sess->diag, p->loc, "too many arguments for datatype constructor ",
+                     tuf->name);
       if (tqts != NULL)
-        Warn::err2(p->loc, "too few arguments for datatype constructor ", tuf->name);
+        Warn::error2(ctx->sess->diag, p->loc, "too few arguments for datatype constructor ",
+                     tuf->name);
       break;
 
     case &UnknownId_p(_):
     case &Exp_p(_):
     case &UnknownCall_p(...):
-      t = wildtyp(lookup_opt_type_vars(te));
+      t = wildtyp(ctx->sess, lookup_opt_type_vars(te));
       break;
   }
 tcpat_end:
@@ -641,7 +661,8 @@ tcpat_result_t tcPat(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t @topt, exp
   for (_ x = vs1; x != NULL; x = x->tl)
     if (x->hd != NULL)
       vs = new List(*x->hd, vs);
-  check_unique_vars(map(get_name, vs), p->loc, "pattern contains a repeated variable");
+  check_unique_vars(ctx->sess, map(get_name, vs), p->loc,
+                    "pattern contains a repeated variable");
   // go through and deep copy the access expressions if they
   // are not == to pat_var_exp; this prevents bad sharing
   // of annotations added in the flow analysis
@@ -656,8 +677,8 @@ tcpat_result_t tcPat(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t @topt, exp
 // we're trying to make exp_t look like it has the same shape as
 // new_type, which should be a pointer.  But this may involve
 // a coercion (e.g., null-check or make fat).
-static bool try_alias_coerce(tenv_t tenv, type_t old_type, type_t new_type, exp_t initializer,
-                             list_t<$(type_t, type_t) @`H,`H> assump) {
+static bool try_alias_coerce(Session::session_t sess, tenv_t tenv, type_t old_type, type_t new_type,
+                             exp_t initializer, list_t<$(type_t, type_t) @`H,`H> assump) {
   switch ($(compress(old_type), compress(new_type))) {
     case $(&PointerType(pold), &PointerType(pnew)):
       let ptry = new PointerType(
@@ -665,8 +686,8 @@ static bool try_alias_coerce(tenv_t tenv, type_t old_type, type_t new_type, exp_
                   PtrAtts{pold.ptr_atts.eff, pnew.ptr_atts.nullable, pnew.ptr_atts.bounds,
                           pnew.ptr_atts.zero_term, pold.ptr_atts.ptrloc, pnew.ptr_atts.autoreleased,
                           pold.ptr_atts.aqual}});
-      return (Subtype::subtype(initializer->loc, assump, ptry, new_type) &&
-              coerce_assign(curr_aquals_bounds(tenv), initializer, ptry));
+      return (Subtype::subtype(sess, initializer->loc, assump, ptry, new_type) &&
+              coerce_assign(sess, curr_aquals_bounds(tenv), initializer, ptry));
     default:
       return false;
   }
@@ -676,8 +697,8 @@ static bool try_alias_coerce(tenv_t tenv, type_t old_type, type_t new_type, exp_
 // assigning it the type new_type where some occurrences of
 // unique regions are replaced with tv.
 // We also replace any UNIQUE alias qualifier with ALIASABLE
-static void check_alias_coercion(tenv_t tenv, seg_t loc, type_t old_type, tvar_t tv,
-                                 type_t new_type, exp_t initializer) {
+static void check_alias_coercion(Session::session_t sess, tenv_t tenv, seg_t loc, type_t old_type,
+                                 tvar_t tv, type_t new_type, exp_t initializer) {
   list_t<$(type_t, type_t) @> assump = NULL;
   switch ($(compress(old_type), compress(new_type))) {
     case $(&PointerType(PtrInfo(_, _, PtrAtts(oldrgn, _, _, _, _, _, aq_old))),
@@ -693,11 +714,11 @@ static void check_alias_coercion(tenv_t tenv, seg_t loc, type_t old_type, tvar_t
       }
       break;
     default:
-      Warn::err2(loc, "alias requires pointer type");
+      Warn::error2(sess->diag, loc, "alias requires pointer type");
       break;
   }
 
-  if (Subtype::subtype(loc, assump, old_type, new_type)
+  if (Subtype::subtype(sess, loc, assump, old_type, new_type)
       // JGM: the following line would be valid if we could somehow
       // get the coercion applied to the right expression instead of
       // this access expression that is passed in for initializer.
@@ -718,11 +739,11 @@ static void check_alias_coercion(tenv_t tenv, seg_t loc, type_t old_type, tvar_t
       case $(&PointerType(pold), &PointerType(pnew)):
         break;
       default:
-        Warn::err2(loc, "alias requires pointer type");
+        Warn::error2(sess->diag, loc, "alias requires pointer type");
         break;
     }
   } else {
-    Warn::err2(loc, "cannot alias value of type ", old_type, " to type ", new_type);
+    Warn::error2(sess->diag, loc, "cannot alias value of type ", old_type, " to type ", new_type);
   }
 }
 
@@ -760,8 +781,9 @@ void check_pat_regions_rec(tenv_t te, pat_t p, bool did_noalias_deref,
         if (vdopt != NULL && *vdopt == vd && eopt != NULL) {
           switch (eopt->r) {
             case &Address_e(e):
-              if (is_noalias_pointer_or_aggr(curr_aquals_bounds(te), (type_t)e->topt))
-                Warn::err2(p->loc, "reference pattern not allowed on alias-free pointers");
+              if (is_noalias_pointer_or_aggr(te->sess, curr_aquals_bounds(te), (type_t)e->topt))
+                Warn::error2(te->sess->diag, p->loc,
+                             "reference pattern not allowed on alias-free pointers");
               break;
             default:
               Warn::impos2("check_pat_regions: bad reference access exp");
@@ -776,7 +798,8 @@ void check_pat_regions_rec(tenv_t te, pat_t p, bool did_noalias_deref,
         case &ArrayType(_):
           if (!did_noalias_deref)
             break;
-          Warn::err2(p->loc, "pattern to array would create alias of no-alias pointer");
+          Warn::error2(te->sess->diag, p->loc,
+                       "pattern to array would create alias of no-alias pointer");
           return;
         default:
           break;
@@ -790,12 +813,12 @@ void check_pat_regions_rec(tenv_t te, pat_t p, bool did_noalias_deref,
         // case we disallow the alias, since we must know the path
         if (vdopt != NULL && *vdopt == vd) {
           if (eopt == NULL)
-            Warn::err2(p->loc, "cannot alias pattern expression in datatype");
+            Warn::error2(te->sess->diag, p->loc, "cannot alias pattern expression in datatype");
           else {
             tenv_t te2 = add_type_vars(p->loc, te, list(tv));
             te2        = add_region(te2, new VarType(tv), false, false);
             //       check_type(p->loc,te2,lookup_type_vars(te2),&tmk,true,false,vd->type);
-            check_alias_coercion(te2, p->loc, (type_t)eopt->topt, tv, vd->type, eopt);
+            check_alias_coercion(te->sess, te2, p->loc, (type_t)eopt->topt, tv, vd->type, eopt);
           }
           break;
         }
@@ -836,14 +859,14 @@ void check_pat_regions(tenv_t te, pat_t p, tcpat_result_t @pat_res) {
     let &$(vdopt, eopt) = x->hd;
     if (eopt != NULL) {
       let e = (exp_t)eopt;
-      if (is_noalias_pointer_or_aggr(curr_aquals_bounds(te), (type_t)e->topt) &&
+      if (is_noalias_pointer_or_aggr(te->sess, curr_aquals_bounds(te), (type_t)e->topt) &&
           !is_noalias_path(curr_aquals_bounds(te), e))
         // FIX: need better location information
         if (vdopt == NULL)
-          Warn::err2(p->loc, "pattern dereferences an alias-free-pointer ",
+          Warn::error2(te->sess->diag, p->loc, "pattern dereferences an alias-free-pointer ",
                      "from a non-unique path");
         else
-          Warn::err2(p->loc, "pattern for variable ", (*vdopt)->name,
+          Warn::error2(te->sess->diag, p->loc, "pattern for variable ", (*vdopt)->name,
                      " dereferences an alias-free-pointer from a non-unique path");
     }
   }
@@ -900,15 +923,6 @@ datatype Access {
   AggrField(type_t aggrtype, bool tagged, stringptr_t, type_t res_type);
 };
 datatype Access.Dummy Dummy_val = Dummy;
-
-@tagged union PatOrWhere {
-  pat_t pattern;
-  exp_opt_t where_clause;
-};
-struct PathNode {
-  union PatOrWhere orig_pat;
-  access_t access;
-};
 
 static @tagged union Name_value {
   string_t Name_v;
@@ -976,7 +990,7 @@ static int get_member_offset(aggrdecl_t ad, field_name_t f) {
   Warn::impos2("get_member_offset ", *f, " failed");
 }
 
-static pat_test_t get_pat_test(union PatOrWhere pw) {
+static pat_test_t get_pat_test(Session::session_t sess, union PatOrWhere pw) {
   switch (pw) {
     case {.where_clause = e}:
       return new WhereTest(e);
@@ -985,7 +999,7 @@ static pat_test_t get_pat_test(union PatOrWhere pw) {
         case &Var_p(_, p1):
           fallthru(p1);
         case &Reference_p(_, p1):
-          return get_pat_test(PatOrWhere{.pattern = p1});
+          return get_pat_test(sess, PatOrWhere{.pattern = p1});
         case &Null_p:
           return &EqNull_val;
         case &Int_p(s, i):
@@ -1000,7 +1014,7 @@ static pat_test_t get_pat_test(union PatOrWhere pw) {
           return new EqAnonEnum(t, ef);
         case &Pointer_p(_):
           if (!is_pointer_type((type_t)p->topt) ||
-              !is_nullable_pointer_type((type_t)p->topt, false))
+              !is_nullable_pointer_type(sess, (type_t)p->topt, false))
             Warn::impos2("non-null pointer type or non-pointer type in pointer pattern");
           return &NeqNull_val;
         case &Datatype_p(ddecl, df, _, _):
@@ -1059,7 +1073,7 @@ static simple_pat_t con_pat(string_t<`H> con_name, int *`H span, list_t<simple_p
 }
 
 // compile a Cyclone pattern to a simple pattern
-static simple_pat_t compile_pat(pat_t p) {
+static simple_pat_t compile_pat(Session::session_t sess, pat_t p) {
   simple_pat_t s;
   switch (p->r) {
     case &Wild_p:
@@ -1080,16 +1094,16 @@ static simple_pat_t compile_pat(pat_t p) {
       s = float_pat(f, p);
       break;
     case &Var_p(_, p2):
-      s = compile_pat(p2);
+      s = compile_pat(sess, p2);
       break;
     case &Reference_p(_, p2):
-      s = compile_pat(p2);
+      s = compile_pat(sess, p2);
       break;
     case &Pointer_p(pp):
       switch (compress((type_t)p->topt)) {
         case &PointerType(PtrInfo(_, _, PtrAtts(_, n, ...))):
-          bool is_nullable = force_type2bool(false, n);
-          simple_pat_t ss  = compile_pat(pp);
+          bool is_nullable = force_type2bool(sess, false, n);
+          simple_pat_t ss  = compile_pat(sess, pp);
           s                = (is_nullable) ? null_ptr_pat(ss, p) : ptr_pat(ss, p);
           break;
         default:
@@ -1108,7 +1122,7 @@ static simple_pat_t compile_pat(pat_t p) {
         default:
           Warn::impos2("void datatype pattern has bad type");
       }
-      s = con_pat(*((*tuf->name)[1]), span, List::map(compile_pat, ps), p);
+      s = con_pat(*((*tuf->name)[1]), span, List::map_c(compile_pat, sess, ps), p);
       break;
 
     case &Aggr_p(atype, _, _, dlps, _):
@@ -1141,7 +1155,7 @@ static simple_pat_t compile_pat(pat_t p) {
             switch (dl) {
               case &List{&FieldName(f), NULL}:
                 if (strptrcmp(f, fields->hd->name) == 0) {
-                  ps    = new List(compile_pat(sub_pat), ps);
+                  ps    = new List(compile_pat(sess, sub_pat), ps);
                   found = true;
                 }
                 break;
@@ -1155,12 +1169,17 @@ static simple_pat_t compile_pat(pat_t p) {
         s = tuple_pat(List::imp_rev(ps), pw(p));
       } else {
         // UnionA-- want to treat this like a datatype
-        if (!is_tagged)
-          Warn::err2(p->loc, "patterns on untagged unions not yet supported.");
+        if (!is_tagged) {
+          // A union without tags has nothing to test. The pattern matches
+          // anything.
+          Warn::error2(sess->diag, p->loc, "patterns on untagged unions not yet supported.");
+          s = new Any;
+          break;
+        }
         int *span = new List::length(fields);
         switch (dlps) {
           case &List{.hd = &$(&List{.hd = &FieldName(f), .tl = NULL}, p2), .tl = NULL}:
-            s = con_pat(*f, span, new List{compile_pat(p2), NULL}, p);
+            s = con_pat(*f, span, new List{compile_pat(sess, p2), NULL}, p);
             break;
           default:
             Warn::impos2("bad union pattern");
@@ -1233,8 +1252,9 @@ static bool same_path(path_t p1, path_t p2) {
   return true;
 }
 
-static decision_t ifeq(path_t access, con_t con, decision_t d1, decision_t d2) {
-  let test = get_pat_test(con->orig_pat);
+static decision_t ifeq(Session::session_t sess, path_t access, con_t con, decision_t d1,
+                       decision_t d2) {
+  let test = get_pat_test(sess, con->orig_pat);
   switch (d2) {
     case &SwitchDec(access2, switch_clauses, default_decision):
       if (same_path(access, access2) && tagcheck(con->orig_pat.pattern))
@@ -1450,34 +1470,35 @@ static term_desc_t build_desc(context_t ctxt, term_desc_t dsc, work_stack_t work
   }
 }
 
-static decision_t match(simple_pat_t, path_t, term_desc_t, context_t, work_stack_t, rhs_t, match_t);
+static decision_t match(Session::session_t sess, simple_pat_t, path_t, term_desc_t, context_t,
+                        work_stack_t, rhs_t, match_t);
 
 // Checks to see that the term (thus far described by dsc) matches one
 // of the match_t rules.
-static decision_t or_match(term_desc_t dsc, match_t allmrules) {
+static decision_t or_match(Session::session_t sess, term_desc_t dsc, match_t allmrules) {
   switch (allmrules) {
     case NULL:
       return new Tcpat::Failure(dsc);
     case &List{.hd = &$(pat1, rhs1), .tl = rulerest}:
-      return match(pat1, NULL, dsc, NULL, NULL, rhs1, rulerest);
+      return match(sess, pat1, NULL, dsc, NULL, NULL, rhs1, rulerest);
   }
 }
 
 // Compiles a set of match rules to a decision tree.
-static decision_t match_compile(match_t allmrules) {
-  return or_match(new Neg(empty_con_set()), allmrules);
+static decision_t match_compile(Session::session_t sess, match_t allmrules) {
+  return or_match(sess, new Neg(empty_con_set()), allmrules);
 }
 
 // Succeeds returning the right-hand-side if every pattern matches the
 // associated term-description in the work stack, or else the original
 // object matches some rule from rules.
-static decision_t and_match(context_t ctx, work_stack_t work, rhs_t right_hand_side,
-                            match_t rules) {
+static decision_t and_match(Session::session_t sess, context_t ctx, work_stack_t work,
+                            rhs_t right_hand_side, match_t rules) {
   switch (work) {
     case NULL:
       return new Success(right_hand_side);
     case &List{.hd = &$(NULL, NULL, NULL), .tl = workr}:
-      return and_match(norm_context(ctx), workr, right_hand_side, rules);
+      return and_match(sess, norm_context(ctx), workr, right_hand_side, rules);
     case &List{.hd = &$(pats, objs, dscs), .tl = workr}:
       if (pats == NULL || objs == NULL || dscs == NULL)
         Warn::impos2("tcpat:and_match: malformed work frame");
@@ -1485,7 +1506,7 @@ static decision_t and_match(context_t ctx, work_stack_t work, rhs_t right_hand_s
       let &List(obj1, objr) = (_ @)objs;
       let &List(dsc1, dscr) = (_ @)dscs;
       let wf                = new $(patr, objr, dscr);
-      return match(pat1, obj1, dsc1, ctx, new List(wf, workr), right_hand_side, rules);
+      return match(sess, pat1, obj1, dsc1, ctx, new List(wf, workr), right_hand_side, rules);
   }
 }
 
@@ -1584,27 +1605,27 @@ static list_t<path_t> getoargs(con_t pcon, path_t obj) {
 // Succeeds returning the right-hand-side if the pattern matches the
 // description and every pattern matches the associated description
 // in the work stack, or if the original object matches one of the rules.
-static decision_t match(simple_pat_t p, path_t obj, term_desc_t dsc, context_t ctx,
-                        work_stack_t work, rhs_t right_hand_side, match_t rules) {
+static decision_t match(Session::session_t sess, simple_pat_t p, path_t obj, term_desc_t dsc,
+                        context_t ctx, work_stack_t work, rhs_t right_hand_side, match_t rules) {
   switch (p) {
     case &Any:
-      return and_match(augment(ctx, dsc), work, right_hand_side, rules);
+      return and_match(sess, augment(ctx, dsc), work, right_hand_side, rules);
     case &Con(pcon, pargs):
       switch (static_match(pcon, dsc)) {
         case Yes:
           context_t ctx2                = new List(new $(pcon, NULL), ctx);
           work_stack_frame_t work_frame = new $(pargs, getoargs(pcon, obj), getdargs(pcon, dsc));
           work_stack_t work2            = new List(work_frame, work);
-          return and_match(ctx2, work2, right_hand_side, rules);
+          return and_match(sess, ctx2, work2, right_hand_side, rules);
         case No:
-          return or_match(build_desc(ctx, dsc, work), rules);
+          return or_match(sess, build_desc(ctx, dsc, work), rules);
         default:
           context_t ctx2                = new List(new $(pcon, NULL), ctx);
           work_stack_frame_t work_frame = new $(pargs, getoargs(pcon, obj), getdargs(pcon, dsc));
           work_stack_t work2            = new List(work_frame, work);
-          let s                         = and_match(ctx2, work2, right_hand_side, rules);
-          let f = or_match(build_desc(ctx, add_neg(dsc, pcon), work), rules);
-          return ifeq(obj, pcon, s, f);
+          let s                         = and_match(sess, ctx2, work2, right_hand_side, rules);
+          let f = or_match(sess, build_desc(ctx, add_neg(dsc, pcon), work), rules);
+          return ifeq(sess, obj, pcon, s, f);
       }
   }
 }
@@ -1641,8 +1662,10 @@ static void check_exhaust_overlap(decision_t d, void not_exhaust(`a, term_desc_t
 // if there are any failure nodes (pattern is inexhaustive) or if
 // any pattern doesn't show up in the tree (pattern is redundant.)
 // Both are considered errors as far as the type-checker is concerned.
-static $(simple_pat_t, rhs_t) @get_match(int @ctr, switch_clause_t swc) {
-  simple_pat_t sp0 = compile_pat(swc->pattern);
+static $(simple_pat_t, rhs_t) @get_match($(Session::session_t, int) @env, switch_clause_t swc) {
+  let sess         = (*env)[0];
+  let ctr          = &(*env)[1];
+  simple_pat_t sp0 = compile_pat(sess, swc->pattern);
   rhs_t rhs        = new Rhs{false, swc->pattern->loc, swc->body};
   simple_pat_t sp;
   if (swc->where_clause != NULL) {
@@ -1658,15 +1681,15 @@ static $(simple_pat_t, rhs_t) @get_match(int @ctr, switch_clause_t swc) {
 datatype exn{Desc2string};
 datacon(exn, Desc2string);
 
-static string_t descs2string(list_t<term_desc_t>);
-static string_t desc2string(term_desc_t d) {
+static string_t descs2string(Session::session_t sess, list_t<term_desc_t>);
+static string_t desc2string(Session::session_t sess, term_desc_t d) {
   switch (d) {
     case &Pos(c, ds):
       let n = c->name;
       pat_t p;
       switch (c->orig_pat) {
         case {.where_clause = _}:
-          return desc2string(ds->hd);
+          return desc2string(sess, ds->hd);
         case {.pattern = p2}:
           p = p2;
           break;
@@ -1681,7 +1704,7 @@ static string_t desc2string(term_desc_t d) {
         case &TagInt_p(tv, vd):
           return aprintf("%s<`%s>", qvar2string(vd->name), *tv->name);
         case &Pointer_p(_):
-          return aprintf("&%s", descs2string(ds));
+          return aprintf("&%s", descs2string(sess, ds));
         case &Aggr_p(atype, _, _, dlps, _):
           switch (compress((type_t)atype)) {
             case &AppType(&AggrCon(ainfo), _):
@@ -1689,16 +1712,17 @@ static string_t desc2string(term_desc_t d) {
               if (ad->kind == UnionA)
                 switch (dlps) {
                   case &List{&$(&List{&FieldName(f), _}, _), _}:
-                    return aprintf("%s{.%s = %s}", qvar2string(ad->name), *f, descs2string(ds));
+                    return aprintf("%s{.%s = %s}", qvar2string(ad->name), *f,
+                                   descs2string(sess, ds));
                   default:
                     break;
                 }
-              return aprintf("%s{%s}", qvar2string(ad->name), descs2string(ds));
+              return aprintf("%s{%s}", qvar2string(ad->name), descs2string(sess, ds));
             case &AnonAggrType(_, is_tuple, _):
               if (is_tuple)
-                return aprintf("$(%s)", descs2string(ds));
+                return aprintf("$(%s)", descs2string(sess, ds));
               else
-                return aprintf("{%s}", descs2string(ds));
+                return aprintf("{%s}", descs2string(sess, ds));
             default:
               Warn::impos2("bad type in aggr_p");
           }
@@ -1706,7 +1730,7 @@ static string_t desc2string(term_desc_t d) {
           if (ds == NULL)
             return aprintf("%s", qvar2string(tuf->name));
           else
-            return aprintf("%s(%s)", qvar2string(tuf->name), descs2string(ds));
+            return aprintf("%s(%s)", qvar2string(tuf->name), descs2string(sess, ds));
         case &Null_p:
           return "NULL";
         case &Int_p(_, i):
@@ -1747,7 +1771,7 @@ static string_t desc2string(term_desc_t d) {
               return aprintf("%d", i);
           throw &Desc2string_val;
         case &PointerType(PtrInfo(_, _, PtrAtts{.nullable = n, ...})):
-          if (force_type2bool(false, n) && !Set::member(s, null_con(orig_pat)))
+          if (force_type2bool(sess, false, n) && !Set::member(s, null_con(orig_pat)))
             return "NULL";
           return "&_";
         case &AppType(&DatatypeCon({.KnownDatatype = &tud}), _):
@@ -1780,9 +1804,11 @@ static string_t desc2string(term_desc_t d) {
       }
   }
 }
-static stringptr_t desc2stringptr(term_desc_t d) { return new (desc2string(d)); }
-static string_t descs2string(list_t<term_desc_t> ds) {
-  let ss            = List::map(desc2stringptr, ds);
+static stringptr_t desc2stringptr(Session::session_t sess, term_desc_t d) {
+  return new (desc2string(sess, d));
+}
+static string_t descs2string(Session::session_t sess, list_t<term_desc_t> ds) {
+  let ss            = List::map_c(desc2stringptr, sess, ds);
   stringptr_t comma = new ",";
   for (let x = ss; x != NULL; x = x->tl)
     if (x->tl != NULL) {
@@ -1792,17 +1818,18 @@ static string_t descs2string(list_t<term_desc_t> ds) {
   return strconcat_l(ss);
 }
 
-static void not_exhaust_err(seg_t loc, term_desc_t desc) {
+static void not_exhaust_err($(Session::session_t, seg_t) @env, term_desc_t desc) {
+  let &$(sess, loc) = env;
   try {
-    let s = desc2string(desc);
-    Warn::err2(loc, "patterns may not be exhaustive.\n\tmissing case for ", s);
+    let s = desc2string(sess, desc);
+    Warn::error2(sess->diag, loc, "patterns may not be exhaustive.\n\tmissing case for ", s);
   } catch {
     case &Desc2string:
-      Warn::err2(loc, "patterns may not be exhaustive.");
+      Warn::error2(sess->diag, loc, "patterns may not be exhaustive.");
       break;
   }
 }
-static void rule_occurs(intptr_t dummy, rhs_t rhs) { rhs->used = true; }
+static void rule_occurs(int dummy, rhs_t rhs) { rhs->used = true; }
 
 void check_switch_exhaustive(seg_t loc, tenv_t te, list_t<switch_clause_t> swcs,
                              decision_opt_t @dopt) {
@@ -1810,18 +1837,18 @@ void check_switch_exhaustive(seg_t loc, tenv_t te, list_t<switch_clause_t> swcs,
   // We represent patterns without where clauses as (simple_pat,_).
   // This way, if we have the same pattern repeated, we get exhuastiveness
   // right as long as one of the copies does not have a where-clause.
-  let where_ctr   = 0;
-  let env         = &where_ctr;
-  let match_rules = List::map_c(get_match, env, swcs);
-  let dec_tree    = match_compile(match_rules);
+  let env         = $(te->sess, 0);
+  let match_rules = List::map_c(get_match, &env, swcs);
+  let dec_tree    = match_compile(te->sess, match_rules);
   *dopt           = dec_tree;
   // print_decision_tree(dec_tree);
   let ex_done = false;
-  check_exhaust_overlap(dec_tree, not_exhaust_err, loc, rule_occurs, 0, &ex_done);
+  let err_env = $(te->sess, loc);
+  check_exhaust_overlap(dec_tree, not_exhaust_err, &err_env, rule_occurs, 0, &ex_done);
   for (; match_rules != NULL; match_rules = match_rules->tl) {
     let &$(_, &Rhs{b, loc2, _}) = match_rules->hd;
     if (!b) {
-      Warn::err2(loc2,
+      Warn::error2(te->sess->diag, loc2,
                  "redundant pattern (check for misspelled constructors in "
                  "earlier patterns)");
       // print_dec_tree(dec_tree, print_swrhs, 0);
@@ -1834,39 +1861,42 @@ void check_switch_exhaustive(seg_t loc, tenv_t te, list_t<switch_clause_t> swcs,
 // the pattern is not exhaustive (a warning).  There's no way to get
 // something that's redundant (unless we add support for "or" patterns
 // of some sort.)
-static void not_exhaust_warn($(seg_t, bool) @pr, term_desc_t desc) {
-  (*pr)[1] = false;
+static void not_exhaust_warn($(Session::session_t, seg_t, bool) @pr, term_desc_t desc) {
+  let sess = (*pr)[0];
+  (*pr)[2] = false;
   try {
-    let s = desc2string(desc);
-    Warn::warn2((*pr)[0], "pattern not exhaustive.\n\tmissing case for ", s);
+    let s = desc2string(sess, desc);
+    Warn::warning2(sess->diag, Warn::WNotExhaustive, (*pr)[1],
+                   "pattern not exhaustive.\n\tmissing case for ", s);
   } catch {
     case &Desc2string:
-      Warn::warn2((*pr)[0], "pattern not exhaustive.");
+      Warn::warning2(sess->diag, Warn::WNotExhaustive, (*pr)[1], "pattern not exhaustive.");
       break;
   }
 }
-static void dummy_fn(intptr_t i, rhs_t rhs) { return; }
+static void dummy_fn(int i, rhs_t rhs) { return; }
 
 bool check_let_pat_exhaustive(seg_t loc, tenv_t te, pat_t p, decision_opt_t @dopt) {
   rhs_t rhs       = new Rhs{false, p->loc, skip_stmt(0)};
-  let match_rules = new List(new $(compile_pat(p), rhs), NULL);
-  let dec_tree    = match_compile(match_rules);
-  let exhaust_env = $(loc, true);
+  let match_rules = new List(new $(compile_pat(te->sess, p), rhs), NULL);
+  let dec_tree    = match_compile(te->sess, match_rules);
+  let exhaust_env = $(te->sess, loc, true);
   let ex_done     = false;
   check_exhaust_overlap(dec_tree, not_exhaust_warn, &exhaust_env, dummy_fn, 0, &ex_done);
   *dopt = dec_tree;
-  return exhaust_env[1];
+  return exhaust_env[2];
 }
 
 // Check that the patterns in a catch switch are non-overlapping.
 // There's an implicit "re-throw on wild" pattern here, so no need
 // to check for exhaustiveness.
-static $(simple_pat_t, rhs_t) @get_match2(switch_clause_t swc) {
-  simple_pat_t sp0 = compile_pat(swc->pattern);
+static $(simple_pat_t, rhs_t) @get_match2(Session::session_t sess, switch_clause_t swc) {
+  simple_pat_t sp0 = compile_pat(sess, swc->pattern);
   // must rule out where clauses since we do not compile the patterns
   // properly otherwise (see below).
   if (swc->where_clause != NULL) {
-    Warn::err2(swc->where_clause->loc, "&&-clauses not supported in exception handlers.");
+    Warn::error2(sess->diag, swc->where_clause->loc,
+                 "&&-clauses not supported in exception handlers.");
   }
   rhs_t rhs = new Rhs{false, swc->pattern->loc, swc->body};
   return new $(sp0, rhs);
@@ -1877,8 +1907,8 @@ static void not_exhaust_err2(seg_t loc, term_desc_t d) {
 void check_catch_overlap(seg_t loc, tenv_t te, list_t<switch_clause_t> swcs, decision_opt_t @dopt) {
   // JGM FIX!  need to deal with where clauses now that we use the decision tree
   // We ignore where clauses here because catch's need not be exhaustive.
-  let match_rules = List::map(get_match2, swcs);
-  let dec_tree    = match_compile(match_rules);
+  let match_rules = List::map_c(get_match2, te->sess, swcs);
+  let dec_tree    = match_compile(te->sess, match_rules);
   *dopt           = dec_tree;
   let ex_done     = false;
   check_exhaust_overlap(dec_tree, not_exhaust_err2, loc, rule_occurs, 0, &ex_done);
@@ -1888,7 +1918,7 @@ void check_catch_overlap(seg_t loc, tenv_t te, list_t<switch_clause_t> swcs, dec
       break;
     let &$(_, &Rhs{b, loc2, _}) = match_rules->hd;
     if (!b) {
-      Warn::err2(loc2,
+      Warn::error2(te->sess->diag, loc2,
                  "redundant pattern (check for misspelled constructors in "
                  "earlier patterns)");
       break;  // give only one error

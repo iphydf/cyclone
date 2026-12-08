@@ -19,7 +19,6 @@
    Suite 330, Boston, MA 02111-1307, USA. */
 
 // WARNING: Because we now intern identifiers, you better never mutate them!
-// WARNING: lex_init must be called for each source file!
 
 #define ALL_PARSE_H
 #include <stdio.h>
@@ -77,62 +76,99 @@ typedef struct DynTrieSymbols *`U dyn_trie_symbols_t;
 
 /////////////////////////////// Globals /////////////////////////////
 
-// These must be (re-)initialized in lex_init.
-static int num_kws = 0;
 struct KeyWordInfo {
   int token_index;
   bool is_c_keyword;
 };
-static struct KeyWordInfo ? kw_nums = NULL;
+
+static struct Ldecls {
+  Set::set_t<var_t> typedefs;
+};
+typedef struct Ldecls @ldecls_t;
+
+static string_t bogus_string = "*bogus*";
+static $(nmspace_t, var_t) token_id_pair = $(Nmspace{.Abs_n = NULL}, &bogus_string);
+
+// One for each # nnn <file> that occurs in the source
+struct PosInfo<`r> {
+  struct PosInfo<`r> *`r next;
+  unsigned int starting_line;      // nnn
+  const char ?`r filename;         // <file>
+  seg_t      ?`U linenumpos;       // one entry for each line: where it starts
+  unsigned int linenumpos_offset;  // next spot for inserting
+};
+typedef struct PosInfo<`r> @`r pinfo_t<`r>;
+typedef struct PosInfo<`r> *`r pinfo_opt_t<`r>;
+
+// The line table of a source. The lexer fills it, and the passes after it
+// find the line of a position with it.
+struct Lines {
+  // List of position info's in reverse order
+  pinfo_opt_t pos_info;
+  // Current line number
+  int linenumber;
+  // The file of the first directive, with the quotes: the source that the
+  // preprocessor read. `NULL` before the first directive.
+  const char ?source;
+  // Whether the lines are in the source now, not in a file that it includes,
+  // and whether they're in one of `Session::bound_headers`.
+  bool in_source;
+  bool in_bound_header;
+};
+
+// The tables of the lexer for one source, and the token it has read.
+struct State {
+  Session::session_t sess;
+  lines_t lines;
+  int num_kws;
+  struct KeyWordInfo ? kw_nums;
+  // state for recording whether or not we're parsing C code
+  bool in_extern_c;
+  list_t<bool, `H, UNIQUE> prev_extern_c;
+  dyn_trie_symbols_t ids_trie;
+  dyn_trie_t typedefs_trie;  // int field true iff path is a typedef
+  int comment_depth;
+  cnst_t token_int;
+  char token_char;
+  string_t token_string;
+  qvar_t token_qvar;
+  int runaway_start;
+  mstring_t string_buffer;
+  int string_pos;
+  // The typedefs of each namespace.
+  Binding::nsctxt_t<ldecls_t> names;
+};
 
 static bool expand_specials = false;  // FLAG
-// state for recording whether or not we're parsing C code
-static bool in_extern_c = false;
-static list_t<bool, `H, UNIQUE> prev_extern_c = NULL;
-
-void enter_extern_c() {
+void enter_extern_c(state_t ls) {
   list_t<bool, `H, UNIQUE> x = NULL;
-  x :=: prev_extern_c;
-  prev_extern_c = qunew List(in_extern_c, x);
-  in_extern_c = true;
+  x :=: ls->prev_extern_c;
+  ls->prev_extern_c = qunew List(ls->in_extern_c, x);
+  ls->in_extern_c = true;
 }
 
-void leave_extern_c() {
+void leave_extern_c(state_t ls) {
   list_t<bool, `H, UNIQUE> x = NULL;
-  x :=: prev_extern_c;
-  in_extern_c = x->hd;
-  prev_extern_c = x->tl;
+  x :=: ls->prev_extern_c;
+  ls->in_extern_c = x->hd;
+  ls->prev_extern_c = x->tl;
   ufree(x);
 }
 
-static dyn_trie_symbols_t ids_trie = NULL;
-static dyn_trie_t typedefs_trie = NULL;  // int field true iff path is a typedef
 
-static int comment_depth = 0;
-
-// These needn't be set by lex_init -- they're set while finding a token.
-static cnst_t token_int = Cnst{.Null_c = 0};
-static string_t bogus_string = "*bogus*";
-static $(nmspace_t, var_t) token_id_pair = $(Nmspace{.Abs_n = NULL}, &bogus_string);
-static char token_char = '\000';
-string_t token_string = "";
-qvar_t token_qvar = &token_id_pair;
-
-static int runaway_start = 0;
-
-static void err(string_t<`H> msg, Lexing::Lexbuf lb) {
+static void err(state_t ls, string_t<`H> msg, Lexing::Lexbuf lb) {
   seg_t s = Lexing::lexeme_start(lb);
 
-  Warn::err(s, msg);
+  Warn::error(ls->sess->diag, s, msg);
 }
 
-static void runaway_err(string_t<`H> msg, Lexing::Lexbuf lb) {
-  seg_t s = runaway_start;
+static void runaway_err(state_t ls, string_t<`H> msg, Lexing::Lexbuf lb) {
+  seg_t s = ls->runaway_start;
 
-  Warn::err(s, msg);
+  Warn::error(ls->sess->diag, s, msg);
 }
 
-static char cnst2char(cnst_t cnst, Lexing::Lexbuf lb) {
+static char cnst2char(state_t ls, cnst_t cnst, Lexing::Lexbuf lb) {
   switch (cnst) {
     case {.Int_c = $(_, i)}:
       return (char)i;
@@ -143,7 +179,7 @@ static char cnst2char(cnst_t cnst, Lexing::Lexbuf lb) {
     case {.Char_c = $(_, c)}:
       return c;
     default:
-      err("couldn't convert constant to char!", lb);
+      err(ls, "couldn't convert constant to char!", lb);
       return (char)0;
   }
 }
@@ -164,6 +200,7 @@ static $(string_t, short, bool) rw_array[] = {
   $("asm",                  ASM_TOK,         true ),
   $("abstract",             ABSTRACT,        false),
   $("auto",                 AUTO,            true ),
+  $("_Bool",                BOOL_T,          true ),
   $("break",                BREAK,           true ),
   $("__builtin_va_list",    BUILTIN_VA_LIST, true ),
   $("calloc",               CALLOC,          false),
@@ -214,6 +251,7 @@ static $(string_t, short, bool) rw_array[] = {
   $("__cyclone_port_on__",  PORTON,          false),
   $("__cyclone_port_off__", PORTOFF,         false),
   $("__cyclone_pragma__",   PRAGMA,          false),
+  $("__ptrdiff_t",          PTRDIFF_T,       false),
   $("qcalloc",              QCALLOC,         false),
   $("qmalloc",              QMALLOC,         false),
   $("qnew",                 QNEW,            false),
@@ -236,6 +274,7 @@ static $(string_t, short, bool) rw_array[] = {
   $("__signed__",           SIGNED,          true ),
   $("__signed",             SIGNED,          true ),
   $("signed__",             SIGNED,          true ),
+  $("__size_t",             SIZE_T,          false),
   $("sizeof",               SIZEOF,          true ),
   $("static",               STATIC,          true ),
   $("struct",               STRUCT,          true ),
@@ -348,7 +387,7 @@ static int do_possible_qualifier(Lexing::Lexbuf lexbuf) {
 }
 
 ///////////////////////// Trie manipulation ///////////////////////
-static trie_t<`d> empty_trie(region_t<`d> d, intptr_t dummy) { return rnew(d) Trie(Zero(), false); }
+static trie_t<`d> empty_trie(region_t<`d> d, int dummy) { return rnew(d) Trie(Zero(), false); }
 
 //     ['0'-'9'] --> [0,9]
 //     ['A'-'Z'] --> [10, 35]
@@ -409,7 +448,7 @@ static trie_t<`r> trie_lookup(region_t<`r> r, trie_t<`r> t, string_t buff, int o
   return t;
 }
 
-static intptr_t str_index_body(region_t<`d> d, $(trie_t<`d>, Xarray::xarray_t<stringptr_t<`H, `H>, `d>,
+static int str_index_body(region_t<`d> d, $(trie_t<`d>, Xarray::xarray_t<stringptr_t<`H, `H>, `d>,
                                             string_t buff, int offset, int len) @env) {
   let $(tree, symbols, buff, offset, len) = *env;
   let t = trie_lookup(d, tree, buff, offset, len);
@@ -417,45 +456,46 @@ static intptr_t str_index_body(region_t<`d> d, $(trie_t<`d>, Xarray::xarray_t<st
   if (t->shared_str == 0) {
     let newstr = new_string(len + 1);
     zstrncpy ((char ?@nozeroterm)newstr, buff + offset, len);
-    int ans = Xarray::add_ind(symbols, new ((string_t)newstr));
+    int ans = (int)Xarray::add_ind(symbols, new ((string_t)newstr));
     t->shared_str = ans;
   }
   return t->shared_str;
 }
 
-static int str_index(string_t buff, int offset, int len) {
+static int str_index(state_t ls, string_t buff, int offset, int len) {
   dyn_trie_symbols_t idt = NULL;
 
-  idt :=: ids_trie;
+  idt :=: ls->ids_trie;
   let DynTrieSymbols{dyn, t, symbols} = *idt;
   let env = $(t, symbols, buff, offset, len);
   let res = open_region(dyn, &env, str_index_body);
   *idt = DynTrieSymbols{dyn, t, symbols};
-  idt :=: ids_trie;
+  idt :=: ls->ids_trie;
   return (int)res;
 }
 
-static int str_index_lbuf(Lexing::Lexbuf lbuf) {
-  return str_index(lbuf->lex_buffer, lbuf->lex_start_pos, lbuf->lex_curr_pos - lbuf->lex_start_pos);
+static int str_index_lbuf(state_t ls, Lexing::Lexbuf lbuf) {
+  return str_index(ls, lbuf->lex_buffer, lbuf->lex_start_pos,
+                   lbuf->lex_curr_pos - lbuf->lex_start_pos);
 }
 
-static intptr_t insert_typedef_body(region_t<`d> h, $(trie_t<`d>, string_t s) @arg) {
+static int insert_typedef_body(region_t<`d> h, $(trie_t<`d>, string_t s) @arg) {
   let $(t, s) = *arg;
-  let t_node = trie_lookup(h, t, s, 0, numelts(s) - 1);
+  let t_node = trie_lookup(h, t, s, 0, (int)numelts(s) - 1);
   t_node->shared_str = true;
   return 0;
 }
 
-static void insert_typedef(stringptr_t sptr) {
+static void insert_typedef(state_t ls, stringptr_t sptr) {
   let s = *sptr;
   dyn_trie_t tdefs = NULL;
 
-  tdefs :=: typedefs_trie;
+  tdefs :=: ls->typedefs_trie;
   let DynTrie{<`d> dyn, t} = *tdefs;
   let env = $(t, s);
   open_region(dyn, &env, insert_typedef_body);
   *tdefs = DynTrie{dyn, t};
-  tdefs :=: typedefs_trie;
+  tdefs :=: ls->typedefs_trie;
   return;
 }
 
@@ -466,15 +506,15 @@ static stringptr_t get_symbol_body(region_t<`d> dyn,
   return Xarray::get(symbols, symbol_num);
 }
 
-static stringptr_t get_symbol(int symbol_num) {
+static stringptr_t get_symbol(state_t ls, int symbol_num) {
   dyn_trie_symbols_t idt = NULL;
 
-  idt :=: ids_trie;
+  idt :=: ls->ids_trie;
   let DynTrieSymbols{dyn, t, symbols} = *idt;
   let env = $(t, symbols, symbol_num);
   let res = open_region(dyn, &env, get_symbol_body);
   *idt = DynTrieSymbols{dyn, t, symbols};
-  idt :=: ids_trie;
+  idt :=: ls->ids_trie;
   return res;
 }
 
@@ -500,7 +540,7 @@ static int int_of_char(char c) {
 // value. The list depends on the suffix and the base. Here int and long count
 // as 32 bits wide and long long as 64, as on the smallest target, so a long
 // that needs more bits is a long long.
-static cnst_t intconst(Lexing::Lexbuf lbuf, int start, int end, int base) {
+static cnst_t intconst(state_t ls, Lexing::Lexbuf lbuf, int start, int end, int base) {
   start += lbuf->lex_start_pos;
   mstring_t buff = lbuf->lex_buffer + start;
   int end2 = lbuf->lex_curr_pos - end;
@@ -525,7 +565,7 @@ static cnst_t intconst(Lexing::Lexbuf lbuf, int start, int end, int base) {
   for (int i = 0; i < len; i++) {
     unsigned long long d = (unsigned long long)int_of_char(buff[i]);
     if (n > (max - d) / (unsigned long long)base) {
-      err("integer constant too large", lbuf);
+      err(ls, "integer constant too large", lbuf);
       return Int_c(None, 0);
     }
     n = n * base + d;
@@ -553,87 +593,75 @@ static cnst_t intconst(Lexing::Lexbuf lbuf, int start, int end, int base) {
 
 // ************************* STRING CONSTANTS *************************
 
-static char string_buffer_v[] @zeroterm = {'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 0};
-static mstring_t string_buffer = (mstring_t)string_buffer_v;
-static int string_pos = 0;
+static void store_string_char(state_t ls, char c) {
+  int sz = (int)numelts(ls->string_buffer) - 1;
 
-static void store_string_char(char c) {
-  int sz = numelts(string_buffer) - 1;
-
-  if (string_pos >= sz) {
+  if (ls->string_pos >= sz) {
     int newsz = sz;
-    while (string_pos >= newsz)
+    while (ls->string_pos >= newsz)
       newsz = newsz * 2;
     mstring_t str = new { for
-        i < newsz : (i < sz) ? string_buffer[i] : '\000'
+        i < newsz : (i < sz) ? ls->string_buffer[i] : '\000'
     };
-    string_buffer = str;
+    ls->string_buffer = str;
   }
-  string_buffer[string_pos] = c;
-  ++string_pos;
+  ls->string_buffer[ls->string_pos] = c;
+  ++ls->string_pos;
 }
 
-static void store_string(string_t s) {
-  int sz = strlen(s);
+static void store_string(state_t ls, string_t s) {
+  size_t sz = strlen(s);
 
-  for (int i = 0; i < sz; i++)
-    store_string_char(s[i]);
+  for (size_t i = 0; i < sz; i++)
+    store_string_char(ls, s[i]);
 }
 
-static mstring_t get_stored_string() {
-  mstring_t str = substring(string_buffer, 0, string_pos);
+static mstring_t get_stored_string(state_t ls) {
+  mstring_t str = substring(ls->string_buffer, 0, ls->string_pos);
 
-  string_pos = 0;
+  ls->string_pos = 0;
   return str;
 }
 
 // ******************* NAMESPACE, USING, AND TYPEDEF  *******************
 // FIX: As has been the case for years, any available typedef trumps
 //      a non-typedef, including typedefs in outer namespaces!!!
-// FIX: We also have never had good error locations for unbound namespaces.
 // FIX: If it were not for the tries, Binding would not have to leak so much
 //      about the representation of NSCtxt.
 
-static struct Ldecls {
-  Set::set_t<var_t> typedefs;
-};
-typedef struct Ldecls @ldecls_t;
-
-static opt_t<Binding::nsctxt_t<ldecls_t>> lstate = NULL;
-
 static ldecls_t mk_empty_ldecls(bool ignore) { return new Ldecls(Set::empty(zstrptrcmp)); }
 
-static void typedef_init() { lstate = new Opt(Binding::mt_nsctxt(true, mk_empty_ldecls)); }
-
-static void recompute_typedefs() {
+static void recompute_typedefs(state_t ls) {
   // Drop the old trie on the floor.
   dyn_trie_t tdefs = NULL;
 
-  tdefs :=: typedefs_trie;
+  tdefs :=: ls->typedefs_trie;
   let DynTrie{dyn, t} = *tdefs;
   free_ukey(dyn);
   let NewDynamicRegion{<`d2> dyn2} = new_ukey();
   trie_t<`d2> t2 = open_region(dyn2, 0, empty_trie);
   *tdefs = DynTrie{dyn2, t2};
-  typedefs_trie :=: tdefs;
+  ls->typedefs_trie :=: tdefs;
 
   // accumulative, so no need to co curr_ns first
-  for (let as = lstate->v->availables; as != NULL; as = as->tl)
+  for (let as = ls->names->availables; as != NULL; as = as->tl)
     switch (as->hd) {
       case &Binding::Using(ns):
         fallthru(ns);
       case &Binding::Namespace(ns):
-        let ts = Dict::lookup(lstate->v->ns_data, ns);
-        Set::iter(insert_typedef, ts->typedefs);
+        let ts = Dict::lookup(ls->names->ns_data, ns);
+        Set::iter_c(insert_typedef, ls, ts->typedefs);
         break;
     }
 }
 
 // This can stay the slow way because most identifiers are not qualified.
-// FIX: get a proper location!
-static bool is_typedef_in_namespace(List_t<var_t, `H> ns, var_t v) {
-  Binding::namespace_name_t ans = Binding::resolve_rel_ns(0, lstate->v, ns);
-  let ts = Dict::lookup(lstate->v->ns_data, ans);
+// Binding reports a namespace that doesn't exist, because it has the location.
+static bool is_typedef_in_namespace(state_t ls, List_t<var_t, `H> ns, var_t v) {
+  Binding::namespace_name_t ans = NULL;
+  if (!Binding::find_rel_ns(ls->names, ns, &ans))
+    return false;
+  let ts = Dict::lookup(ls->names->ns_data, ans);
 
   return Set::member(ts->typedefs, v);
 }
@@ -641,7 +669,7 @@ static bool is_typedef_in_namespace(List_t<var_t, `H> ns, var_t v) {
 static bool is_typedef_body(region_t<`d> d,
                             $(List::list_t<var_t, `H>, trie_t<`d>, string_t<`H>) @env) {
   let $(ns, t, s) = *env;
-  int len = numelts(s) - 1;
+  int len = (int)numelts(s) - 1;
   for (int i = 0; i < len; ++i)
     switch (t->children) {
       case {.Zero = _}:
@@ -661,83 +689,93 @@ static bool is_typedef_body(region_t<`d> d,
   return t->shared_str;
 }
 
-static bool is_typedef(list_t<var_t, `H> ns, var_t v) {
+static bool is_typedef(state_t ls, list_t<var_t, `H> ns, var_t v) {
   if (ns != NULL)
-    return is_typedef_in_namespace((List_t<var_t, `H>)ns, v);
+    return is_typedef_in_namespace(ls, (List_t<var_t, `H>)ns, v);
   // all unqualified typedefs must be in the trie
   // look ma -- fast lookup
   let s = *v;
   dyn_trie_t tdefs = NULL;
-  tdefs :=: typedefs_trie;
+  tdefs :=: ls->typedefs_trie;
   let DynTrie{dyn, t} = *tdefs;
   let env = $(ns, t, s);
   let res = open_region(dyn, &env, is_typedef_body);
   *tdefs = DynTrie{dyn, t};
-  tdefs :=: typedefs_trie;
+  tdefs :=: ls->typedefs_trie;
   return res;
 }
 
-void enter_namespace(var_t s) {
-  Binding::enter_ns(lstate->v, s, true, mk_empty_ldecls);
-  let ts = Dict::lookup(lstate->v->ns_data, lstate->v->curr_ns);
+void enter_namespace(state_t ls, var_t s) {
+  Binding::enter_ns(ls->names, s, true, mk_empty_ldecls);
+  let ts = Dict::lookup(ls->names->ns_data, ls->names->curr_ns);
   // some more typedefs may be visible
 #if 0
   recompute_typedefs (); // too slow! (does repeated work)
 #endif
-  Set::iter(insert_typedef, ts->typedefs);
+  Set::iter_c(insert_typedef, ls, ts->typedefs);
 }
 
-void leave_namespace() {
-  Binding::leave_ns(lstate->v);
-  recompute_typedefs();
+void leave_namespace(state_t ls) {
+  Binding::leave_ns(ls->names);
+  recompute_typedefs(ls);
 }
 
-void enter_using(qvar_t q) {
-  let ns = Binding::enter_using(0, lstate->v, q);  // FIX: get a proper location!
-  let ts = Dict::lookup(lstate->v->ns_data, ns);
+void enter_using(state_t ls, seg_t loc, qvar_t q) {
+  Binding::namespace_name_t ns;
+  try
+    ns = Binding::enter_using(ls->sess, loc, ls->names, q);
+  catch {
+    case &Binding::BindingError:
+      // `leave_using` needs something to remove. The current namespace adds no
+      // names.
+      ls->names->availables =
+          new List(new Binding::Using(ls->names->curr_ns), ls->names->availables);
+      return;
+  }
+  let ts = Dict::lookup(ls->names->ns_data, ns);
 
   // some more typedefs may be visible
   // recompute_typedefs(); // too slow! (does repeated work)
-  Set::iter(insert_typedef, ts->typedefs);
+  Set::iter_c(insert_typedef, ls, ts->typedefs);
 }
 
-void leave_using() {
-  Binding::leave_using(lstate->v);
+void leave_using(state_t ls) {
+  Binding::leave_using(ls->names);
   // some typedefs may no longer be visible
-  recompute_typedefs();
+  recompute_typedefs(ls);
 }
 
-void register_typedef(qvar_t q) {
+void register_typedef(state_t ls, qvar_t q) {
   // FIX: we assume that q is not in fact qualified (always have)
-  let ts = Dict::lookup(lstate->v->ns_data, lstate->v->curr_ns);
+  let ts = Dict::lookup(ls->names->ns_data, ls->names->curr_ns);
 
   ts->typedefs = Set::insert(ts->typedefs, (*q)[1]);
 
   // FIX: We're really assuming it's unqualified here -- else need to
   //      decide if the namespace-list is a visible one
-  insert_typedef((*q)[1]);
+  insert_typedef(ls, (*q)[1]);
 }
 
-static short process_id(Lexing::Lexbuf lbuf) {
-  int symbol_num = str_index_lbuf(lbuf);
+static short process_id(state_t ls, Lexing::Lexbuf lbuf) {
+  int symbol_num = str_index_lbuf(ls, lbuf);
 
   // maybe it's a keyword
-  if (symbol_num <= num_kws)
+  if (symbol_num <= ls->num_kws)
     // check to see if we're parsing C or Cyclone
-    if (!in_extern_c || kw_nums[symbol_num - 1].is_c_keyword) {
-      short res = (short)kw_nums[symbol_num - 1].token_index;
+    if (!ls->in_extern_c || ls->kw_nums[symbol_num - 1].is_c_keyword) {
+      short res = (short)ls->kw_nums[symbol_num - 1].token_index;
       return res;
     }
 
   // it could be a typedef or an identifer
-  let s = get_symbol(symbol_num);
-  token_string = *s;
-  return (is_typedef(NULL, s)) ? TYPEDEF_NAME : IDENTIFIER;
+  let s = get_symbol(ls, symbol_num);
+  ls->token_string = *s;
+  return (is_typedef(ls, NULL, s)) ? TYPEDEF_NAME : IDENTIFIER;
 }
 
-static short process_qual_id(Lexing::Lexbuf lbuf) {
-  if (in_extern_c)
-    err("qualified identifiers not allowed in C code", lbuf);
+static short process_qual_id(state_t ls, Lexing::Lexbuf lbuf) {
+  if (ls->in_extern_c)
+    err(ls, "qualified identifiers not allowed in C code", lbuf);
   int i = lbuf->lex_start_pos;
   int end = lbuf->lex_curr_pos;
   mstring_t s = lbuf->lex_buffer;
@@ -754,7 +792,7 @@ static short process_qual_id(Lexing::Lexbuf lbuf) {
     int vlen = i - start;
     if (v != NULL)
       rev_vs = new List(v, rev_vs);
-    v = get_symbol(str_index(s, start, vlen));
+    v = get_symbol(ls, str_index(ls, s, start, vlen));
     i += 2;
   }
   if (v == NULL)
@@ -764,40 +802,25 @@ static short process_qual_id(Lexing::Lexbuf lbuf) {
   // we have absolute namespaces.
   if (vs != NULL && strcmp(*vs->hd, "Cyc") == 0) {
     vs = vs->tl;
-    token_qvar = new $(Abs_n(vs, false), v);
+    ls->token_qvar = new $(Abs_n(vs, false), v);
   } else if (vs != NULL && strcmp(*vs->hd, "C") == 0) {
     vs = vs->tl;
-    token_qvar = new $(Abs_n(vs, true), v);
+    ls->token_qvar = new $(Abs_n(vs, true), v);
   } else
-    token_qvar = new $(Rel_n(vs), v);
-  return (is_typedef(vs, v)) ? QUAL_TYPEDEF_NAME : QUAL_IDENTIFIER;
+    ls->token_qvar = new $(Rel_n(vs), v);
+  return (is_typedef(ls, vs, v)) ? QUAL_TYPEDEF_NAME : QUAL_IDENTIFIER;
 }
 
 // Tracking source files and line numbers
-
-// One for each # nnn <file> that occurs in the source
-struct PosInfo<`r> {
-  struct PosInfo<`r> *`r next;
-  unsigned int starting_line;      // nnn
-  const char ?`r filename;         // <file>
-  seg_t      ?`U linenumpos;       // one entry for each line, holding seg_t
-  unsigned int linenumpos_offset;  // next spot for inserting
-};
-typedef struct PosInfo<`r> @`r pinfo_t<`r>;
-typedef struct PosInfo<`r> *`r pinfo_opt_t<`r>;
-// List of position info's in reverse order
-static pinfo_opt_t pos_info = NULL;
-// Current line number
-static int linenumber = 1;
 
 // when we see a new # nnn <file> directive, we create a new filepos entry
 static pinfo_t<`r + `H> rnew_filepos(region_t<`r> r,
                                      const char ?`r+`H filename,
                                      unsigned int starting_line,
+                                     seg_t line_start,
                                      pinfo_opt_t<`r+`H> next) {
-  seg_t ?`U linenumpos = qcalloc(heap_region, unique_qual, 10,
-                                 sizeof(seg_t));  // rcalloc(unique_region, 10, sizeof(seg_t));
-  linenumpos[0] = yylloc.first_line;
+  seg_t ?`U linenumpos = qcalloc(heap_region, unique_qual, 10, sizeof(seg_t));
+  linenumpos[0] = line_start;
   return rnew(r) PosInfo{.next = next,
                          .starting_line = starting_line,
                          .filename = filename,
@@ -805,20 +828,20 @@ static pinfo_t<`r + `H> rnew_filepos(region_t<`r> r,
                          .linenumpos_offset = 1};
 }
 
-// when we see a newline, we add it into the current filepos entry
-static void inc_linenumber() {
-  if (pos_info == NULL)
+// when we see a newline, we add it into the current filepos entry.
+// `line_start` is the position after the newline.
+static void inc_linenumber(lines_t lines, seg_t line_start) {
+  if (lines->pos_info == NULL)
     Warn::impos2("empty position info!");
-  pinfo_t p = (pinfo_t)pos_info;
+  pinfo_t p = (pinfo_t)lines->pos_info;
   seg_t ?`U linenums = NULL;
   p->linenumpos :=: linenums;
   unsigned offset = p->linenumpos_offset;
-  unsigned n = numelts(linenums);
+  size_t n = numelts(linenums);
   // check for enough space to insert the position
   if (offset >= n) {
     // have to grow the array -- double it and copy over old array
-    seg_t ?`U newlinenums = qcalloc(heap_region, unique_qual, n * 2,
-                                    sizeof(seg_t));  // rcalloc(unique_region, n*2, sizeof(seg_t));
+    seg_t ?`U newlinenums = qcalloc(heap_region, unique_qual, n * 2, sizeof(seg_t));
     for (unsigned i = 0; i < n; i++)
       newlinenums[i] = linenums[i];
     linenums :=: newlinenums;
@@ -826,39 +849,72 @@ static void inc_linenumber() {
     ufree((_ *)newlinenums);
   }
   // plug in the current position for this line number
-  linenums[offset] = yylloc.first_line;
+  linenums[offset] = line_start;
   p->linenumpos_offset = offset + 1;
-  linenumber++;
+  lines->linenumber++;
   p->linenumpos :=: linenums;
 }
 
-static void process_directive(char ?line) {
+// A name without the quotes of a directive.
+static string_t unquote(string_t name) {
+  size_t len = strlen(name);
+  if (len >= 2 && name[0] == '"' && name[len - 1] == '"')
+    return substring(name, 1, len - 2);
+  return substring(name, 0, len);
+}
+
+// A path without the quotes of a directive, and without a leading `./`.
+static string_t plain_path(string_t path) {
+  let name   = unquote(path);
+  size_t len = strlen(name);
+  if (len >= 2 && name[0] == '.' && name[1] == '/')
+    return substring(name, 2, len - 2);
+  return name;
+}
+
+static bool is_header(list_t<stringptr_t> headers, string_t filename) {
+  let path = plain_path(filename);
+  for (; headers != NULL; headers = headers->tl)
+    if (strcmp(plain_path(*headers->hd), path) == 0)
+      return true;
+  return false;
+}
+
+static void process_directive(lines_t lines, list_t<stringptr_t> headers, char ?line,
+                              seg_t line_start) {
   int i;
   char buf[100];
   const char ?filename = "";
 
   if (sscanf(line, "# %d \"%s", &i, buf) == 2) {
     filename = aprintf("\"%s", buf);
-    if (linenumber == i && pos_info != NULL && strcmp(pos_info->filename, filename) == 0)
+    if (lines->source == NULL)
+      lines->source = filename;
+    lines->in_source       = strcmp(filename, lines->source) == 0;
+    lines->in_bound_header = is_header(headers, filename);
+    if (lines->linenumber == i && lines->pos_info != NULL &&
+        strcmp(lines->pos_info->filename, filename) == 0)
       return;
-    linenumber = i;
+    lines->linenumber = i;
   } else if (sscanf(line, "# %d", &i) == 1) {
-    if (linenumber == i)
+    if (lines->linenumber == i)
       return;
-    linenumber = i;
-    if (pos_info != NULL)
-      filename = pos_info->filename;
+    lines->linenumber = i;
+    if (lines->pos_info != NULL)
+      filename = lines->pos_info->filename;
   } else {
-    linenumber++;  // we don't understand it, so skip over it
+    lines->linenumber++;  // we don't understand it, so skip over it
     return;
   }
-  pos_info = rnew_filepos(heap_region, filename, linenumber, pos_info);
+  lines->pos_info =
+      rnew_filepos(heap_region, filename, lines->linenumber, line_start, lines->pos_info);
 }
 
-// translate an absolute character offset to a file and line number given
-// position information.  If it's an invalid offset (e.g. 0) return $(NULL,0).
-$(const char ?, unsigned int) xlate_pos(seg_t char_offset) {
-  for (pinfo_opt_t p = pos_info; p != NULL; p = p->next) {
+// Find the directive that a character offset comes after, and the index of
+// its line among the lines of that directive. Returns `NULL` when there is no
+// directive.
+static pinfo_opt_t<`H> find_line(lines_t lines, seg_t char_offset, unsigned @index) {
+  for (pinfo_opt_t<`H> p = lines->pos_info; p != NULL; p = p->next) {
     seg_t first_char_offset = p->linenumpos[0];
     if (char_offset < first_char_offset && p->next != NULL)
       continue;
@@ -869,34 +925,76 @@ $(const char ?, unsigned int) xlate_pos(seg_t char_offset) {
     while (size > 1) {
       int half = size / 2;
       int mid = base + half;
-      if (char_offset > p->linenumpos[mid]) {
+      if (char_offset >= p->linenumpos[mid]) {
         base = base + half;
         size = size - half;
       } else
         size = half;
     }
-    return $(p->filename, p->starting_line + base);
+    *index = base;
+    return p;
   }
-  return $(NULL, 0);
+  return NULL;
 }
 
+// translate an absolute character offset to a file and line number given
+// position information.  If it's an invalid offset (e.g. 0) return $(NULL,0).
+$(const char ?, unsigned int) xlate_pos(lines_t lines, seg_t char_offset) {
+  unsigned index = 0;
+  let p          = find_line(lines, char_offset, &index);
+  if (p == NULL)
+    return $(NULL, 0);
+  return $(p->filename, p->starting_line + index);
+}
+
+// The place of a position, for `Position`. The source file is the place of
+// the positions without one, which are 0.
+static struct Position::Place *place_of(lines_t lines, seg_t char_offset) {
+  if (char_offset == 0)
+    return new Position::Place{Position::get_position_file(), 1, 0};
+  unsigned index = 0;
+  let p          = find_line(lines, char_offset, &index);
+  if (p == NULL)
+    return NULL;
+  // The name has the quotes of the directive.
+  let name    = unquote(p->filename);
+  seg_t start = p->linenumpos[index];
+  return new Position::Place{name, p->starting_line + index,
+                             char_offset >= start ? char_offset - start : 0};
+}
+
+lines_t new_lines() {
+  return new Lines{.pos_info        = NULL,
+                   .linenumber      = 1,
+                   .source          = NULL,
+                   .in_source       = true,
+                   .in_bound_header = false};
+}
+
+Position::resolver_t resolver(lines_t lines) { return Fn::make_fn(place_of, lines); }
+
+string_t token_text(state_t ls) { return ls->token_string; }
+qvar_t token_name(state_t ls) { return ls->token_qvar; }
+bool in_source(state_t ls) { return ls->lines->in_source; }
+bool in_bound_header(state_t ls) { return ls->lines->in_bound_header; }
+
 // Forward declarations of lexing functions
-int token(Lexing::Lexbuf);
-int scan_charconst(Lexing::Lexbuf);
-int strng(Lexing::Lexbuf);
-int strng_next(Lexing::Lexbuf);
-int wstrng(Lexing::Lexbuf);
-int wstrng_next(Lexing::Lexbuf);
-int comment(Lexing::Lexbuf);
+int token(Lexing::Lexbuf, state_t);
+int scan_charconst(Lexing::Lexbuf, state_t);
+int strng(Lexing::Lexbuf, state_t);
+int strng_next(Lexing::Lexbuf, state_t);
+int wstrng(Lexing::Lexbuf, state_t);
+int wstrng_next(Lexing::Lexbuf, state_t);
+int comment(Lexing::Lexbuf, state_t);
 } // namespace Lex
 
 // for parser -- must not be prefixed
-int yylex(Lexing::Lexbuf<Lexing::Function_lexbuf_state<FILE @> > lbuf, union YYSTYPE @yylval,
-          YYLTYPE @yyllocptr) {
-  int ans = Lex::token(lbuf);
+int yylex(Lexing::Lexbuf<`lb> lbuf, union YYSTYPE @yylval,
+          YYLTYPE @yyllocptr, Lex::state_t ls) {
+  int ans = Lex::token(lbuf, ls);
 
-  yylloc.first_line = yyllocptr->first_line = Lexing::lexeme_start(lbuf);
-  yylloc.last_line = yyllocptr->last_line = Lexing::lexeme_end(lbuf);
+  yyllocptr->first_line = Lexing::lexeme_start(lbuf);
+  yyllocptr->last_line  = Lexing::lexeme_end(lbuf);
   switch (ans) {
     case AQUAL_SHORT_CONST:
     case TYPE_VAR:
@@ -906,17 +1004,17 @@ int yylex(Lexing::Lexbuf<Lexing::Function_lexbuf_state<FILE @> > lbuf, union YYS
     case WSTRING:
     case IDENTIFIER:
     case TYPEDEF_NAME:
-      *yylval = YYSTYPE{.String_tok = Lex::token_string};
+      *yylval = YYSTYPE{.String_tok = ls->token_string};
       break;
     case QUAL_IDENTIFIER:
     case QUAL_TYPEDEF_NAME:
-      *yylval = YYSTYPE{.QualId_tok = Lex::token_qvar};
+      *yylval = YYSTYPE{.QualId_tok = ls->token_qvar};
       break;
     case INTEGER_CONSTANT:
-      *yylval = YYSTYPE{.Int_tok = Lex::token_int};
+      *yylval = YYSTYPE{.Int_tok = ls->token_int};
       break;
     case CHARACTER_CONSTANT:
-      *yylval = YYSTYPE{.Char_tok = Lex::token_char};
+      *yylval = YYSTYPE{.Char_tok = ls->token_char};
       break;
     default:
       break;
@@ -935,21 +1033,21 @@ let firstidchar = ['A'-'Z''a'-'z']
 let cnstsuffix  = ['u''U']?['l''L']?['l''L']?
                 | ['l''L']?['l''L']?['u''U']?
 
-rule token = parse
+rule token "int" "state_t" "ls" = parse
 | "_Nullable"
         { return NULLABLE_QUAL; }
 /* Identifiers, type names, and keywords */
 | firstidchar idchar* | '_' idchar+
-        { return process_id (lexbuf); }
+        { return process_id (ls, lexbuf); }
 /* Qualified identifiers and type names (e.g., Foo::bar) */
 | (firstidchar idchar* "::")+ (firstidchar | '_') idchar*
-        { return process_qual_id (lexbuf); }
+        { return process_qual_id (ls, lexbuf); }
 /* Type variables */
 | '`' (firstidchar | '_') idchar*
-        { token_string = *get_symbol (str_index_lbuf (lexbuf));
+        { ls->token_string = *get_symbol (ls, str_index_lbuf (ls, lexbuf));
           return TYPE_VAR; }
 | '\\' firstidchar idchar*
-        { token_string = *get_symbol (str_index_lbuf (lexbuf));
+        { ls->token_string = *get_symbol (ls, str_index_lbuf (ls, lexbuf));
           return AQUAL_SHORT_CONST; }
 /* Cyclone qualifiers (e.g., @zeroterm, @tagged, etc.) */
 /* HACK: If we see @taggedfoo then this should be lexed as '@' 'taggedfoo' */
@@ -957,24 +1055,23 @@ rule token = parse
         { return do_possible_qualifier (lexbuf); }
 /* Integer constants */
 | '0'['x''X']['0'-'9''a'-'f''A'-'F']+ cnstsuffix
-        { token_int = intconst (lexbuf, 2, 0, 16);
+        { ls->token_int = intconst (ls, lexbuf, 2, 0, 16);
           return INTEGER_CONSTANT; }
 | '0'['0'-'7']* cnstsuffix
-        { token_int = intconst (lexbuf, 0, 0, 8);
+        { ls->token_int = intconst (ls, lexbuf, 0, 0, 8);
           return INTEGER_CONSTANT; }
 | '0'['0'-'9']+ cnstsuffix
-        /* This is really an error case according to OSI C --
-           the leading 0 indicates this should be in octal. */
-        /* FIX: print a warning message? */
-        { token_int = intconst (lexbuf, 0, 0, 10);
+        /* The leading 0 means octal, so there is an 8 or a 9 too many. */
+        { err (ls, "invalid digit in octal constant", lexbuf);
+          ls->token_int = intconst (ls, lexbuf, 0, 0, 10);
           return INTEGER_CONSTANT; }
 | ['1'-'9']['0'-'9']* cnstsuffix
-        { token_int = intconst (lexbuf, 0, 0, 10);
+        { ls->token_int = intconst (ls, lexbuf, 0, 0, 10);
           return INTEGER_CONSTANT; }
 /* Floating-point constants -- must come after int constants */
 | ((['0'-'9']+ '.'?) | ['0'-'9']+'.'['0'-'9']+ | '.'['0'-'9']+)
   (['e''E']['+''-']?['0'-'9']+)?['f''F''l''L']?
-        { token_string = Lexing::lexeme (lexbuf);
+        { ls->token_string = Lexing::lexeme (lexbuf);
           return FLOATING_CONSTANT; }
 /* Operators */
 | "=="  { return EQ_OP;         }
@@ -1005,60 +1102,62 @@ rule token = parse
 | ":=:" { return SWAP;          }
 /* comments, directives, whitespace, etc. */
 | "#" notnewline* newline
-        { process_directive (Lexing::lexeme (lexbuf));
-          return token (lexbuf); }
-| [' ' '\t' '\v' '\f']+ { return token (lexbuf); }
-| ("//" notnewline*)? newline { inc_linenumber (); return token (lexbuf); }
-| "/*"  { comment_depth = 1;
-          runaway_start = Lexing::lexeme_start (lexbuf);
-          comment (lexbuf);
-          return token (lexbuf); }
+        { process_directive(ls->lines, ls->sess->bound_headers, Lexing::lexeme (lexbuf),
+                            Lexing::lexeme_end (lexbuf));
+          return token (lexbuf, ls); }
+| [' ' '\t' '\v' '\f']+ { return token (lexbuf, ls); }
+| ("//" notnewline*)? newline
+        { inc_linenumber (ls->lines, Lexing::lexeme_end (lexbuf)); return token (lexbuf, ls); }
+| "/*"  { ls->comment_depth = 1;
+          ls->runaway_start = Lexing::lexeme_start (lexbuf);
+          comment (lexbuf, ls);
+          return token (lexbuf, ls); }
 /* string constants */
 | "\""
-        { string_pos = 0;
-          runaway_start = Lexing::lexeme_start (lexbuf);
-          while (strng (lexbuf))
+        { ls->string_pos = 0;
+          ls->runaway_start = Lexing::lexeme_start (lexbuf);
+          while (strng (lexbuf, ls))
             ; /* skip */
-          token_string = get_stored_string ();
+          ls->token_string = get_stored_string (ls);
           return STRING; }
 /* wide string constants */
 | "L\""
-        { string_pos = 0;
-          runaway_start = Lexing::lexeme_start (lexbuf);
-          while (wstrng (lexbuf))
+        { ls->string_pos = 0;
+          ls->runaway_start = Lexing::lexeme_start (lexbuf);
+          while (wstrng (lexbuf, ls))
             ; /* skip */
-          token_string = get_stored_string ();
+          ls->token_string = get_stored_string (ls);
           return WSTRING; }
 /* wide character constants */
 | "L'"
-        { string_pos = 0;
-          runaway_start = Lexing::lexeme_start (lexbuf);
-          while (scan_charconst (lexbuf))
+        { ls->string_pos = 0;
+          ls->runaway_start = Lexing::lexeme_start (lexbuf);
+          while (scan_charconst (lexbuf, ls))
             /* skip */;
-          token_string = get_stored_string ();
+          ls->token_string = get_stored_string (ls);
           return WCHARACTER_CONSTANT; }
 /* character constants */
-| "'\\a'"   { token_char = '\a'; return CHARACTER_CONSTANT; }
-| "'\\b'"   { token_char = '\b'; return CHARACTER_CONSTANT; }
-| "'\\f'"   { token_char = '\f'; return CHARACTER_CONSTANT; }
-| "'\\n'"   { token_char = '\n'; return CHARACTER_CONSTANT; }
-| "'\\r'"   { token_char = '\r'; return CHARACTER_CONSTANT; }
-| "'\\t'"   { token_char = '\t'; return CHARACTER_CONSTANT; }
-| "'\\v'"   { token_char = '\v'; return CHARACTER_CONSTANT; }
-| "'\\\\'"  { token_char = '\\'; return CHARACTER_CONSTANT; }
-| "'\\''"   { token_char = '\''; return CHARACTER_CONSTANT; }
-| "'\\\"'"  { token_char = '"' ; return CHARACTER_CONSTANT; }
-| "'\\?'"   { token_char = '?' ; return CHARACTER_CONSTANT; }
+| "'\\a'"   { ls->token_char = '\a'; return CHARACTER_CONSTANT; }
+| "'\\b'"   { ls->token_char = '\b'; return CHARACTER_CONSTANT; }
+| "'\\f'"   { ls->token_char = '\f'; return CHARACTER_CONSTANT; }
+| "'\\n'"   { ls->token_char = '\n'; return CHARACTER_CONSTANT; }
+| "'\\r'"   { ls->token_char = '\r'; return CHARACTER_CONSTANT; }
+| "'\\t'"   { ls->token_char = '\t'; return CHARACTER_CONSTANT; }
+| "'\\v'"   { ls->token_char = '\v'; return CHARACTER_CONSTANT; }
+| "'\\\\'"  { ls->token_char = '\\'; return CHARACTER_CONSTANT; }
+| "'\\''"   { ls->token_char = '\''; return CHARACTER_CONSTANT; }
+| "'\\\"'"  { ls->token_char = '"' ; return CHARACTER_CONSTANT; }
+| "'\\?'"   { ls->token_char = '?' ; return CHARACTER_CONSTANT; }
 /* octal character escapes */
 | "'\\" ['0'-'7']['0'-'7']?['0'-'7']? "'"
-        { token_char = cnst2char (intconst (lexbuf, 2, 1, 8), lexbuf);
+        { ls->token_char = cnst2char (ls, intconst (ls, lexbuf, 2, 1, 8), lexbuf);
           return CHARACTER_CONSTANT; }
-/* hex character escapes */ /* FIX? shouldn't this be A-Fa-f */
-| "'\\x" ['0'-'9''A'-'Z''a'-'z']+ "'"
-        { token_char = cnst2char (intconst (lexbuf, 3, 1, 16), lexbuf);
+/* hex character escapes */
+| "'\\x" ['0'-'9''A'-'F''a'-'f']+ "'"
+        { ls->token_char = cnst2char (ls, intconst (ls, lexbuf, 3, 1, 16), lexbuf);
           return CHARACTER_CONSTANT; }
 | "'" [^ '\\' '\'' '\n'] "'"
-        { token_char = Lexing::lexeme_char(lexbuf,1);
+        { ls->token_char = Lexing::lexeme_char(lexbuf,1);
           return CHARACTER_CONSTANT;
         }
 /* End of file */
@@ -1066,206 +1165,211 @@ rule token = parse
 /* Default case */
 | _     { return (int)Lexing::lexeme_char (lexbuf, 0); }
 
-and scan_charconst = parse
+and scan_charconst "int" "state_t" "ls" = parse
 | "'"   { return 0; }
 /* escapes */
-| "\\a" { store_string_char ('\a'); return 1; }
-| "\\b" { store_string_char ('\b'); return 1; }
-| "\\f" { store_string_char ('\f'); return 1; }
-| "\\n" { store_string_char ('\n'); return 1; }
-| "\\r" { store_string_char ('\r'); return 1; }
-| "\\t" { store_string_char ('\t'); return 1; }
-| "\\v" { store_string_char ('\v'); return 1; }
-| "\\\\"{ store_string_char ('\\'); return 1; }
-| "\\'" { store_string_char ('\''); return 1; }
-| "\\\""{ store_string_char ('"' ); return 1; }
-| "\\?" { store_string_char ('?' ); return 1; }
+| "\\a" { store_string_char (ls, '\a'); return 1; }
+| "\\b" { store_string_char (ls, '\b'); return 1; }
+| "\\f" { store_string_char (ls, '\f'); return 1; }
+| "\\n" { store_string_char (ls, '\n'); return 1; }
+| "\\r" { store_string_char (ls, '\r'); return 1; }
+| "\\t" { store_string_char (ls, '\t'); return 1; }
+| "\\v" { store_string_char (ls, '\v'); return 1; }
+| "\\\\"{ store_string_char (ls, '\\'); return 1; }
+| "\\'" { store_string_char (ls, '\''); return 1; }
+| "\\\""{ store_string_char (ls, '"' ); return 1; }
+| "\\?" { store_string_char (ls, '?' ); return 1; }
 /* octal character escapes */
 | "\\" ['0'-'7']['0'-'7']?['0'-'7']?
-        { store_string (Lexing::lexeme (lexbuf)); return 1; }
+        { store_string (ls, Lexing::lexeme (lexbuf)); return 1; }
 /* hex character escapes */
-| "\\x" ['0'-'9''A'-'Z''a'-'z']+ /* FIX? F f, not Z z */
-        { store_string (Lexing::lexeme (lexbuf)); return 1; }
+| "\\x" ['0'-'9''A'-'F''a'-'f']+
+        { store_string (ls, Lexing::lexeme (lexbuf)); return 1; }
 | [^ '\\' '\'' '\n']
-        { store_string_char (Lexing::lexeme_char (lexbuf, 0)); return 1; }
+        { store_string_char (ls, Lexing::lexeme_char (lexbuf, 0)); return 1; }
 | newline
-        { inc_linenumber ();
-          runaway_err ("wide character ends in newline", lexbuf);
+        { inc_linenumber (ls->lines, Lexing::lexeme_end (lexbuf));
+          runaway_err (ls, "wide character ends in newline", lexbuf);
           return 0; }
-| eof   { runaway_err ("unterminated wide character", lexbuf);
+| eof   { runaway_err (ls, "unterminated wide character", lexbuf);
          return 0; }
-| _     { err ("bad character following backslash in wide character", lexbuf);
+| _     { err (ls, "bad character following backslash in wide character", lexbuf);
           return 1; }
 
 /* return true when we see another string literal following, and
  * false otherwise, skipping over whitespace. */
-and strng_next = parse
+and strng_next "int" "state_t" "ls" = parse
   "\""  { return 1; }  /* saw a next string literal */
-| newline { inc_linenumber (); return strng_next (lexbuf); } /* skip whitespace */
-| [' ' '\t'] { return strng_next (lexbuf); } /* skip whitespace */
+| newline /* skip whitespace */
+        { inc_linenumber (ls->lines, Lexing::lexeme_end (lexbuf)); return strng_next (lexbuf, ls); }
+| [' ' '\t'] { return strng_next (lexbuf, ls); } /* skip whitespace */
 /* HACK:  we've already snarfed the next character -- backup the lexer */
 | _     { /* backup */ lexbuf->lex_curr_pos--; return 0; }
 
-and strng = parse
+and strng "int" "state_t" "ls" = parse
   /* end of string -- but maybe an adjacent literal -- see strng_next */
-| "\""          { return strng_next (lexbuf); }
-| "\\" newline  { inc_linenumber (); return 1; }
-| "\\a"         { store_string_char ('\a'); return 1; }
-| "\\b"         { store_string_char ('\b'); return 1; }
-| "\\f"         { store_string_char ('\f'); return 1; }
+| "\""          { return strng_next (lexbuf, ls); }
+| "\\" newline  { inc_linenumber (ls->lines, Lexing::lexeme_end (lexbuf)); return 1; }
+| "\\a"         { store_string_char (ls, '\a'); return 1; }
+| "\\b"         { store_string_char (ls, '\b'); return 1; }
+| "\\f"         { store_string_char (ls, '\f'); return 1; }
 | "\\n"         { if (expand_specials)
                     {
-                      store_string_char ('\\');
-                      store_string_char ('n');
+                      store_string_char (ls, '\\');
+                      store_string_char (ls, 'n');
                     }
                   else
-                    store_string_char ('\n');
+                    store_string_char (ls, '\n');
                   return 1; }
-| "\\r"         { store_string_char ('\r'); return 1; }
+| "\\r"         { store_string_char (ls, '\r'); return 1; }
 | "\\t"         { if (expand_specials)
                     {
-                      store_string_char ('\\');
-                      store_string_char ('t');
+                      store_string_char (ls, '\\');
+                      store_string_char (ls, 't');
                     }
                   else
-                    store_string_char ('\t');
+                    store_string_char (ls, '\t');
                   return 1; }
-| "\\v"         { store_string_char ('\v'); return 1; }
-| "\\\\"        { store_string_char ('\\'); return 1; }
-| "\\'"         { store_string_char ('\''); return 1; }
-| "\\\""        { store_string_char ('"' ); return 1; }
-| "\\?"         { store_string_char ('?' ); return 1; }
+| "\\v"         { store_string_char (ls, '\v'); return 1; }
+| "\\\\"        { store_string_char (ls, '\\'); return 1; }
+| "\\'"         { store_string_char (ls, '\''); return 1; }
+| "\\\""        { store_string_char (ls, '"' ); return 1; }
+| "\\?"         { store_string_char (ls, '?' ); return 1; }
 /* octal character escapes */
 | "\\" ['0'-'7']['0'-'7']?['0'-'7']?
-                { store_string_char (cnst2char (intconst (lexbuf, 1, 0, 8), lexbuf));
+                { store_string_char (ls, cnst2char (ls, intconst (ls, lexbuf, 1, 0, 8), lexbuf));
                   return 1; }
 /* hex character escapes FIX? any length okay? */
 | "\\x" ['0'-'9''A'-'F''a'-'f']+
-                { store_string_char (cnst2char (intconst (lexbuf, 2, 0, 16), lexbuf));
+                { store_string_char (ls, cnst2char (ls, intconst (ls, lexbuf, 2, 0, 16), lexbuf));
                   return 1; }
 | [^ '"''\\''\n']+ /* NOT double quote, backslash, or newline */
-                { store_string (Lexing::lexeme (lexbuf));
+                { store_string (ls, Lexing::lexeme (lexbuf));
                   return 1; }
-| newline       { inc_linenumber ();
-                  runaway_err ("string ends in newline", lexbuf);
+| newline       { inc_linenumber (ls->lines, Lexing::lexeme_end (lexbuf));
+                  runaway_err (ls, "string ends in newline", lexbuf);
                   return 0; }
-| eof           { runaway_err ("unterminated string", lexbuf);
+| eof           { runaway_err (ls, "unterminated string", lexbuf);
                   return 0; }
-| _             { err ("bad character following backslash in string", lexbuf);
+| _             { err (ls, "bad character following backslash in string", lexbuf);
                   return 1; }
 
 /* return true when we see another wide string literal following, and
  * false otherwise, skipping over whitespace. */
-and wstrng_next = parse
+and wstrng_next "int" "state_t" "ls" = parse
 /* Store the character sequence "\" L\"" instead of just concatenating
    the following string.  This is because concatenating might change
    the interpretation of a multibyte sequence -- we are not
    interpreting the sequence here, we leave that to the C compiler. */
-| "L\""         { store_string ("\" L\""); return 1; }
-| newline       { inc_linenumber (); return wstrng_next (lexbuf); } /* skip whitespace */
-| [' ' '\t']    { return wstrng_next (lexbuf); } /* skip whitespace */
+| "L\""         { store_string (ls, "\" L\""); return 1; }
+| newline /* skip whitespace */
+        { inc_linenumber (ls->lines, Lexing::lexeme_end (lexbuf));
+          return wstrng_next (lexbuf, ls); }
+| [' ' '\t']    { return wstrng_next (lexbuf, ls); } /* skip whitespace */
 /* HACK:  we've already snarfed the next character -- backup the lexer */
 | _             { /* backup */ lexbuf->lex_curr_pos--; return 0; }
 
-and wstrng = parse
-| "\""          { return wstrng_next (lexbuf); }
+and wstrng "int" "state_t" "ls" = parse
+| "\""          { return wstrng_next (lexbuf, ls); }
 | "\\"['a' 'b' 'f' 'n' 'r' 't' 'v' '\\' '\'' '"' '?']
-                { store_string_char ('\\');
-                  store_string_char (Lexing::lexeme_char (lexbuf, 1));
+                { store_string_char (ls, '\\');
+                  store_string_char (ls, Lexing::lexeme_char (lexbuf, 1));
                   return 1; }
 | ("\\" ['0'-'7']['0'-'7']?['0'-'7']?) /* octal character escapes */
 | "\\x" ['0'-'9''A'-'F''a'-'f']+   /*hex character escapes FIX? length!*/
 | [^ '"''\\''\n']+  /* NOT double quote, backslash, or newline */
-                { store_string (Lexing::lexeme (lexbuf));
+                { store_string (ls, Lexing::lexeme (lexbuf));
                   return 1; }
-| newline       { inc_linenumber ();
-                  runaway_err ("string ends in newline", lexbuf);
+| newline       { inc_linenumber (ls->lines, Lexing::lexeme_end (lexbuf));
+                  runaway_err (ls, "string ends in newline", lexbuf);
                   return 0; }
-| eof           { runaway_err ("unterminated string", lexbuf);
+| eof           { runaway_err (ls, "unterminated string", lexbuf);
                   return 0; }
-| _             { err ("bad character following backslash in string", lexbuf);
+| _             { err (ls, "bad character following backslash in string", lexbuf);
                   return 1; }
 
-and comment = parse
-| "/*"          { ++comment_depth; return comment (lexbuf); }
-| "*/"          { if (--comment_depth > 0)
-                    return comment(lexbuf);
+and comment "int" "state_t" "ls" = parse
+| "/*"          { ++ls->comment_depth; return comment (lexbuf, ls); }
+| "*/"          { if (--ls->comment_depth > 0)
+                    return comment(lexbuf, ls);
                   return 0; /* return value ignored */ }
-| eof           { runaway_err ("unterminated comment", lexbuf);
+| eof           { runaway_err (ls, "unterminated comment", lexbuf);
                   return 0; /* return value ignored */ }
-| '*'           { return comment (lexbuf); }
-| '/'           { return comment (lexbuf); }
-| newline       { inc_linenumber (); return comment (lexbuf); }
+| '*'           { return comment (lexbuf, ls); }
+| '/'           { return comment (lexbuf, ls); }
+| newline       { inc_linenumber (ls->lines, Lexing::lexeme_end (lexbuf));
+                  return comment (lexbuf, ls); }
 | [^ '\n' '\r' '/' '*']+
-                { return comment (lexbuf); }
+                { return comment (lexbuf, ls); }
 
 {
 
-// reset the position information -- this is done separately
-// because lex_init() gets called as soon as we're done lexing
-// to free up its other data structures.  We need to hang on to
-// the position information so that if we dump, it's there.
-void pos_init() {
-  linenumber = 1;
-  pos_info = NULL;
-}
-
-static Xarray::xarray_t<stringptr_t, `d> empty_xarray(region_t<`d> id_rgn, intptr_t dummy) {
+static Xarray::xarray_t<stringptr_t, `d> empty_xarray(region_t<`d> id_rgn, int dummy) {
   Xarray::xarray_t<stringptr_t, `d> symbols = Xarray::rcreate(id_rgn, 101, new ((string_t) ""));
   // don't use first entry b/c 0 means "not a symbol"
   Xarray::add(symbols, &bogus_string);
   return symbols;
 }
 
-void lex_init(bool include_cyclone_keywords) {
-  // reset the in_extern_c stuff
-  in_extern_c = false;
+state_t new_state(Session::session_t sess, lines_t lines, bool include_cyclone_keywords) {
+  let NewDynamicRegion{id_dyn} = new_ukey();
+  let ts = open_region(id_dyn, 0, empty_trie);
+  let xa = open_region(id_dyn, 0, empty_xarray);
+  let NewDynamicRegion{typedefs_dyn} = new_ukey();
+  trie_t t = open_region(typedefs_dyn, 0, empty_trie);
+  int num_kws = num_keywords(include_cyclone_keywords);
+  let ls = new State{
+      .sess          = sess,
+      .lines         = lines,
+      .num_kws       = num_kws,
+      .kw_nums       = new { for i < num_kws : KeyWordInfo{0, 0} },
+      .in_extern_c   = false,
+      .prev_extern_c = NULL,
+      .ids_trie      = qunew DynTrieSymbols{id_dyn, ts, xa},
+      .typedefs_trie = qunew DynTrie{typedefs_dyn, t},
+      .comment_depth = 0,
+      .token_int     = Cnst{.Null_c = 0},
+      .token_char    = '\000',
+      .token_string  = "",
+      .token_qvar    = &token_id_pair,
+      .runaway_start = 0,
+      .string_buffer = new_string(11),
+      .string_pos    = 0,
+      .names         = Binding::mt_nsctxt(true, mk_empty_ldecls)};
+  unsigned i = 0;
+  size_t rwsze = numelts(rw_array);
+  for (size_t j = 0; j < rwsze; j++)
+    if (include_cyclone_keywords || rw_array[j][2]) {
+      let str = rw_array[j][0];
+      str_index(ls, str, 0, (int)strlen(str));
+      ls->kw_nums[i] = KeyWordInfo{rw_array[j][1], rw_array[j][2]};
+      i++;
+    }
+  return ls;
+}
+
+void free_state(state_t ls) {
   list_t<bool, `H, UNIQUE> x = NULL;
-  prev_extern_c :=: x;
+  ls->prev_extern_c :=: x;
   while (x != NULL) {
     list_t<bool, `H, UNIQUE> t = x->tl;
     ufree(x);
     x = t;
   }
-  // free any dynamic regions allocated first
-  if (ids_trie != NULL) {
-    dyn_trie_symbols_t idt = NULL;
-    idt :=: ids_trie;
+  dyn_trie_symbols_t idt = NULL;
+  idt :=: ls->ids_trie;
+  if (idt != NULL) {
     let DynTrieSymbols{dyn, ...} = *idt;
     free_ukey(dyn);
     ufree(idt);
   }
-  if (typedefs_trie != NULL) {
-    dyn_trie_t tdefs = NULL;
-    tdefs :=: typedefs_trie;
+  dyn_trie_t tdefs = NULL;
+  tdefs :=: ls->typedefs_trie;
+  if (tdefs != NULL) {
     let DynTrie{dyn, ...} = *tdefs;
     free_ukey(dyn);
     ufree(tdefs);
   }
-  // Now allocate dynamic regions for the tries
-  let NewDynamicRegion{id_dyn} = new_ukey();
-  let ts = open_region(id_dyn, 0, empty_trie);
-  let xa = open_region(id_dyn, 0, empty_xarray);
-  ids_trie = qunew DynTrieSymbols{id_dyn, ts, xa};
-
-  let NewDynamicRegion{typedefs_dyn} = new_ukey();
-  trie_t t = open_region(typedefs_dyn, 0, empty_trie);
-  typedefs_trie = qunew DynTrie{typedefs_dyn, t};
-  num_kws = num_keywords(include_cyclone_keywords);
-  kw_nums = new { for
-      i < num_kws : KeyWordInfo{0, 0}
-  };
-  unsigned i = 0;
-  unsigned rwsze = numelts(rw_array);
-  for (unsigned j = 0; j < rwsze; j++)
-    if (include_cyclone_keywords || rw_array[j][2]) {
-      let str = rw_array[j][0];
-      str_index(str, 0, strlen(str));
-      kw_nums[i] = KeyWordInfo{rw_array[j][1], rw_array[j][2]};
-      i++;
-    }
-  typedef_init();
-  comment_depth = 0;
 }
 
 }

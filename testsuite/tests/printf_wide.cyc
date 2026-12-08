@@ -1,0 +1,15 @@
+#include <stdio.h>
+#include <string.h>
+#include "cyclone/library/std/core.h"
+
+int main() {
+  long long x = -5000000000LL;
+  size_t n = 3;
+  let s = aprintf("%lld %zu", x, n);
+  if (strcmp(s, "-5000000000 3") != 0) {
+    printf("printf_wide test failed: %s\n", s);
+    return 1;
+  }
+  printf("printf_wide test succeeded.\n");
+  return 0;
+}

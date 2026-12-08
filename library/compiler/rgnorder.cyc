@@ -393,7 +393,8 @@ bool effect_outlives(seg_t loc, rgn_po_opt_t po, type_t eff, type_t rgn) {
      * Tcenv::glob_curr_rgn)) */
     /*       loc =0; */
     if (loc) {
-      Warn::warn2(loc, "!!!!!!!!effect_outlives used here for effect ", eff, " and region ", rgn);
+      Warn::warn2(Warn::WInternal, loc, "!!!!!!!!effect_outlives used here for effect ", eff,
+                  " and region ", rgn);
       /*       if(po) */
       /* 	print_region_po(po); */
     }
@@ -498,8 +499,8 @@ bool eff_outlives_eff(seg_t loc, rgn_po_opt_t po, type_t eff1, type_t eff2) {
         break;
     }
     if (loc) {
-      Warn::warn2(loc, "!!!!!!!!eff_outlives_eff used here for effect ", eff1, " and effect ",
-                  eff2);
+      Warn::warn2(Warn::WInternal, loc, "!!!!!!!!eff_outlives_eff used here for effect ", eff1,
+                  " and effect ", eff2);
       /*       if(po) */
       /* 	print_region_po(po); */
     }
@@ -531,7 +532,7 @@ bool satisfies_constraints(seg_t loc, rgn_po_opt_t po, list_t<$(type_t, type_t) 
                            type_t default_bound, bool do_pin) {
 #ifdef INSTR_OUTLIVES
   if (constraints && loc) {
-    Warn::warn(loc, "!!!!!!!!satisfies_constraints used here");
+    Warn::warn(Warn::WInternal, loc, "!!!!!!!!satisfies_constraints used here");
     loc = 0;
   }
 #endif

@@ -35,9 +35,9 @@ namespace Tcdecl {
 
   // if msg0 == null, don't print any message; just throw exception Incompatible
   // otherwise call terr(loc, msg) where msg is *msg0 + " " + msg1
-  void merr(seg_t loc, string_t<`r2> *msg1, string_t fmt,
+  void merr(Session::session_t sess, seg_t loc, string_t<`r2> *msg1, string_t fmt,
             ... inject parg_t<`r +`r2 +`H> ap)  // : {`r2} > `r)
-      __attribute__((format(printf, 3, 4)));
+      __attribute__((format(printf, 4, 5)));
 
   // used by Interface and Tc
 
@@ -51,21 +51,28 @@ namespace Tcdecl {
   //      merge(d0, d1) is First
   // _ from a 'semantic' point of view, merge(d0, d1) = merge(d1, d0)
   // _ we assume the declarations have already been type-checked
-  struct Aggrdecl *merge_aggrdecl(aggrdecl_t, aggrdecl_t, seg_t, string_t *msg);
+  struct Aggrdecl *merge_aggrdecl(Session::session_t sess, aggrdecl_t, aggrdecl_t, seg_t,
+                                  string_t *msg);
 
-  struct Datatypedecl *merge_datatypedecl(datatypedecl_t, datatypedecl_t, seg_t, string_t *msg);
-  struct Enumdecl *merge_enumdecl(enumdecl_t, enumdecl_t, seg_t, string_t *msg);
-  struct Vardecl *merge_vardecl(vardecl_t, vardecl_t, seg_t, string_t *msg);
-  struct Typedefdecl *merge_typedefdecl(typedefdecl_t, typedefdecl_t, seg_t, string_t *msg);
+  struct Datatypedecl *merge_datatypedecl(Session::session_t sess, datatypedecl_t, datatypedecl_t,
+                                          seg_t, string_t *msg);
+  struct Enumdecl *merge_enumdecl(Session::session_t sess, enumdecl_t, enumdecl_t, seg_t,
+                                  string_t *msg);
+  struct Vardecl *merge_vardecl(Session::session_t sess, vardecl_t, vardecl_t, seg_t,
+                                string_t *msg);
+  struct Typedefdecl *merge_typedefdecl(Session::session_t sess, typedefdecl_t, typedefdecl_t,
+                                        seg_t, string_t *msg);
 
-  datatype Binding *merge_binding(binding_t, binding_t, seg_t, string_t *msg);
+  datatype Binding *merge_binding(Session::session_t sess, binding_t, binding_t, seg_t,
+                                  string_t *msg);
 
-  struct Xdatatypefielddecl *merge_xdatatypefielddecl(xdatatypefielddecl_t, xdatatypefielddecl_t,
-                                                      seg_t, string_t *msg);
+  struct Xdatatypefielddecl *merge_xdatatypefielddecl(Session::session_t sess, xdatatypefielddecl_t,
+                                                      xdatatypefielddecl_t, seg_t, string_t *msg);
 
   // sort the list of fields, trying to merge the duplicate
   // *res is set to false if something's wrong
-  List::list_t<datatypefield_t> sort_xdatatype_fields(List::list_t<datatypefield_t,`H>, bool @res,
+  List::list_t<datatypefield_t> sort_xdatatype_fields(Session::session_t sess,
+                                                      List::list_t<datatypefield_t,`H>, bool @res,
                                                       var_t, seg_t, string_t *msg);
 }  // namespace Tcdecl
 

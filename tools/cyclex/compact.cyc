@@ -20,13 +20,11 @@ struct Lex_tables {
   int ?check;    // Check (compacted)
 };
 
-static int hash_intptr(intptr_t x) { return (int)x; }
-
 // Determine the integer occurring most frequently in an array
 static int most_frequent_elt(int ?v) {
   region rgn; {
-  Hashtable::table_t<intptr_t,int@> frequencies =
-    Hashtable::create(17, intptrcmp, hash_intptr);
+  Hashtable::table_t<int,int@> frequencies =
+    Hashtable::create(17, intcmp, identity);
   int max_freq  = 0;
   int most_freq = 0;
   for(int i=0; i < numelts(v); ++i) {
@@ -54,7 +52,7 @@ static int most_frequent_elt(int ?v) {
 
 static list_t<$(int,int)@> non_default_elements(int def, int ?v) {
   list_t<$(int,int)@> ans = NULL;
-  for(int i=numelts(v)-1; i >= 0; --i) {
+  for(int i=(int)numelts(v)-1; i >= 0; --i) {
     int e = v[i];
     if(e != def)
       ans = new List(new $(i,e), ans);
@@ -70,7 +68,7 @@ static int last_used = 0;
 static void grow_transitions() {
   int ?old_trans = trans;
   int ?old_check = check;
-  int n = numelts(old_trans);
+  int n = (int)numelts(old_trans);
   trans = new {for i < 2*n : i < last_used ? old_trans[i] : 0};
   check = new {for i < 2*n : i < last_used ? old_check[i] : -1};
 }
@@ -119,7 +117,7 @@ static $(int,int)@ pack_moves(int state_num, automata_move_t ?moves) {
 lex_tables_t compact_tables(Lexgen::automata_t ?state_v) {
   trans = new {for i < 1024 : 0};
   check = new {for i < 1024 : -1};
-  int n = numelts(state_v);
+  int n = (int)numelts(state_v);
   int ?base     = new {for i < n : 0};
   int ?backtrk  = new {for i < n : -1};
   int ?defaultX = new {for i < n : 0};

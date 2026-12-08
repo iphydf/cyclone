@@ -542,7 +542,7 @@ parse_token_decl (int what_is, int what_is_not)
 	}
       if (token == TYPENAME)
 	{
-	  k = strlen(token_buffer);
+	  k = (int)strlen(token_buffer);
 	  typename = NEW2(k + 1, char);
 	  strcpy(typename, token_buffer);
 	  value_components_used = 1;
@@ -626,7 +626,7 @@ parse_thong_decl ()
   translations = 1;
   token = lex();		/* fetch typename or first token */
   if (token == TYPENAME) {
-    k = strlen(token_buffer);
+    k = (int)strlen(token_buffer);
     typename = NEW2(k + 1, char);
     strcpy(typename, token_buffer);
     value_components_used = 1;
@@ -774,7 +774,7 @@ parse_type_decl ()
       return;
     }
 
-  k = strlen(token_buffer);
+  k = (int)strlen(token_buffer);
   name = NEW2(k + 1, char);
   strcpy(name, token_buffer);
 
@@ -858,7 +858,7 @@ parse_assoc_decl (int assoc)
 	{
 
 	case TYPENAME:
-	  k = strlen(token_buffer);
+	  k = (int)strlen(token_buffer);
 	  name = NEW2(k + 1, char);
 	  strcpy(name, token_buffer);
 	  break;
@@ -961,7 +961,7 @@ parse_union_decl()
   c = lex();
   if (c==TYPENAME) {
     /* yes, store it for later */
-    int k = strlen(token_buffer);
+    int k = (int)strlen(token_buffer);
     union_typename = NEW2(k + 1, char);
     strcpy(union_typename, token_buffer);
     /* set up c for loop */
@@ -2252,7 +2252,7 @@ get_type()
       return t;
     }
 
-  k = strlen(token_buffer);
+  k = (int)strlen(token_buffer);
   name = NEW2(k + 1, char);
   strcpy(name, token_buffer);
 

@@ -31,74 +31,74 @@ struct _fat_ptr Cyc_copys(struct _fat_ptr s){struct _fat_ptr _T0;
 struct _fat_ptr result=Cyc_strdup(s);_T0= result;
 return _T0;}
 # 69
-void Cyc_tabinit (void){struct Cyc_bucket**_T0;struct Cyc_bucket**_T1;unsigned _T2;unsigned _T3;{unsigned _T4=1009U;_T2= _check_times(_T4,sizeof(struct Cyc_bucket*));{struct Cyc_bucket**_T5=_cycalloc(_T2);{unsigned _T6=_T4;unsigned _new2p_cyclone;_new2p_cyclone= 0;_TL6: if(_new2p_cyclone < _T6)goto _TL4;else{goto _TL5;}_TL4: _T3= _new2p_cyclone;
+void Cyc_tabinit (void){struct Cyc_bucket**_T0;struct Cyc_bucket**_T1;unsigned _T2;size_t _T3;{size_t _T4=1009U;_T2= _check_times(_T4,sizeof(struct Cyc_bucket*));{struct Cyc_bucket**_T5=_cycalloc(_T2);{size_t _T6=_T4;size_t _new2p_cyclone;_new2p_cyclone= 0;_TL6: if(_new2p_cyclone < _T6)goto _TL4;else{goto _TL5;}_TL4: _T3= _new2p_cyclone;
 # 73
 _T5[_T3]= 0;_new2p_cyclone= _new2p_cyclone + 1;goto _TL6;_TL5:;}_T1= (struct Cyc_bucket**)_T5;}_T0= _T1;}Cyc_symtab= _tag_fat(_T0,sizeof(struct Cyc_bucket*),1009U);
 # 75
 Cyc_firstsymbol= 0;
 Cyc_lastsymbol= 0;}
 # 80
-struct Cyc_bucket*Cyc_getsym(struct _fat_ptr key){struct _fat_ptr _T0;int _T1;unsigned char*_T2;struct Cyc_bucket**_T3;struct _fat_ptr _T4;struct Cyc_bucket*_T5;struct _fat_ptr _T6;int _T7;struct Cyc_bucket*_T8;void*_T9;struct Cyc_bucket*_TA;struct _fat_ptr _TB;int _TC;unsigned char*_TD;struct Cyc_bucket**_TE;struct Cyc_bucket*_TF;struct Cyc_bucket*_T10;struct Cyc_bucket*_T11;struct Cyc_bucket*_T12;struct Cyc_bucket*_T13;struct Cyc_bucket*_T14;struct Cyc_bucket*_T15;struct Cyc_bucket*_T16;struct Cyc_bucket*_T17;struct Cyc_bucket*_T18;struct _fat_ptr _T19;int _T1A;unsigned char*_T1B;struct Cyc_bucket**_T1C;struct Cyc_bucket*_T1D;
+struct Cyc_bucket*Cyc_getsym(struct _fat_ptr key){struct _fat_ptr _T0;int _T1;size_t _T2;unsigned char*_T3;struct Cyc_bucket**_T4;struct _fat_ptr _T5;struct Cyc_bucket*_T6;struct _fat_ptr _T7;int _T8;struct Cyc_bucket*_T9;void*_TA;struct Cyc_bucket*_TB;struct _fat_ptr _TC;int _TD;size_t _TE;unsigned char*_TF;struct Cyc_bucket**_T10;struct Cyc_bucket*_T11;struct Cyc_bucket*_T12;struct Cyc_bucket*_T13;struct Cyc_bucket*_T14;struct Cyc_bucket*_T15;struct Cyc_bucket*_T16;struct Cyc_bucket*_T17;struct Cyc_bucket*_T18;struct Cyc_bucket*_T19;struct Cyc_bucket*_T1A;struct _fat_ptr _T1B;int _T1C;size_t _T1D;unsigned char*_T1E;struct Cyc_bucket**_T1F;struct Cyc_bucket*_T20;
 # 82
 register int hashval;
 struct Cyc_bucket*bp;
 register int found;
 # 86
-hashval= Cyc_hash(key);_T0= Cyc_symtab;_T1= hashval;_T2= _check_fat_subscript(_T0,sizeof(struct Cyc_bucket*),_T1);_T3= (struct Cyc_bucket**)_T2;
-bp= *_T3;
+hashval= Cyc_hash(key);_T0= Cyc_symtab;_T1= hashval;_T2= (size_t)_T1;_T3= _check_fat_subscript(_T0,sizeof(struct Cyc_bucket*),_T2);_T4= (struct Cyc_bucket**)_T3;
+bp= *_T4;
 # 89
 found= 0;
 _TL7: if(bp!=0)goto _TLA;else{goto _TL9;}_TLA: if(found==0)goto _TL8;else{goto _TL9;}
 # 92
-_TL8: _T4= key;_T5= bp;_T6= _T5->tag;_T7= Cyc_strcmp(_T4,_T6);if(_T7!=0)goto _TLB;
+_TL8: _T5= key;_T6= bp;_T7= _T6->tag;_T8= Cyc_strcmp(_T5,_T7);if(_T8!=0)goto _TLB;
 found= 1;goto _TLC;
 # 95
-_TLB: _T8= bp;bp= _T8->link;_TLC: goto _TL7;_TL9:
+_TLB: _T9= bp;bp= _T9->link;_TLC: goto _TL7;_TL9:
 # 98
  if(found!=0)goto _TLD;
 # 100
-Cyc_nsyms= Cyc_nsyms + 1;_T9= _cycalloc(sizeof(struct Cyc_bucket));
+Cyc_nsyms= Cyc_nsyms + 1;_TA= _cycalloc(sizeof(struct Cyc_bucket));
 # 102
-bp= (struct Cyc_bucket*)_T9;_TA= bp;_TB= Cyc_symtab;_TC= hashval;_TD= _check_fat_subscript(_TB,sizeof(struct Cyc_bucket*),_TC);_TE= (struct Cyc_bucket**)_TD;
-_TA->link= *_TE;_TF= bp;
-_TF->next= 0;_T10= bp;
-({__typeof__(Cyc_copys(key))_T1E=Cyc_copys(key);_T10->tag= _T1E;});_T11= bp;
-_T11->class= '\000';_T12= bp;
-_T12->value= 0;_T13= bp;
-({__typeof__(_tag_fat(0,0,0))_T1E=_tag_fat(0,0,0);_T13->type_name= _T1E;});_T14= bp;
-_T14->prec= 0;_T15= bp;
-_T15->assoc= 0;_T16= bp;
-_T16->user_token_number= 0;_T17= bp;
-_T17->_alias= 0;
+bp= (struct Cyc_bucket*)_TA;_TB= bp;_TC= Cyc_symtab;_TD= hashval;_TE= (size_t)_TD;_TF= _check_fat_subscript(_TC,sizeof(struct Cyc_bucket*),_TE);_T10= (struct Cyc_bucket**)_TF;
+_TB->link= *_T10;_T11= bp;
+_T11->next= 0;_T12= bp;
+({__typeof__(Cyc_copys(key))_T21=Cyc_copys(key);_T12->tag= _T21;});_T13= bp;
+_T13->class= '\000';_T14= bp;
+_T14->value= 0;_T15= bp;
+({__typeof__(_tag_fat(0,0,0))_T21=_tag_fat(0,0,0);_T15->type_name= _T21;});_T16= bp;
+_T16->prec= 0;_T17= bp;
+_T17->assoc= 0;_T18= bp;
+_T18->user_token_number= 0;_T19= bp;
+_T19->_alias= 0;
 # 115
 if(Cyc_firstsymbol!=0)goto _TLF;
 # 117
 Cyc_firstsymbol= bp;
 Cyc_lastsymbol= bp;goto _TL10;
 # 122
-_TLF: _T18= _check_null(Cyc_lastsymbol);_T18->next= bp;
-Cyc_lastsymbol= bp;_TL10: _T19= Cyc_symtab;_T1A= hashval;_T1B= _check_fat_subscript(_T19,sizeof(struct Cyc_bucket*),_T1A);_T1C= (struct Cyc_bucket**)_T1B;
+_TLF: _T1A= _check_null(Cyc_lastsymbol);_T1A->next= bp;
+Cyc_lastsymbol= bp;_TL10: _T1B= Cyc_symtab;_T1C= hashval;_T1D= (size_t)_T1C;_T1E= _check_fat_subscript(_T1B,sizeof(struct Cyc_bucket*),_T1D);_T1F= (struct Cyc_bucket**)_T1E;
 # 126
-*_T1C= bp;goto _TLE;_TLD: _TLE: _T1D= bp;
+*_T1F= bp;goto _TLE;_TLD: _TLE: _T20= bp;
 # 128
-return _T1D;}
+return _T20;}
 # 133
-void Cyc_free_symtab (void){struct _fat_ptr _T0;int _T1;unsigned char*_T2;struct Cyc_bucket**_T3;struct Cyc_bucket*_T4;uintptr_t _T5;struct Cyc_bucket*_T6;struct _fat_ptr _T7;int _T8;unsigned char*_T9;struct Cyc_bucket**_TA;
+void Cyc_free_symtab (void){struct _fat_ptr _T0;int _T1;size_t _T2;unsigned char*_T3;struct Cyc_bucket**_T4;struct Cyc_bucket*_T5;uintptr_t _T6;struct Cyc_bucket*_T7;struct _fat_ptr _T8;int _T9;size_t _TA;unsigned char*_TB;struct Cyc_bucket**_TC;
 # 137
 register int i;
 register struct Cyc_bucket*bp;register struct Cyc_bucket*bptmp;
 # 140
 i= 0;_TL14: if(i < 1009)goto _TL12;else{goto _TL13;}
 # 142
-_TL12: _T0= Cyc_symtab;_T1= i;_T2= _check_fat_subscript(_T0,sizeof(struct Cyc_bucket*),_T1);_T3= (struct Cyc_bucket**)_T2;bp= *_T3;
-_TL15: _T4= bp;_T5= (uintptr_t)_T4;if(_T5)goto _TL16;else{goto _TL17;}
+_TL12: _T0= Cyc_symtab;_T1= i;_T2= (size_t)_T1;_T3= _check_fat_subscript(_T0,sizeof(struct Cyc_bucket*),_T2);_T4= (struct Cyc_bucket**)_T3;bp= *_T4;
+_TL15: _T5= bp;_T6= (uintptr_t)_T5;if(_T6)goto _TL16;else{goto _TL17;}
 # 145
-_TL16: _T6= bp;bptmp= _T6->link;
+_TL16: _T7= bp;bptmp= _T7->link;
 # 152
 bp= 0;
-bp= bptmp;goto _TL15;_TL17: _T7= Cyc_symtab;_T8= i;_T9= _check_fat_subscript(_T7,sizeof(struct Cyc_bucket*),_T8);_TA= (struct Cyc_bucket**)_T9;
+bp= bptmp;goto _TL15;_TL17: _T8= Cyc_symtab;_T9= i;_TA= (size_t)_T9;_TB= _check_fat_subscript(_T8,sizeof(struct Cyc_bucket*),_TA);_TC= (struct Cyc_bucket**)_TB;
 # 155
-*_TA= 0;
+*_TC= 0;
 # 140
 i= i + 1;goto _TL14;_TL13:
 # 157

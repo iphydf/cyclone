@@ -269,7 +269,7 @@ static void mark_delta(curve_t b, int delta_y) {
   unsigned int y = b->last_y + delta_y;
   b->num_points++;
   Xarray::add((_ @)events, new $(b->name, delta_y));
-  unsigned int x = Xarray::length((_ @)events);
+  unsigned int x = (unsigned int)Xarray::length((_ @)events);
   b->area += ((double)(x - b->last_x)) * b->last_y;
   if (b->max_y < y)
     b->max_y = y;
@@ -295,7 +295,7 @@ static void add_delta(curve_t b, unsigned int x, int delta_y) {
 }
 
 static void mark_finish(curve_t b) {
-  unsigned int x = Xarray::length((_ @)events);
+  unsigned int x = (unsigned int)Xarray::length((_ @)events);
 
   b->area += ((double)(x - b->last_x)) * b->last_y;
 #ifdef DEBUG_ME
@@ -307,7 +307,7 @@ static void mark_finish(curve_t b) {
 }
 
 static void add_finish(curve_t b) {
-  unsigned int x = Xarray::length((_ @)events);
+  unsigned int x = (unsigned int)Xarray::length((_ @)events);
 
   if (b->last_x != x)
     b->points = new List(new $(x, b->last_y), b->points);
@@ -361,7 +361,7 @@ static bool proc_event(struct ProcEnv @env, aprof_event_t event) {
       } else {
         mark_delta(env->other_live, count);
         let rname_p    = new rname;
-        unsigned int x = 0;
+        uintptr_t x = 0;
         try {
           x = Hashtable::lookup((_ @)allocation_in_region_table, rname_p);
           Hashtable::remove((_ @)allocation_in_region_table, rname_p);
@@ -405,7 +405,7 @@ static bool proc_event(struct ProcEnv @env, aprof_event_t event) {
       assert(strcmp("refcnt", rname));
 
       let rname_p    = new rname;
-      unsigned int x = 0;
+      uintptr_t x = 0;
       try {
         x = Hashtable::lookup((_ @)allocation_in_region_table, rname_p);
         Hashtable::remove((_ @)allocation_in_region_table, rname_p);
@@ -431,7 +431,7 @@ static bool proc_event(struct ProcEnv @env, aprof_event_t event) {
 
     case &GcE(GcEvent(time, n, *rstats)):
       update_heap_stats(env, rstats);
-      unsigned int x = Xarray::length((_ @)events);
+      unsigned int x = (unsigned int)Xarray::length((_ @)events);
       env->gc_points = new List(new $(x, rstats->region_size_bytes), env->gc_points);
       break;
 
@@ -602,7 +602,7 @@ int generate_newgraph(string_t<`H> file) {
   comment_stats(env->refcnt_live);
   comment_stats(env->other_live);
 
-  output_header(title, Xarray::length((_ @)events), (int)(max_y * 1.05));
+  output_header(title, (int)Xarray::length((_ @)events), (int)(max_y * 1.05));
 
   output_line(aprintf("GC (%d total)", length(env->gc_points)), -1, env->gc_points);
   // output_line(env->mem_total->name,0,env->mem_total->points);

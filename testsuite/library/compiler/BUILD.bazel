@@ -12,6 +12,17 @@ cyc_test(
 )
 
 cyc_test(
+    name = "evexp_test",
+    size = "small",
+    srcs = ["evexp_test.cyc"],
+    deps = [
+        "//cyclone/library/compiler",
+        "//cyclone/library/std",
+        "//cyclone/testsuite:cyctest",
+    ],
+)
+
+cyc_test(
     name = "toc_test",
     size = "small",
     srcs = ["toc_test.cyc"],
@@ -26,6 +37,17 @@ cyc_test(
     name = "tc_test",
     size = "small",
     srcs = ["tc_test.cyc"],
+    deps = [
+        "//cyclone/library/compiler",
+        "//cyclone/library/std",
+        "//cyclone/testsuite:cyctest",
+    ],
+)
+
+cyc_test(
+    name = "compile_test",
+    size = "small",
+    srcs = ["compile_test.cyc"],
     deps = [
         "//cyclone/library/compiler",
         "//cyclone/library/std",

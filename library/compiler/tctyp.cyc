@@ -18,7 +18,8 @@
    Suite 330, Boston, MA 02111-1307, USA. */
 #include <string.h>
 #include "attributes.h"
-#include "bansheeif.h"
+#include "session.h"
+#include "bounds.h"
 #include "currgn.h"
 #include "evexp.h"
 #include "flags.h"
@@ -34,7 +35,7 @@
 using Warn;  // put Warn first so Absyn shadows
 
 using Absyn;
-using BansheeIf;
+using Bounds;
 using Core;
 using List;
 using Tcutil;
@@ -148,7 +149,8 @@ static list_t<`a> remove_bound_tvars(list_t<`a> tvs, list_t<tvar_t> btvs, tvar_t
 // effect evars to the empty effect, the bool evars to
 // false, and the pointer bound kinds to bounds one,
 // but we're out of luck for the type and int variables.
-static void check_free_evars(free_evars_t free_evars, type_t in_typ, seg_t loc) {
+static void check_free_evars(Session::session_t sess, free_evars_t free_evars, type_t in_typ,
+                             seg_t loc) {
   for (; free_evars != NULL; free_evars = free_evars->tl) {
     type_t e = (*free_evars->hd)[0];
     switch (compress(e)) {
@@ -159,7 +161,7 @@ static void check_free_evars(free_evars_t free_evars, type_t in_typ, seg_t loc) 
     }
     type_t t;
     string_t s;
-    switch (type_kind(e)) {
+    switch (type_kind(sess, e)) {
 #if 0
       case &Kind(RgnKind, _):
         t = heap_rgn_type;
@@ -183,10 +185,11 @@ static void check_free_evars(free_evars_t free_evars, type_t in_typ, seg_t loc) 
         s = "aliasable";
         break;
       default:
-        err2(loc, "hidden type variable ", e, " isn't abstracted in type ", in_typ);
+        Warn::error2(sess->diag, loc, "hidden type variable ", e, " isn't abstracted in type ",
+                     in_typ);
         return;
     }
-    if (!Unify::unify(e, t))
+    if (!Unify::unify(sess, e, t))
       impos2("can't unify evar ", e, " with ", s, "!");
   }
 }
@@ -196,30 +199,32 @@ static void check_free_evars(free_evars_t free_evars, type_t in_typ, seg_t loc) 
 // most constrained kind as the kind of the variable, and in fact
 // physically share the kinds so that further constraints on it are
 // propagated.  Also ensures that the tvars share the same identity.
-static list_t<tvar_t> add_free_tvar(seg_t loc, list_t<tvar_t,`H> tvs, tvar_t tv,
-                                    bool allow_aqual_bounds) {
+static list_t<tvar_t> add_free_tvar(Session::session_t sess, seg_t loc, list_t<tvar_t,`H> tvs,
+                                    tvar_t tv, bool allow_aqual_bounds) {
   for (_ tvs2 = tvs; tvs2 != NULL; tvs2 = tvs2->tl)
     if (strptrcmp(tvs2->hd->name, tv->name) == 0) {
       kindbound_t k1 = tvs2->hd->kind;
       kindbound_t k2 = tv->kind;
       if (!Kinds::constrain_kinds(k1, k2))
-        err2(loc, "type variable ", tv, " used with inconsistent kinds ", k1, " and ", k2);
+        Warn::error2(sess->diag, loc, "type variable ", tv, " used with inconsistent kinds ", k1,
+                     " and ", k2);
       if (tv->aquals_bound != NULL && !allow_aqual_bounds)
-        err2(loc, "alias bound appears on type variable ", tv,
+        Warn::error2(sess->diag, loc, "alias bound appears on type variable ", tv,
              " which is not in a function declaration or aggregate field");
       if (tvs2->hd->aquals_bound == NULL)
         tvs2->hd->aquals_bound = tv->aquals_bound;
       else if (tv->aquals_bound != NULL &&
                Tcutil::typecmp(tv->aquals_bound, tvs2->hd->aquals_bound))
-        err2(loc, "type variable ", tv, " used with inconsistent alias qualifier bounds ",
-             tv->aquals_bound, " and ", tvs2->hd->aquals_bound);
+        Warn::error2(sess->diag, loc, "type variable ", tv,
+                     " used with inconsistent alias qualifier bounds ", tv->aquals_bound, " and ",
+                     tvs2->hd->aquals_bound);
       if (tv->identity == -1)
         tv->identity = tvs2->hd->identity;
       else if (tv->identity != tvs2->hd->identity)
         impos2("same type variable has different identity!");
       return tvs;
     }
-  tv->identity = new_tvar_id();
+  tv->identity = new_tvar_id(sess);
   return new List(tv, tvs);
 }
 
@@ -347,7 +352,8 @@ static cvtenv_t check_type_inst(cvtenv_t env, types_t @targsp, list_t<tvar_t,`H>
     // have not yet been figured out.
     switch ($(Kinds::compress_kb(tv->kind), t)) {
       case $(&Unknown_kb(_), &VarType(tv2)):
-        env.kind_env  = add_free_tvar(env.loc, env.kind_env, tv2, env.allow_aqual_bounds);
+        env.kind_env =
+            add_free_tvar(env.te->sess, env.loc, env.kind_env, tv2, env.allow_aqual_bounds);
         env.free_vars = fast_add_free_tvar_bool(env.free_vars, tv2, true);
         continue;
       case $(&Eq_kb(&Kind(AqualKind, _)),
@@ -360,14 +366,14 @@ static cvtenv_t check_type_inst(cvtenv_t env, types_t @targsp, list_t<tvar_t,`H>
     }
     kind_t k = Kinds::tvar_kind(tv, &Kinds::bk);
     env      = i_check_type(env, k, t, true, allow_abs_aggr);
-    check_no_qual(env.loc, t);
+    check_no_qual(env.te->sess, env.loc, t);
   }
   if (targs != NULL)
-    err2(env.loc, "too many type arguments for ", typname);
+    Warn::error2(env.te->sess->diag, env.loc, "too many type arguments for ", typname);
   // take care of implicit instantiation
   list_t<type_t> hidden_ts = NULL;
   for (; tvs != NULL; tvs = tvs->tl) {
-    type_t e  = new_evar(NULL, NULL);
+    type_t e  = new_evar(env.te->sess, NULL, NULL);
     hidden_ts = new List(e, hidden_ts);
     // tvar_inst_kind(tvs->hd, &Kinds::bk, expected_kind, td);
     kind_t k = Kinds::tvar_kind(tvs->hd, &Kinds::bk);
@@ -384,10 +390,11 @@ static $(cvtenv_t, AssnDef::assn_map_t)
   if (clause == NULL)
     return $(env, AssnDef::true_assnmap());
   Tcexp::tcExp(env.ctx, env.te, NULL, clause);
-  if (!is_integral(clause))
-    err2(env.loc, clause_name, " clause has type ", clause->topt, " instead of integral type");
+  if (!is_integral(env.te->sess, clause))
+    Warn::error2(env.te->sess->diag, env.loc, clause_name, " clause has type ", clause->topt,
+                 " instead of integral type");
   env         = i_check_type_level_exp(clause, env);
-  let assnmap = Vcgen::clause2assn(clause);
+  let assnmap = Vcgen::clause2assn(env.te->sess, clause);
   return $(env, assnmap);
 }
 
@@ -403,12 +410,12 @@ static cvtenv_t i_check_aggr(cvtenv_t env, kind_t expected_kind, aggr_info_t @in
         let ad = *adp;
         if (ad->kind != k) {
           if (ad->kind == StructA)
-            err2(loc, "expecting struct ", n, "instead of union ", n);
+            Warn::error2(env.te->sess->diag, loc, "expecting struct ", n, " instead of union ", n);
           else
-            err2(loc, "expecting union ", n, "instead of struct ", n);
+            Warn::error2(env.te->sess->diag, loc, "expecting union ", n, " instead of struct ", n);
         }
         if (tgd && tgd->v && (!ad->impl || !ad->impl->tagged))
-          err2(loc, "@tagged qualfiers don't agree on union ", n);
+          Warn::error2(env.te->sess->diag, loc, "@tagged qualfiers don't agree on union ", n);
         // FIX: what to do about tgd?
         *info = KnownAggr(adp);
       } catch {
@@ -420,19 +427,23 @@ static cvtenv_t i_check_aggr(cvtenv_t env, kind_t expected_kind, aggr_info_t @in
           *info = KnownAggr(adp);
           // give an error here if targs is non-empty:
           if (*targs != NULL) {
-            err2(loc, "declare parameterized type ", n, " before using");
+            Warn::error2(env.te->sess->diag, loc, "declare parameterized type ", n,
+                         " before using");
             return env;
           }
           break;
       }
-      fallthru(*adp);
-    case {.KnownAggr = &ad}:
-      env = check_type_inst(env, targs, ad->tvs, expected_kind, allow_abs_aggr, ad->name, NULL);
-      if (allow_abs_aggr && ad->impl == NULL && !Kinds::kind_leq(&Kinds::ak, expected_kind))
+      fallthru(adp);
+    case {.KnownAggr = adp}:
+      let ad = *adp;
+      env    = check_type_inst(env, targs, ad->tvs, expected_kind, allow_abs_aggr, ad->name, NULL);
+      if (allow_abs_aggr && ad->impl == NULL && !Kinds::kind_leq(&Kinds::ak, expected_kind)) {
         // this must be later resolved as having at least the expected kind!
         // For now, we just force that to be &mk.  And come back to check that
         // it is later.
         ad->expected_mem_kind = true;
+        te->ae->sized_uses    = new List(new $(loc, adp), te->ae->sized_uses);
+      }
       return env;
   }
 }
@@ -455,7 +466,8 @@ static cvtenv_t i_check_datatype(cvtenv_t env, kind_t expected_kind, datatype_in
           tudp = Tcenv::lookup_datatypedecl(te, loc, n);
           // give an error here if targs is non-empty
           if (targs != NULL) {
-            err2(loc, "declare parameterized datatype ", n, " before using");
+            Warn::error2(env.te->sess->diag, loc, "declare parameterized datatype ", n,
+                         " before using");
             return env;
           }
           break;
@@ -463,7 +475,7 @@ static cvtenv_t i_check_datatype(cvtenv_t env, kind_t expected_kind, datatype_in
       // JGM: I'm allowing someone to just write "datatype Foo" even
       // when the datatype is extensible.
       if (is_x && !(*tudp)->is_extensible)
-        err2(loc, "datatype ", n, " was not declared @extensible");
+        Warn::error2(env.te->sess->diag, loc, "datatype ", n, " was not declared @extensible");
       *info = KnownDatatype(tudp);
       fallthru(*tudp);
     case {.KnownDatatype = &tud}:
@@ -529,7 +541,8 @@ static cvtenv_t i_check_type_app(cvtenv_t env, kind_t expected_kind, tycon_t c, 
       if (ts != NULL)
         impos2(new AppType(c, ts), " applied to argument(s)");
       if (expected_kind != &Kinds::aqk)
-        err2(loc, "Kind Q used where kind ", expected_kind, " was expected");
+        Warn::error2(env.te->sess->diag, loc, "Kind Q used where kind ", expected_kind,
+                     " was expected");
       return env;
     case &AqualsCon:  // aquals(`a::B)
       if (ts == NULL || ts->tl != NULL)
@@ -579,14 +592,15 @@ static cvtenv_t i_check_type_app(cvtenv_t env, kind_t expected_kind, tycon_t c, 
       for (; fs != NULL; fs = fs->tl) {
         let f = fs->hd;
         if (List::mem(strptrcmp, prev_fields, (*f->name)[1]))
-          err2(f->loc, "duplicate enum field name ", f->name);
+          Warn::error2(env.te->sess->diag, f->loc, "duplicate enum field name ", f->name);
         else
           prev_fields = new List((*f->name)[1], prev_fields);
         if (f->tag == NULL)
           f->tag = uint_exp(tag_count, f->loc);
         else if (!is_const_exp((exp_t)f->tag))
-          err2(loc, "enum field ", f->name, ": expression is not constant");
-        tag_count = 1 + Evexp::eval_const_uint_exp((exp_t)f->tag)[0];
+          Warn::error2(env.te->sess->diag, loc, "enum field ", f->name,
+                       ": expression is not constant");
+        tag_count = 1 + Evexp::eval_const_uint_exp(env.te->sess, (exp_t)f->tag)[0];
       }
       return env;
     case &RgnsCon:
@@ -673,11 +687,13 @@ static void constrain_vars(seg_t loc, cvtenv_t env, list_t<$(type_t, bool) @, `H
         fallthru(ko.v ? ko.v : &Kinds::ek);  // ugly Kinds::ek hack to prevent it from
                                              // passing through the if guard below1
       case &Evar(&Opt{k}, ...):
-        if (k->kind == BoxKind || (k->kind == AnyKind) || (k->kind == MemKind)) {
+        if (k->kind == WordKind || k->kind == BoxKind || (k->kind == AnyKind) ||
+            (k->kind == MemKind)) {
           try {
             let xbnd = List::assoc_cmp(aqualsof_var_bnd, *qb, v);
             if (explicit_bound_set && Tcutil::typecmp(adef, xbnd))
-              Warn::warn2(loc, "Inconsistent aqual bounds on type ", v);
+              Warn::warning2(env.te->sess->diag, Warn::WAqual, loc,
+                             "Inconsistent aqual bounds on type ", v);
           } catch {
             case &Not_found:
               let aqt = aqualsof_type(v);
@@ -691,7 +707,8 @@ static void constrain_vars(seg_t loc, cvtenv_t env, list_t<$(type_t, bool) @, `H
           try {
             let xbnd = List::assoc_cmp(bnd_qual_cmp, *qb, v);
             if (explicit_bound_set && Tcutil::typecmp(adef, xbnd))
-              Warn::warn2(loc, "Inconsistent aqual bounds on type ", v);
+              Warn::warning2(env.te->sess->diag, Warn::WAqual, loc,
+                             "Inconsistent aqual bounds on type ", v);
           } catch {
             case &Not_found:
               if (existential && !explicit_bound_set)
@@ -717,7 +734,8 @@ static void constrain_vars(seg_t loc, cvtenv_t env, list_t<$(type_t, bool) @, `H
         try {
           let x_bnd = List::assoc_cmp(bnd_qual_cmp, *qb, tv);
           if (explicit_bound_set && Tcutil::typecmp(x_bnd, adef))  // explicit bound set
-            Warn::warn2(loc, "Inconsistent aqual bounds on type ", v);
+            Warn::warning2(env.te->sess->diag, Warn::WAqual, loc,
+                           "Inconsistent aqual bounds on type ", v);
           tv_bnd->tl->hd = x_bnd;  // copy_type(x_bnd);
         } catch {
           case &Not_found:  // default bound of ALIASABLE is ok
@@ -808,18 +826,59 @@ static bool ok_as_assn(exp_t e) {
   return ok;
 }
 
+// Generic code reads and writes a type variable used by reference (under a
+// pointer, in an array or in a tuple) as a word in memory, so a smaller integer
+// can't stand for it. Another occurrence may still give the type variable a
+// kind, so check_by_reference only notes it, and settle_by_reference makes it P.
+static void check_by_reference(Session::session_t sess, type_t t) {
+  switch (compress(t)) {
+    case &VarType(tv):
+      sess->by_ref_tvars = new List(tv, sess->by_ref_tvars);
+      break;
+    default:
+      break;
+  }
+}
+
+void clear_by_reference(Session::session_t sess) { sess->by_ref_tvars = NULL; }
+
+void settle_by_reference(Session::session_t sess, seg_t loc, list_t<tvar_t> tvs) {
+  for (; tvs != NULL; tvs = tvs->tl) {
+    if (!List::mem(Absyn::tvar_cmp, sess->by_ref_tvars, tvs->hd))
+      continue;
+    switch (Kinds::compress_kb(tvs->hd->kind)) {
+      case &Eq_kb(&Kind(BoxKind, _)):
+        Warn::error2(sess->diag, loc, "type variable ", tvs->hd,
+                     " is used by reference, so it needs kind P");
+        break;
+      case &Unknown_kb(*f):
+        *f = new Opt(new Eq_kb(&Kinds::wk));
+        break;
+      case &Less_kb(*f, k):
+        // Unknown, B and M default to B. A stays A.
+        if (k->kind == BoxKind || k->kind == MemKind)
+          *f = new Opt(new Eq_kb(&Kinds::wk));
+        break;
+      default:
+        break;
+    }
+  }
+}
+
 // check definition against expected kind ... if it contains cvars these may get
 // constrained
-static void check_constrain_ptrbnd(seg_t loc, type_t t, kind_t expected_kind) {
-  if (expected_kind->kind == BoxKind) {
+static void check_constrain_ptrbnd(Session::session_t sess, seg_t loc, type_t t,
+                                   kind_t expected_kind) {
+  if (expected_kind->kind == BoxKind || expected_kind->kind == WordKind) {
     switch (compress(t)) {
       case &PointerType(PtrInfo(_, _,
                                 PtrAtts(_, _, *b,
                                         ...))):  // bind free_qualvars for apptype/aqual_t too
         if (is_cvar_type(*b)) {                  //@fat makes the pointer a memkind
-          if (!BansheeIf::add_constraint(loc, BansheeIf::equality_constraint(*b, thinconst()))) {
-            err2(loc, "type ", t, " has kind ", type_kind(t), " but as used here needs kind ",
-                 expected_kind);
+          if (!Bounds::add_constraint(sess, loc,
+                                         Bounds::equality_constraint(*b, thinconst()))) {
+            Warn::error2(sess->diag, loc, "type ", t, " has kind ", type_kind(sess, t),
+                         " but as used here needs kind ", expected_kind);
           } else {
             assert(compress(*b) == bounds_one());
           }
@@ -838,11 +897,8 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
     case &AppType(c, *targsp):
       env = i_check_type_app(env, expected_kind, c, targsp, put_in_effect, allow_abs_aggr, t);
       break;
-    case &Cvar(*k, _, _, _, name, ...):  // need to merge cvars across decls
-                                         // etc.
-      if (name == NULL) {
-        err2(loc, "Unnamed Cvar ", t);
-      }
+    case &Cvar(*k, ...):  // need to merge cvars across decls
+                          // etc.
       if ((*k == NULL) ||  // fix the kind ... identical to Evar case
           (Kinds::kind_leq(expected_kind, (*k)->v) && !Kinds::kind_leq((*k)->v, expected_kind)))
         *k = Kinds::kind_to_opt(expected_kind);
@@ -871,13 +927,17 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
       if (env.generalize_evars && expected_kind->kind != BoolKind &&
           expected_kind->kind != PtrBndKind) {
         // generalize evars that aren't bool or ptrbounds.
-        let v = new_tvar(new Less_kb(NULL, expected_kind));
+        let v = new_tvar(env.te->sess, new Less_kb(NULL, expected_kind));
         *ref  = var_type(v);
         fallthru(v);
       }
       env.free_evars = add_free_evar(env.free_evars, t, put_in_effect);
       break;
     case &VarType(v):
+      // A boxed type variable can stand for a word kind one: generic code
+      // stores every value of a type variable in a word.
+      if (expected_kind->kind == WordKind)
+        expected_kind = &Kinds::bk;
       switch (Kinds::compress_kb(v->kind)) {
         case &Unknown_kb(*f):
           *f = new Opt(new Less_kb(NULL, expected_kind));
@@ -887,7 +947,7 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
       }
       // this constrains the variable's kind according to other occurrences
       // of that variable and makes sure they share the same tvar identity.
-      env.kind_env = add_free_tvar(loc, env.kind_env, v, env.allow_aqual_bounds);
+      env.kind_env = add_free_tvar(env.te->sess, loc, env.kind_env, v, env.allow_aqual_bounds);
       // no need to constrain things here, but want to add it only if
       // it hasn't already been added.
       env.free_vars = fast_add_free_tvar_bool(env.free_vars, v, put_in_effect);
@@ -946,13 +1006,15 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
           case &AppType(&AqualVarCon, &List(&Evar(...), bnd)):
             break;
           default:
-            warn2(loc, "`U and `RC shorthands override explicit aqual");
+            Warn::warning2(env.te->sess->diag, Warn::WAqual, loc,
+                           "`U and `RC shorthands override explicit aqual");
         }
         *aq = override_aq;
       }
-      check_constrain_ptrbnd(loc, t, expected_kind);
+      check_constrain_ptrbnd(env.te->sess, loc, t, expected_kind);
       env = i_check_type(env, &Kinds::ak, t1, true,
                          true);  // allow AnyKind under ptr
+      check_by_reference(env.te->sess, t1);
       env = i_check_type(env, &Kinds::ek, *eff_type, true, true);
       env = i_check_type(env, &Kinds::boolk, zt, false, true);
       env = i_check_type(env, &Kinds::boolk, nullable, false, true);
@@ -973,22 +1035,25 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
       }
 
       env             = i_check_type(env, &Kinds::aqk, *aq, false, true);
-      tqp->real_const = extract_const_from_typedef(env.loc, tqp->print_const, t1);
+      tqp->real_const =
+          extract_const_from_typedef(env.te->sess, env.loc, tqp->print_const, t1);
 
       // if zero_term is unconstrained, then set it to false unless
       // we have [signed] char */@/? {n}.
-      Unify::unify(zt, is_char_type(t1) ? true_type : false_type);
+      Unify::unify(env.te->sess, zt, is_char_type(t1) ? true_type : false_type);
       bool is_zero_terminated = type2bool(false, zt);
-      if (is_zero_terminated && !admits_zero(t1))
-        err2(loc, "cannot have a pointer to zero-terminated ", t1, " elements");
+      if (is_zero_terminated && !admits_zero(env.te->sess, t1))
+        Warn::error2(env.te->sess->diag, loc, "cannot have a pointer to zero-terminated ", t1,
+                     " elements");
 
       // check the bound -- unify with bounds one to force bound to zero
       if (!is_cvar_type(*b)) {
-        let e = get_bounds_exp(bounds_one(), *b);
+        let e = get_bounds_exp(env.te->sess, bounds_one(), *b);
         if (e != NULL) {
-          let $(sz, known) = Evexp::eval_const_uint_exp(e);
+          let $(sz, known) = Evexp::eval_const_uint_exp(env.te->sess, e);
           if (is_zero_terminated && (!known || sz < 1))
-            err2(loc, "zero-terminated pointer cannot point to empty sequence");
+            Warn::error2(env.te->sess->diag, loc,
+                         "zero-terminated pointer cannot point to empty sequence");
         }
       }
       break;
@@ -997,8 +1062,8 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
       // int foo<`i::I>(int *{valueof(`i)}`H x);
       // then the explicitly bound `i doesn't work out.
       Tcexp::tcExp(ctx, Tcenv::allow_valueof(te), NULL, e);
-      if (!coerce_uint_type(e))
-        err2(loc, "valueof_t requires an int expression");
+      if (!coerce_size_type(env.te->sess, e))
+        Warn::error2(env.te->sess->diag, loc, "valueof_t requires an int expression");
       env = i_check_type_level_exp(e, env);
       break;
     case &TypeofType(e):
@@ -1012,13 +1077,15 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
       // we don't allow abstract mem types as the elt type of an array type
       let e           = *eptr;
       env             = i_check_type(env, &Kinds::mk, t1, true, allow_abs_aggr);
-      tqp->real_const = extract_const_from_typedef(loc, tqp->print_const, t1);
+      check_by_reference(env.te->sess, t1);
+      tqp->real_const = extract_const_from_typedef(env.te->sess, loc, tqp->print_const, t1);
       // if zero_term is unconstrained, then set it to false.
-      bool is_zero_terminated = force_type2bool(false, zt);
+      bool is_zero_terminated = force_type2bool(env.te->sess, false, zt);
       if (is_zero_terminated) {
         // check that t1 supports 0 as an element
-        if (!admits_zero(t1))
-          err2(loc, "cannot have a zero-terminated array of ", t1, " elements");
+        if (!admits_zero(env.te->sess, t1))
+          Warn::error2(env.te->sess->diag, loc, "cannot have a zero-terminated array of ", t1,
+                       " elements");
       }
       // FIX: should memoize the size so that we don't have to worry about
       // evaluating it during unification
@@ -1027,17 +1094,19 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
         // zero-terminated arrays have at least size 1
         if (!is_zero_terminated)  // warn that this array is essentially
                                   // useless?
-          warn2(loc, "array bound defaults to 1 here");
+          Warn::warning2(env.te->sess->diag, Warn::WArrayBound, loc,
+                         "array bound defaults to 1 here");
         *eptr = e = uint_exp(1, 0);
       }
       Tcexp::tcExp(ctx, Tcenv::allow_valueof(te), NULL, e);
-      if (!coerce_uint_type(e))
-        err2(loc, "array bounds expression is not an unsigned int");
+      if (!coerce_size_type(env.te->sess, e))
+        Warn::error2(env.te->sess->diag, loc, "array bounds expression is not a size_t");
       env              = i_check_type_level_exp(e, env);
-      let $(sz, known) = Evexp::eval_const_uint_exp(e);
+      let $(sz, known) = Evexp::eval_const_uint_exp(env.te->sess, e);
       // FIX: if we have an unknown size then it might not be zero-terminated!
       if (is_zero_terminated && known && sz < 1)
-        warn2(loc, "zero terminated array cannot have zero elements");
+        Warn::warning2(env.te->sess->diag, Warn::WZeroterm, loc,
+                       "zero terminated array cannot have zero elements");
       break;
     case &FnType(FnInfo{*btvs,      *eff,         *rtq,       tr,      args,
                         c_vararg,   cyc_vararg,   *qb,        atts,    chk,
@@ -1076,22 +1145,22 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
             break;
           default:
             if (!Atts::fntype_att(atts->hd))
-              err2(loc, "bad function type attribute ", atts->hd);
+              Warn::error2(env.te->sess->diag, loc, "bad function type attribute ", atts->hd);
         }
       if ((is_stdcall + is_cdecl + is_fastcall) > 1)
-        err2(loc, "function can't have multiple calling conventions");
+        Warn::error2(env.te->sess->diag, loc, "function can't have multiple calling conventions");
       if (num_formats > 1)
-        err2(loc, "function can't have multiple format attributes");
+        Warn::error2(env.te->sess->diag, loc, "function can't have multiple format attributes");
 
       // bound type variables (we may add more) --
       // check unique, disallow MemKind, and add to env.kind_env.
-      check_unique_tvars(loc, *btvs);
+      check_unique_tvars(env.te->sess, loc, *btvs);
       for (_ b = *btvs; b != NULL; b = b->tl) {
-        b->hd->identity = new_tvar_id();
+        b->hd->identity = new_tvar_id(env.te->sess);
         env.kind_env    = add_bound_tvar(env.kind_env, b->hd);
         switch (Kinds::compress_kb(b->hd->kind)) {
           case &Eq_kb(&Kind(MemKind, _)):
-            err2(loc, "function abstracts Mem type variable ", b->hd);
+            Warn::error2(env.te->sess->diag, loc, "function abstracts Mem type variable ", b->hd);
             break;
           default:
             break;
@@ -1102,7 +1171,7 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
       _ new_env         = CVTEnv{env.ctx, loc,  te,   env.kind_env, true, true, false, env.generalize_evars,
                          true, NULL, NULL,         NULL};
       new_env           = i_check_type(new_env, &Kinds::mk, tr, true, true);
-      rtq->real_const   = extract_const_from_typedef(loc, rtq->print_const, tr);
+      rtq->real_const   = extract_const_from_typedef(env.te->sess, loc, rtq->print_const, tr);
       new_env.fn_result = false;
       // results and arguments of functions cannot be abstract mem types
       // FIX?: should check that variables are unique and that tquals are ok
@@ -1112,15 +1181,15 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
         let trip              = a->hd;
         let t                 = (*trip)[2];
         new_env               = i_check_type(new_env, &Kinds::mk, t, true, true);
-        let ec                = extract_const_from_typedef(loc, (*trip)[1].print_const, t);
+        let ec = extract_const_from_typedef(env.te->sess, loc, (*trip)[1].print_const, t);
         (*trip)[1].real_const = ec;
         // after resolving t, it may be an array type.  if so, as an argument
         // to a function, we need to convert it to a pointer type.
         if (is_array_type(t)) {
           // create a new region variable for the pointer
-          let ptr_rgn = new_evar(NULL, NULL);
+          let ptr_rgn = new_evar(env.te->sess, NULL, NULL);
           new_env     = i_check_type(new_env, &Kinds::ek, ptr_rgn, true, true);
-          let aqt     = aqual_var_type(new_evar(&Kinds::aqko, NULL),
+          let aqt     = aqual_var_type(new_evar(env.te->sess, &Kinds::aqko, NULL),
                                    al_qual_type);  // force it to be aliasable
           new_env     = i_check_type(new_env, &Kinds::aqk, aqt, true, true);
           (*trip)[2]  = promote_array(t, ptr_rgn, aqt, false);
@@ -1132,30 +1201,32 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
           impos2("both c_vararg and cyc_vararg");  // sanity
         let VarargInfo{_, _, vt, vi} = *cyc_vararg;
         new_env                      = i_check_type(new_env, &Kinds::mk, vt, true, true);
-        cyc_vararg->tq.real_const = extract_const_from_typedef(loc, cyc_vararg->tq.print_const, vt);
+        cyc_vararg->tq.real_const =
+            extract_const_from_typedef(env.te->sess, loc, cyc_vararg->tq.print_const, vt);
         // if inject, then check the type is an appropriate datatype
         if (vi)
           switch (compress(vt)) {
             case &PointerType(PtrInfo{et, _, PtrAtts { _, _, bs, zt, _, _, _ }}):
               switch (compress(et)) {
                 case &AppType(&DatatypeCon(...), _):
-                  if (force_type2bool(false, zt))
-                    err2(loc, "can't inject into a zeroterm pointer");
-                  if (!Unify::unify(bounds_one(), bs)) {
+                  if (force_type2bool(env.te->sess, false, zt))
+                    Warn::error2(env.te->sess->diag, loc, "can't inject into a zeroterm pointer");
+                  if (!Unify::unify(env.te->sess, bounds_one(), bs)) {
                     if (!is_cvar_type(bs) ||
-                        !BansheeIf::add_constraint(
-                            loc, BansheeIf::equality_constraint(bs, thinconst()))) {
-                      err2(loc, "can't inject into a fat pointer to datatype");
+                        !Bounds::add_constraint(env.te->sess,
+                            loc, Bounds::equality_constraint(bs, thinconst()))) {
+                      Warn::error2(env.te->sess->diag, loc,
+                                   "can't inject into a fat pointer to datatype");
                     }
                   }
                   break;
                 default:
-                  err2(loc, "can't inject a non-datatype type");
+                  Warn::error2(env.te->sess->diag, loc, "can't inject a non-datatype type");
                   break;
               }
               break;
             default:
-              err2(loc, "expecting a datatype pointer type");
+              Warn::error2(env.te->sess->diag, loc, "expecting a datatype pointer type");
               break;
           }
       }
@@ -1166,7 +1237,7 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
             // when no varargs, fmt_arg_start should be 0
             (cyc_vararg == NULL && !c_vararg && fmt_arg_start != 0) ||
             ((cyc_vararg != NULL || c_vararg) && fmt_arg_start != num_args + 1))  // wrong??
-          err2(loc, "bad format descriptor");
+          Warn::error2(env.te->sess->diag, loc, "bad format descriptor");
         else {
           // check that fmt_desc_arg is a string in some region
           let $(_, _, t) = *List::nth(args, fmt_desc_arg - 1);
@@ -1176,31 +1247,37 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
             case &PointerType(PtrInfo(et, _, PtrAtts(_, _, b, _, _, _, _))):
               // FIX:  zero-termination?
               if (!is_char_type(et))
-                err2(loc, "format descriptor is not a string");
-              else {
+                Warn::error2(env.te->sess->diag, loc, "format descriptor is not a string");
+              // Cyclone checks the arguments of a printf or scanf format, but a
+              // strftime format only goes to C.
+              else if (ft != Strftime_ft) {
                 if (!is_cvar_type(b)) {
-                  let e = get_bounds_exp(bounds_one(), b);
+                  let e = get_bounds_exp(env.te->sess, bounds_one(), b);
                   if (e == NULL && c_vararg)
-                    err2(loc, "format descriptor is not a char * type");
+                    Warn::error2(env.te->sess->diag, loc, "format descriptor is not a char * type");
                   else if (e != NULL && !c_vararg)
-                    err2(loc, "format descriptor is not a char ? type");
+                    Warn::error2(env.te->sess->diag, loc, "format descriptor is not a char ? type");
                 } else {
                   if (c_vararg) {
-                    if (!add_constraint(loc, equality_constraint((type_t)ptrbnd_cvar_equivalent(b),
-                                                                 thinconst()))) {
-                      err2(loc, "format descriptor is not a char ? type");
+                    if (!add_constraint(
+                            env.te->sess, loc,
+                            equality_constraint((type_t)ptrbnd_cvar_equivalent(b), thinconst()))) {
+                      Warn::error2(env.te->sess->diag, loc,
+                                   "format descriptor is not a char ? type");
                     }
                   } else {
-                    if (!add_constraint(loc, equality_constraint((type_t)ptrbnd_cvar_equivalent(b),
-                                                                 fatconst()))) {
-                      err2(loc, "format descriptor is not a char * type");
+                    if (!add_constraint(
+                            env.te->sess, loc,
+                            equality_constraint((type_t)ptrbnd_cvar_equivalent(b), fatconst()))) {
+                      Warn::error2(env.te->sess->diag, loc,
+                                   "format descriptor is not a char * type");
                     }
                   }
                 }
               }
               break;
             default:
-              err2(loc, "format descriptor is not a string type");
+              Warn::error2(env.te->sess->diag, loc, "format descriptor is not a string type");
               break;
           }
           if (fmt_arg_start != 0 && !c_vararg) {
@@ -1208,7 +1285,12 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
             // datatype ScanfArg according to ft.
             // FIX: shouldn't we just do this once when the declaration is made?
             bool problem;
-            switch ($(ft, compress(pointer_elt_type(cyc_vararg->type)))) {
+            // The arguments are pointers to the datatype. Any other type is
+            // a problem too.
+            type_t arg_type = compress(cyc_vararg->type);
+            if (is_pointer_type(arg_type))
+              arg_type = compress(pointer_elt_type(arg_type));
+            switch ($(ft, arg_type)) {
               case $(Printf_ft, &AppType(&DatatypeCon({.KnownDatatype = &tud}), _)):
                 problem = (qvar_cmp(tud->name, datatype_print_arg_qvar()) != 0);
                 break;
@@ -1220,7 +1302,8 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
                 break;
             }
             if (problem)
-              err2(loc, "format attribute and vararg types don't match");
+              Warn::error2(env.te->sess->diag, loc,
+                           "format attribute and vararg types don't match");
           }
         }
       }
@@ -1253,9 +1336,10 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
       // check the @requires clause -- we build a bogus function environment
       // to make it possible to enter the parameters as variables that can
       // be mentioned in the @requires clause.
-      let fenv   = Tcenv::bogus_fenv(tr, args);
+      let fenv   = Tcenv::bogus_fenv(env.te->sess, tr, args);
       let old_te = new_env.te;
-      new_env.te = new Tcenv::Tenv{te->ns,
+      new_env.te = new Tcenv::Tenv{te->sess,
+                                   te->ns,
                                    te->ae,
                                    fenv,
                                    true,
@@ -1266,15 +1350,16 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
       let vds    = new List{(vardecl_opt_t)AssnDef::memory, arg_vds};
       if (chk != NULL) {
         if (c_vararg || cyc_vararg)
-          err2(loc, "we do not yet support @checks on vararg functions");
+          Warn::error2(env.te->sess->diag, loc,
+                       "we do not yet support @checks on vararg functions");
         let $(nenv, chk_assn) = check_clause(new_env, "@checks", chk);
         new_env               = nenv;
-        *chk_relns            = AssnDef::assnmap2existassnfn(chk_assn, vds);
+        *chk_relns            = AssnDef::assnmap2existassnfn(env.te->sess, chk_assn, vds);
       }
       if (req != NULL) {
         let $(nenv, req_assn) = check_clause(new_env, "@requires", req);
         new_env               = nenv;
-        *req_relns            = AssnDef::assnmap2existassnfn(req_assn, vds);
+        *req_relns            = AssnDef::assnmap2existassnfn(env.te->sess, req_assn, vds);
       }
       // for ens and thrws, the list is ret::new_memory::pre_memory::args
       let vds = new List{(vardecl_opt_t)AssnDef::memory,
@@ -1282,19 +1367,20 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
       if (ens != NULL) {
         let $(nenv, ens_assn) = check_clause(new_env, "@ensures", ens);
         new_env               = nenv;
-        *ens_relns            = AssnDef::assnmap2existassnfn(ens_assn, new List{return_vd, vds});
+        *ens_relns            = AssnDef::assnmap2existassnfn(env.te->sess, ens_assn,
+                                                             new List{return_vd, vds});
       }
       if (thrws != NULL) {
         let $(nenv, thrws_assn) = check_clause(new_env, "@throws", thrws);
         new_env                 = nenv;
-        *thrws_relns            = AssnDef::assnmap2existassnfn(thrws_assn, vds);
+        *thrws_relns            = AssnDef::assnmap2existassnfn(env.te->sess, thrws_assn, vds);
       }
       new_env.te = old_te;
       // finally, the effect -- usually inferred
       if (*eff != NULL) {
         new_env = i_check_type(new_env, &Kinds::ek, (type_t)(*eff), true, true);
-        if (!type_in_effect(false, heap_rgn_type, (type_t)*eff)) {
-          *eff = normalize_effect(join_eff(list(heap_rgn_type, (type_t)*eff)));
+        if (!type_in_effect(env.te->sess, false, heap_rgn_type, (type_t)*eff)) {
+          *eff = normalize_effect(env.te->sess, join_eff(list(heap_rgn_type, (type_t)*eff)));
         }
       } else {
         list_t<type_t> effect = new List{heap_rgn_type, NULL};  // the heap is in every effect
@@ -1337,7 +1423,7 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
           let $(tv, put_in_eff) = *ts->hd;
           if (!put_in_eff)
             continue;  // skip variables that shouldn't go in effs
-          switch (type_kind(tv)) {
+          switch (type_kind(env.te->sess, tv)) {
               //	case &Kind(RgnKind,_): effect = new List(access_eff(tv),
               // effect); break;
             case &Kind(IntKind, _):
@@ -1359,11 +1445,13 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
       // BoxKind. In addition, drive any MemKind or AnyKind bounded type
       // variables to BoxKind to ensure that we don't abstract a MemKind
       // variable.  Also drive Top kinds to Aliasable.
+      settle_by_reference(env.te->sess, loc, *btvs);
       if (*btvs != NULL)
         for (list_t<tvar_t> bs = *btvs; bs != NULL; bs = bs->tl)
           switch (Kinds::compress_kb(bs->hd->kind)) {
             case &Unknown_kb(*f):
-              warn2(loc, "type variable ", bs->hd, " unconstrained, assuming boxed");
+              Warn::warning2(env.te->sess->diag, Warn::WTypeVariable, loc, "type variable ", bs->hd,
+                    " unconstrained, assuming boxed");
               *f = Kinds::kind_to_bound_opt(&Kinds::bk);
               break;
             case &Less_kb(*f, k):
@@ -1382,7 +1470,7 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
               }
               break;
             case &Eq_kb(&Kind(MemKind, _)):
-              Warn::err2(loc, "functions can't abstract M types");
+              Warn::error2(env.te->sess->diag, loc, "functions can't abstract M types");
               break;
             default:
               break;
@@ -1390,7 +1478,7 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
       // remove the bound vars from the kind environment and the list of free
       // vars
       env.kind_env      = remove_bound_tvars(new_env.kind_env, *btvs, identity);
-      new_env.free_vars = remove_bound_tvars(new_env.free_vars, *btvs, fst);
+      new_env.free_vars = remove_bound_tvars(new_env.free_vars, *btvs, pair_tvar);
       // add the free vars in to the set of all free vars
       for (_ tvs = new_env.free_vars; tvs != NULL; tvs = tvs->tl) {
         let $(t, b)   = *tvs->hd;
@@ -1418,21 +1506,28 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
       for (; fs != NULL; fs = fs->tl) {
         let &Aggrfield{fn, *tqp, t, width, atts, requires_clause} = fs->hd;
         if (List::mem(strptrcmp, prev_fields, fn))
-          err2(loc, "duplicate field ", *fn);
+          Warn::error2(env.te->sess->diag, loc, "duplicate field ", *fn);
         if (strcmp(*fn, "") != 0)
           prev_fields = new List(fn, prev_fields);
         env             = i_check_type(env, &Kinds::mk, t, true, false);
-        tqp->real_const = extract_const_from_typedef(loc, tqp->print_const, t);
-        check_bitfield(loc, t, width, fn);
-        Atts::check_field_atts(loc, fn, atts);
+        check_by_reference(env.te->sess, t);
+        tqp->real_const = extract_const_from_typedef(env.te->sess, loc, tqp->print_const, t);
+        // The width is a type-level expression like an array bound. Checking it
+        // resolves the typedefs in a `sizeof`, so the C has the types they name.
+        if (width != NULL)
+          Tcexp::tcExp(env.ctx, env.te, NULL, (exp_t)width);
+        check_bitfield(env.te->sess, loc, t, width, fn);
+        Atts::check_field_atts(env.te->sess, loc, fn, atts);
+        check_aligned_atts(env.ctx, env.te, atts);
         if (requires_clause != NULL) {
           // FIX: check that this requires clause does not overlap with others?
           if (k != UnionA)
-            err2(loc, "@requires clause is only allowed on union members");
+            Warn::error2(env.te->sess->diag, loc,
+                         "@requires clause is only allowed on union members");
           Tcexp::tcExp(ctx, Tcenv::allow_valueof(te), NULL, requires_clause);
-          if (!is_integral(requires_clause))
-            err2(loc, "@requires clause has type ", requires_clause->topt,
-                 " instead of integral type");
+          if (!is_integral(env.te->sess, requires_clause))
+            Warn::error2(env.te->sess->diag, loc, "@requires clause has type ",
+                         requires_clause->topt, " instead of integral type");
           env = i_check_type_level_exp(requires_clause, env);
         }
       }
@@ -1442,9 +1537,10 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
       env = i_check_type(env, expected_kind, vd->type, put_in_effect, allow_abs_aggr);
       list_t<$(var_opt_t, tqual_t, type_t) @> args =
           new List{new $(vd->name->f1, vd->tq, vd->type), NULL};
-      let fenv   = Tcenv::bogus_fenv(void_type, args);
+      let fenv   = Tcenv::bogus_fenv(env.te->sess, void_type, args);
       let old_te = env.te;
-      env.te     = new Tcenv::Tenv{te->ns,
+      env.te     = new Tcenv::Tenv{te->sess,
+                                   te->ns,
                                te->ae,
                                fenv,
                                true,
@@ -1454,12 +1550,12 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
                                te->in_extern_c_inc_repeat};
       let vds    = new List{(vardecl_opt_t)vd, NULL};
       if (!ok_as_assn(e))
-        err2(e->loc,
+        Warn::error2(env.te->sess->diag, e->loc,
              "@subset predicate is not a valid assertion\n\t[may access memory "
              "or throw exception]");
       let $(nenv, assn) = check_clause(env, "@subset", e);
       env               = nenv;
-      *a                = AssnDef::assnmap2existassnfn(assn, vds);
+      *a                = AssnDef::assnmap2existassnfn(env.te->sess, assn, vds);
       env.te            = old_te;
       break;
 
@@ -1470,25 +1566,25 @@ static cvtenv_t i_check_type(cvtenv_t env, kind_t expected_kind, type_t t, bool 
         td = Tcenv::lookup_typedefdecl(te, loc, tdn);
       catch {
         case &Dict::Absent:
-          err2(loc, "unbound typedef name ", tdn);
+          Warn::error2(env.te->sess->diag, loc, "unbound typedef name ", tdn);
           return env;
       }
       *tdopt = td;
       env    = check_type_inst(env, targs_ref, td->tvs, expected_kind, allow_abs_aggr, tdn, td);
       if (td->defn != NULL) {  // don't use zip in case we had too many args
-        check_constrain_ptrbnd(loc, (type_t)td->defn, expected_kind);
+        check_constrain_ptrbnd(env.te->sess, loc, (type_t)td->defn, expected_kind);
         list_t<$(tvar_t, type_t) @> inst = NULL;
         let tvs                          = td->tvs;
         let ts                           = *targs_ref;
         for (; tvs != NULL; tvs = tvs->tl, ts = ts->tl)
           inst = new List(new $(tvs->hd, ts->hd), inst);
-        *toptp = substitute(inst, (type_t)td->defn);
+        *toptp = substitute(env.te->sess, inst, (type_t)td->defn);
       }
       break;
   }
-  if (!Kinds::kind_leq(type_kind(t), expected_kind)) {
-    err2(loc, "type ", t, " has kind ", type_kind(t), " but as used here needs kind ",
-         expected_kind);
+  if (!Kinds::kind_leq(type_kind(env.te->sess, t), expected_kind)) {
+    Warn::error2(env.te->sess->diag, loc, "type ", t, " has kind ", type_kind(env.te->sess, t),
+                 " but as used here needs kind ", expected_kind);
   }
   return env;
 }
@@ -1530,6 +1626,20 @@ static cvtenv_t check_valid_type(cvtenv_t cvt, kind_t expected_kind, bool allow_
 // that either the bound type variables are empty (in which case we
 // plug them in) or else the free type variables are contained in the
 // list of the bound type variables and have the right kinds.
+void check_aligned_atts(Tc::tc_context_t ctx, Tcenv::tenv_t te, attributes_t atts) {
+  for (; atts != NULL; atts = atts->tl)
+    switch (atts->hd) {
+      case &Aligned_att(e):
+        if (e != NULL) {
+          Tcexp::tcExp(ctx, te, NULL, (exp_t)e);
+          Evexp::eval_const_uint_exp(ctx->sess, (exp_t)e);
+        }
+        break;
+      default:
+        break;
+    }
+}
+
 void check_valid_toplevel_type(Tc::tc_context_t ctx, seg_t loc, Tcenv::tenv_t te, type_t t) {
   bool generalize_evars = is_function_type(t) && (!te->in_tempest || te->tempest_generalize);
   kind_t expected_kind  = is_function_type(t) ? &Kinds::ak : &Kinds::mk;
@@ -1537,7 +1647,7 @@ void check_valid_toplevel_type(Tc::tc_context_t ctx, seg_t loc, Tcenv::tenv_t te
   let cvt               = check_valid_type(
       CVTEnv{ctx, loc, te, te_vars, false, false, false, generalize_evars, true, NULL, NULL, NULL},
       expected_kind, true, t);
-  let free_tvars    = List::map(fst, cvt.free_vars);
+  let free_tvars    = List::map(pair_tvar, cvt.free_vars);
   let free_evars    = cvt.free_evars;
   let free_qualvars = cvt.free_qualvars;
   // filter out free tvars that are in the environment
@@ -1556,6 +1666,7 @@ void check_valid_toplevel_type(Tc::tc_context_t ctx, seg_t loc, Tcenv::tenv_t te
   // resolve the kinds of type variables.  If there's a kind that must
   // be less than Mem, make it boxed.  If there's a Top RgnKind
   // type variable, make it RgnKind
+  settle_by_reference(ctx->sess, loc, free_tvars);
   for (_ x = free_tvars; x != NULL; x = x->tl) {
     switch (Kinds::compress_kb(x->hd->kind)) {
       case &Unknown_kb(*f):
@@ -1573,7 +1684,8 @@ void check_valid_toplevel_type(Tc::tc_context_t ctx, seg_t loc, Tcenv::tenv_t te
         }
         break;
       case &Eq_kb(&Kind(MemKind, a)):
-        err2(loc, "type variable ", x->hd, " cannot have kind ", new Kind(MemKind, a));
+        Warn::error2(ctx->sess->diag, loc, "type variable ", x->hd, " cannot have kind ",
+                     new Kind(MemKind, a));
         break;
       default:
         break;
@@ -1588,7 +1700,7 @@ void check_valid_toplevel_type(Tc::tc_context_t ctx, seg_t loc, Tcenv::tenv_t te
                                 al_qual_type);
         if (*btvs == NULL) {
           // abstract the free tvars, removing the current region
-          *btvs      = List::filter(CurRgn::is_not_curr_rgn, free_tvars);
+          *btvs      = List::filter_c(CurRgn::is_not_curr_rgn, ctx->sess, free_tvars);
           free_tvars = NULL;
         }
         break;
@@ -1596,16 +1708,18 @@ void check_valid_toplevel_type(Tc::tc_context_t ctx, seg_t loc, Tcenv::tenv_t te
         break;
     }
     if (free_tvars != NULL)
-      err2(loc, "unbound type variable ", free_tvars->hd, " when checking ", t);
+      Warn::error2(ctx->sess->diag, loc, "unbound type variable ", free_tvars->hd,
+                   " when checking ", t);
     if (!is_function_type(t) || !te->in_tempest)
-      check_free_evars(free_evars, t, loc);
+      check_free_evars(ctx->sess, free_evars, t, loc);
   }
   // make sure the current region isn't in the list
   switch (compress(t)) {
     case &FnType(FnInfo{btvs, ...}):
-      if (List::exists(CurRgn::is_curr_rgn, btvs))
+      if (List::exists_c(CurRgn::is_curr_rgn, ctx->sess, btvs))
         // AUTOFIX: include pool region name to error message
-        err2(loc, "cannot abstract current region ", CurRgn::curr_rgn_name, " in ", t);
+        Warn::error2(ctx->sess->diag, loc, "cannot abstract current region ", CurRgn::curr_rgn_name,
+                     " in ", t);
       break;
     default:
       break;
@@ -1626,7 +1740,7 @@ void check_fndecl_valid_type(Tc::tc_context_t ctx, seg_t loc, Tcenv::tenv_t te, 
       fd->i            = i;
       fd->i.attributes = atts;
       fd->i.ret_tqual.real_const =
-          extract_const_from_typedef(loc, i.ret_tqual.print_const, i.ret_type);
+          extract_const_from_typedef(ctx->sess, loc, i.ret_tqual.print_const, i.ret_type);
       break;
     default:
       impos2("check_fndecl_valid_type: not a FnType");
@@ -1634,7 +1748,8 @@ void check_fndecl_valid_type(Tc::tc_context_t ctx, seg_t loc, Tcenv::tenv_t te, 
   let argnames = NULL;
   for (let args = fd->i.args; args != NULL; args = args->tl)
     argnames = new List((var_t)(*args->hd)[0], argnames);
-  check_unique_vars(argnames, loc, "function declaration has repeated parameter");
+  check_unique_vars(ctx->sess, argnames, loc,
+                    "function declaration has repeated parameter");
   // cache the type on the declaration so we don't have to recompute it
   fd->cached_type = t;
 }
@@ -1650,18 +1765,19 @@ void check_type(Tc::tc_context_t ctx, seg_t loc, Tcenv::tenv_t te, list_t<tvar_t
   let cvt = check_valid_type(
       CVTEnv{ctx, loc, te, bound_tvars, false, false, false, false, false, NULL, NULL, NULL},
       expected_kind, allow_abs_aggr, t);
-  let free_tvs = remove_bound_tvars(cvt.free_vars, bound_tvars, fst);
+  let free_tvs = remove_bound_tvars(cvt.free_vars, bound_tvars, pair_tvar);
   for (; free_tvs != NULL; free_tvs = free_tvs->tl)
-    err2(loc, "unbound type variable ", (*free_tvs->hd)[0], " in type ", t);
+    Warn::error2(ctx->sess->diag, loc, "unbound type variable ", (*free_tvs->hd)[0], " in type ",
+                 t);
   if (!allow_evars)
-    check_free_evars(cvt.free_evars, t, loc);
+    check_free_evars(ctx->sess, cvt.free_evars, t, loc);
 }
 // the bool (true) on flagged_tvars indicates which tvars are existentially
 // quantified
 void check_type_with_bounds(Tc::tc_context_t ctx, seg_t loc, Tcenv::tenv_t te, list_t<$(tvar_t, bool) @,`H> flagged_tvars,
                             list_t<$(type_t, type_t) @`H, `H> @qual_bnd, kind_t expected_kind,
                             bool allow_evars, bool allow_abs_aggr, type_t t) {
-  _ bound_tvars = List::map(fst, flagged_tvars);
+  _ bound_tvars = List::map(pair_tvar, flagged_tvars);
   let cvt       = check_valid_type(
       CVTEnv{ctx, loc, te, bound_tvars, false, false, false, false, true, NULL, NULL, NULL},
       expected_kind, allow_abs_aggr, t);
@@ -1673,11 +1789,12 @@ void check_type_with_bounds(Tc::tc_context_t ctx, seg_t loc, Tcenv::tenv_t te, l
     cvt             = check_valid_type(cvt, &Kinds::aqk, allow_abs_aggr, bnd);
   }
 
-  let free_tvs = remove_bound_tvars(cvt.free_vars, bound_tvars, fst);
+  let free_tvs = remove_bound_tvars(cvt.free_vars, bound_tvars, pair_tvar);
   for (; free_tvs != NULL; free_tvs = free_tvs->tl)
-    err2(loc, "unbound type variable ", (*free_tvs->hd)[0], " in type ", t);
+    Warn::error2(ctx->sess->diag, loc, "unbound type variable ", (*free_tvs->hd)[0], " in type ",
+                 t);
   if (!allow_evars)
-    check_free_evars(cvt.free_evars, t, loc);
+    check_free_evars(ctx->sess, cvt.free_evars, t, loc);
   update_qualifier_bounds(loc, cvt, flagged_tvars, qual_bnd,
                           rtd_qual_type);  // for non-function types, default is RESTRICTED
 }

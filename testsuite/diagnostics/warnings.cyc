@@ -1,0 +1,21 @@
+// Warnings that the compiler and its libraries still have in their own code
+// (`doc/diagnostics.md`). The compiler only prints warnings when there are no
+// errors, so this file has none.
+
+int intcmp(int, int);
+
+int @`r not_null(int *`r p) {
+  return p;  // expect-warning {{inserted null check due to implicit cast from * to @ type [-Wnull-check]}}
+}
+
+int narrow(int ?a) {
+  return numelts(a);  // expect-warning {{integral size mismatch; __size_t -> int}}
+}
+
+const char *`r thin(const char ?`r s) {
+  return s;  // expect-warning {{implicit cast from const char ?}}
+}
+
+int pointers(int *a, int *b) {
+  return intcmp(a, b);  // expect-warning {{implicit cast from int *`GE1 to int}} expect-warning {{implicit cast from int *`GE1 to int}}
+}

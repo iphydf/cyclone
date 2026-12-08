@@ -109,8 +109,8 @@ extern void _bcopy(const `a::A? src, `a?`r dst, size_t n, Core::sizeof_t<`a> sz)
   extern mstring_t<`r,`q> rqstrdup(region_t<`r>, aqual_t<`q\T>, buffer_t src);
   ///////////////////////// TRANSFORMATIONS
   // Return a substring of a string, by allocation.
-  extern mstring_t substring(buffer_t, int ofs, size_t n);
-  extern mstring_t<`r> rsubstring(region_t<`r>, buffer_t, int ofs, size_t n);
+  extern mstring_t substring(buffer_t, size_t ofs, size_t n);
+  extern mstring_t<`r> rsubstring(region_t<`r>, buffer_t, size_t ofs, size_t n);
 
   // replace last with second at end of first
   // raise Invalid_argument if second is not end of first.

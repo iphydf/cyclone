@@ -22,9 +22,10 @@
 #include "cyclone.h"
 #include "cyclone/library/compiler/absyndump.h"
 #include "cyclone/library/compiler/absynpp.h"
-#include "cyclone/library/compiler/bansheeif.h"
 #include "cyclone/library/compiler/binding.h"
+#include "cyclone/library/compiler/bounds.h"
 #include "cyclone/library/compiler/cifc.h"
+#include "cyclone/library/compiler/compile.h"
 #include "cyclone/library/compiler/currgn.h"
 #include "cyclone/library/compiler/flags.h"
 #include "cyclone/library/compiler/insert_checks.h"
@@ -46,7 +47,7 @@
 #include "cyclone/library/std/filename.h"
 
 namespace Port {
-  void port(List::list_t<Absyn::decl_t>);
+  void port(Session::session_t, List::list_t<Absyn::decl_t>);
 }
 
 using Core;
@@ -131,24 +132,42 @@ static void set_noreaps() {
   Flags::no_reaps = true;
 }
 
-static void warn_noinf(string_t option) {
-  Warn::warn(0,
-             "Interprocedural inference is not supported by this build of Cyclone; "
-             "ignoring %s option",
-             option);
-}
+// The warnings about the options. They're printed when all are read.
+static Warn::context_opt_t options_diag = NULL;
 
-static bool binit_done = false;
-
-static void set_interproc() {
-  if (!binit_done) {
-    binit_done = true;
-    if (BansheeIf::banshee_init())
-      Flags::interproc = true;
-    else
-      warn_noinf("--inf");
+// The flag is `-W` and the text for `Warn::set_flag`.
+static void set_warning_flag(string_t flag) {
+  if (!Warn::set_flag(flag + 2)) {
+    fprintf(stderr, "unknown warning in %s\n", flag);
+    exit(1);
   }
 }
+static void warn_bounds_checks() { Warn::set_flag("bounds-check"); }
+static void warn_null_checks() { Warn::set_flag("all-null-checks"); }
+static void warn_alias_coercion() { Warn::set_flag("alias-coercion"); }
+static void warn_assert() { Warn::set_flag("assert"); }
+
+static void set_interproc() { Flags::interproc = true; }
+// Write the summary of the bounds instead of C (`Bounds::write_summary`).
+static bool bound_summary_r = false;
+static void set_bound_summary() {
+  Flags::interproc = true;
+  bound_summary_r  = true;
+}
+
+// The headers that get variables too (`Session::bound_headers`), and the
+// solutions for the shared variables.
+static list_t<stringptr_t> bound_headers_r   = NULL;
+static list_t<stringptr_t> bound_solutions_r = NULL;
+static void add_bound_header(string_t<`H> s) {
+  bound_headers_r = new List(new s, bound_headers_r);
+}
+static void add_bound_solution(string_t<`H> s) {
+  bound_solutions_r = new List(new s, bound_solutions_r);
+}
+// The files on the command line are summaries, and the output is their
+// solution (`Bounds::solve_summaries`).
+static bool bound_solve_r = false;
 
 // Cyclone files given on the command line
 static list_t<stringptr_t> cyclone_files = NULL;
@@ -176,147 +195,9 @@ static FILE *try_file_open(string_t filename, string_t mode, string_t msg_part) 
   }
 }
 
-static $(datatype exn @, const char *, int) *uncaught_exn = NULL;
-
-extern "C" void CYCALLOCPROFILE_mark(const char *s);
-
-// Get the time by value: do_stage can't take the address of a local in scope
-// at its try.
-static struct timeval now() {
-  struct timeval tv;
-  gettimeofday(&tv, NULL);
-  return tv;
-}
-
-static `b do_stage(string_t stage_name, list_t<Absyn::decl_t, `H> tds,
-          `b f(`a, list_t<Absyn::decl_t, `H>), `a env, `b onfail) {
-  CYCALLOCPROFILE_mark((const char *)stage_name);
-  struct timeval start, end;
-  if (Flags::verbose)
-    start = now();
-
-  let ans;
-  try ans = f(env, tds);
-  catch {
-    case x:
-      ans = onfail;
-      if (Warn::error_p())
-        break;
-      compile_failure = true;
-      fprintf(stderr, "COMPILER STAGE %s (unexpected exception)\n", stage_name);
-      uncaught_exn = new $(x, get_exn_filename(), get_exn_lineno());
-      break;
-  }
-  if (Warn::error_p())
-    compile_failure = true;
-  if (compile_failure) {
-    fprintf(stderr, "\nCOMPILATION FAILED!\n");
-    fflush(stderr);
-  } else if (Flags::verbose) {
-    fprintf(stderr, "%s completed ", stage_name);
-    end = now();
-    end.tv_sec -= start.tv_sec;
-    end.tv_usec -= start.tv_usec;
-    if (end.tv_usec < 0) {
-      end.tv_usec += 1000000;
-      --end.tv_sec;
-    }
-    fprintf(stderr, "(%d.%06d secs)\n", end.tv_sec, end.tv_usec);
-    fflush(stderr);
-  }
-  return ans;
-}
-
-static list_t<Absyn::decl_t> do_parse(FILE @`H f, list_t<Absyn::decl_t, `H> ignore) {
-  Lex::lex_init(true);  // must forget typedefs, may as well flush symbols too
-  Lex::pos_init();
-  list_t<Absyn::decl_t> ans = NULL;
-  try {
-    ans = Parse::parse_file(f);
-    file_close(f);
-  } catch {
-    case &Parse::Exit:
-      file_close(f);
-      compile_failure = true;
-      break;
-    case e:
-      file_close(f);
-      rethrow(e);
-  }
-  Lex::lex_init(true);  // garbage collect those big tries
-  return ans;
-}
-
-static bool do_binding(bool ignore, list_t<Absyn::decl_t, `H> tds) {
-  Binding::resolve_all(tds);
-  return true;
-}
-
-static bool do_adjust(bool ignore, list_t<Absyn::decl_t, `H> tds) {
-  CurRgn::adjust_all(tds);
-  return true;
-}
-
-static list_t<Absyn::decl_t> do_typecheck(Tcenv::tenv_t te, list_t<Absyn::decl_t, `H> tds) {
-  Tc::tc_context_t ctx = Tc::tc_init();
-  Tc::tc(ctx, te, true, tds);
-  if (!noshake_r)
-    tds = Tc::treeshake(te, tds);
-  return tds;
-}
-
-static JumpAnalysis::jump_anal_res_t do_jumpanalysis(bool ignore, list_t<Absyn::decl_t, `H> tds) {
-  return JumpAnalysis::jump_analysis(tds);
-}
-
-static list_t<Absyn::decl_t> do_cfcheck(JumpAnalysis::jump_anal_res_t tables,
-                                        list_t<Absyn::decl_t, `H> tds) {
-  NewControlFlow::cf_check(tables, tds);
-  return tds;
-}
-
-static bool do_insert_checks(JumpAnalysis::jump_anal_res_t tables, list_t<Absyn::decl_t, `H> tds) {
-  InsertChecks::insert_checks(tds, tables, vcgen_r);
-  return true;
-}
-
-static list_t<Absyn::decl_t> do_translate(
-    $(Toc::toc_context_t, table_t<Absyn::fndecl_t, table_t<Absyn::stmt_t, intptr_t> >) @ env, list_t<Absyn::decl_t> tds) {
-  let $(ctxt, pops) = *env;
-  return Toc::toc(ctxt, pops, tds);
-}
-
-static list_t<Absyn::decl_t> do_removeaggrs(Toc::toc_context_t ctxt, list_t<Absyn::decl_t, `H> tds) {
-  return RemoveAggrs::remove_aggrs(ctxt, tds);
-}
-
-static list_t<Absyn::decl_t> do_removelabs(bool ignore, list_t<Absyn::decl_t, `H> tds) {
-  return RemoveLabels::remove_unused_labels(tds);
-}
-
-static list_t<Absyn::decl_t> do_temprename(bool ignore, list_t<Absyn::decl_t, `H> tds) {
-  return RenameTemps::rename(tds);
-}
-
-static list_t<Absyn::decl_t> do_castremove(bool ignore, list_t<Absyn::decl_t, `H> tds) {
-  return RemoveCasts::remove_casts(tds);
-}
-
-static list_t<Absyn::decl_t> do_lower(Toc::toc_context_t ctxt, list_t<Absyn::decl_t, `H> tds) {
-  return Lower::lower(ctxt, tds);
-}
-
-static list_t<Absyn::decl_t> do_toseqc(Toc::toc_context_t ctxt, list_t<Absyn::decl_t, `H> tds) {
-  return Toseqc::toseqc(ctxt, tds);
-}
-
-static list_t<Absyn::decl_t> do_lowtreeshake(bool ignore, list_t<Absyn::decl_t, `H> tds) {
-  if (!noshake_r)
-    return LowTreeShake::shake(tds);
-  return tds;
-}
-
-static list_t<Absyn::decl_t> do_print(FILE @`H out_file, list_t<Absyn::decl_t, `H> tds) {
+static list_t<Absyn::decl_t> do_print($(Compile::state_t, FILE @`H) @env,
+                                      list_t<Absyn::decl_t, `H> tds) {
+  let &$(st, out_file) = env;
   let params_r = Flags::stop_after_pass < Flags::Toc ? Absynpp::cyc_params_r : Absynpp::c_params_r;
   params_r.expand_typedefs = !Flags::noexpand_r;
   params_r.add_cyc_prefix = add_cyc_namespace_r;
@@ -330,109 +211,97 @@ static list_t<Absyn::decl_t> do_print(FILE @`H out_file, list_t<Absyn::decl_t, `
     fprintf(out_file, "#include <cyc_include.h>\n");
 
   if (pp_r) {
-    Absynpp::set_params(&params_r);
-    Absynpp::decllist2file(tds, out_file);
+    Absynpp::decllist2file(&params_r, tds, out_file);
   } else {
-    Absyndump::set_params(&params_r);
-    Absyndump::dumpdecllist2file(tds, out_file);
+    Absyndump::dumpdecllist2file(&params_r, st->lines, tds, out_file);
   }
   fflush(out_file);
 
   return tds;
 }
 
+// Parse a file. The result is `NULL` when the file doesn't open.
+static list_t<Absyn::decl_t> parse_source_file(Compile::state_t st, string_t<`H> filename) {
+  if (Flags::stop_after_pass <= Flags::Cpp)
+    return NULL;
+
+  // Run the stages of the Cyclone compiler
+  Position::reset_position(filename);  // necessary for good error messages!
+  FILE *in_file = try_file_open(filename, "rb", "file");
+
+  // Parsing
+  if (compile_failure || in_file == NULL || Flags::stop_after_pass < Flags::Parsing)
+    return NULL;
+  return Compile::parse_file(st, in_file);
+}
+
 namespace Cyclone {
   list_t<Absyn::decl_t> parse_file(string_t<`H> filename) {
-    if (Flags::stop_after_pass <= Flags::Cpp)
-      return NULL;
-
-    // Run the stages of the Cyclone compiler
-    Warn::reset(filename);  // necessary for good error messages!
-    FILE *in_file = try_file_open(filename, "r", "file");
-
-    list_t<Absyn::decl_t> tds = NULL;
-
-    // Parsing
-    if (!compile_failure && Flags::stop_after_pass >= Flags::Parsing)
-      tds = do_stage("parsing", tds, do_parse, (FILE @)in_file, tds);
+    let st  = Compile::new_state(false);
+    let tds = parse_source_file(st, filename);
+    if (st->failed)
+      compile_failure = true;
     return tds;
   }
 }  // namespace Cyclone
 
+static bool do_summary($(Compile::state_t, FILE @`H) @env, list_t<Absyn::decl_t, `H> tds) {
+  let &$(st, out_file) = env;
+  Bounds::write_summary(st->session, tds, out_file);
+  return true;
+}
+
+// Read the solutions into the session. Returns `false` when one doesn't open
+// or isn't a solution.
+static bool read_solutions(Session::session_t sess) {
+  for (let ss = bound_solutions_r; ss != NULL; ss = ss->tl) {
+    let f = try_file_open(*ss->hd, "rb", "solution");
+    if (f == NULL)
+      return false;
+    let ok = Bounds::read_solution(sess, (FILE @)f);
+    file_close((FILE @)f);
+    if (!ok) {
+      fprintf(stderr, "\nError: %s isn't a solution\n", *ss->hd);
+      return false;
+    }
+  }
+  return true;
+}
+
 static void process_file(string_t<`H> filename) {
-  let tds = Cyclone::parse_file(filename);
+  let st                     = Compile::new_state(false);
+  st->session->bound_headers = bound_headers_r;
+  if (!read_solutions(st->session)) {
+    compile_failure = true;
+    return;
+  }
+  let tds = parse_source_file(st, filename);
+  if (st->failed)
+    compile_failure = true;
 
   // Porting
   if (!compile_failure && Flags::porting_c_code) {
-    Port::port(tds);
+    Port::port(st->session, tds);
     return;
   }
 
-  // Binding resolution
-  if (!compile_failure && Flags::stop_after_pass >= Flags::Binding) {
-    do_stage("binding", tds, do_binding, true, true);
+  if (!compile_failure) {
+    let opts = Compile::Options{
+        .shake         = !noshake_r,
+        .vcgen         = vcgen_r,
+        .lower         = !nolower_r,
+        .seq_c         = toseqc_r,
+        .bound_summary = bound_summary_r};
+    tds = Compile::run_passes(st, tds, &opts);
+    if (st->failed)
+      compile_failure = true;
   }
 
-  // Current-Region Metavariable substitution
-  if (!compile_failure && Flags::stop_after_pass >= Flags::CurrentRegion)
-    do_stage("current region resolution", tds, do_adjust, true, true);
-
-  // Type checking
-  let te = Tcenv::tc_init();
-  if (!compile_failure && Flags::stop_after_pass >= Flags::TypeChecking)
-    tds = do_stage("type checking", tds, do_typecheck, te, tds);
-
-  // Jump analysis
-  let jump_tables = NULL;
-  if (!compile_failure && Flags::stop_after_pass >= Flags::Jumps)
-    jump_tables = do_stage("jump checking", tds, do_jumpanalysis, true, NULL);
-
-  // Control-flow checking
-  if (!compile_failure && Flags::stop_after_pass >= Flags::FlowAnalysis)
-    tds = do_stage("control-flow checking", tds, do_cfcheck, (_ @)jump_tables, tds);
-
-  // check-insertion
-  if (!compile_failure && Flags::stop_after_pass >= Flags::CheckInsertion)
-    do_stage("check insertion", tds, do_insert_checks, (_ @)jump_tables, true);
-
-  // Initialize Toc context
-  Toc::toc_context_t toc_ctxt = Toc::Toc_Ctx_create();
-
-  // Translation to C
-  if (!compile_failure && Flags::stop_after_pass >= Flags::Toc)
-    tds = do_stage("translation to C", tds, do_translate, new $(toc_ctxt, jump_tables->pop_tables), tds);
-  // Removal of aggregates (necessary for comprehensions and to avoid GCC bug)
-  if (!compile_failure && Flags::stop_after_pass >= Flags::AggregateRemoval)
-    tds = do_stage("aggregate removal", tds, do_removeaggrs, toc_ctxt, tds);
-
-  // Lower the C code
-  if (!compile_failure && !nolower_r && Flags::stop_after_pass >= Flags::AggregateRemoval)
-    tds = do_stage("lowering C code", tds, do_lower, toc_ctxt, tds);
-
-  // Removal of unused labels (optional optimization good b/c of patterns)
-  if (!compile_failure && Flags::stop_after_pass >= Flags::LabelRemoval)
-    tds = do_stage("unused label removal", tds, do_removelabs, true, tds);
-  // Translation to left-to-right evaluation order
-  if (!compile_failure && toseqc_r && Flags::stop_after_pass >= Flags::EvalOrder)
-    tds = do_stage("L-to-R evaluation order", tds, do_toseqc, toc_ctxt, tds);
-  // Clean up state common to last three passes
-  if (!compile_failure && Flags::stop_after_pass >= Flags::Toc)
-    Toc::Toc_Ctx_destroy(toc_ctxt);
-  // Removal of unused declarations (optional optimization) FIX: make flag
-  if (!compile_failure && Flags::stop_after_pass >= Flags::EvalOrder)
-    tds = do_stage("low treeshaking", tds, do_lowtreeshake, true, tds);
-  // renaming of temporaries
-  if (!compile_failure && Flags::stop_after_pass >= Flags::TempRename)
-    tds = do_stage("renaming temporaries", tds, do_temprename, true, tds);
-  // remove casts where possible
-  if (!compile_failure && Flags::stop_after_pass >= Flags::CastRemoval)
-    tds = do_stage("removing casts", tds, do_castremove, true, tds);
-
   if (!compile_failure)  // errors trump warnings
-    Warn::flush_warnings();
-  if (uncaught_exn != NULL)  // cannot use rethrow b/c file and line is wrong now
+    Warn::flush_context(st->session->diag);
+  if (st->uncaught != NULL)  // cannot use rethrow b/c file and line is wrong now
   {
-    let &$(e, fn, line) = (_ @)uncaught_exn;
+    let &$(e, fn, line) = (_ @)st->uncaught;
     fprintf(stderr, "uncaught exception: %s from %s, line %d\n", get_exn_name(e), fn, line);
     fflush(stderr);
     return;
@@ -442,17 +311,18 @@ static void process_file(string_t<`H> filename) {
   FILE *out_file;
   if (Flags::stop_after_pass <= Flags::Cpp)  // no tds to be printed
     return;
-  if (Flags::stop_after_pass <= Flags::FlowAnalysis)
-    out_file = try_file_open(output_file, "w", "output file");
-  else
-    out_file = try_file_open(output_file, "w", "output file");
+  out_file = try_file_open(output_file, "wb", "output file");
 
   if (compile_failure || !out_file)
     return;
 
-  if (!noprint_r) {
-    let env = (FILE @)out_file;
-    tds = do_stage("printing", tds, do_print, env, tds);
+  if (bound_summary_r) {
+    let env = new $(st, (FILE @)out_file);
+    Compile::stage(st, "summary", tds, do_summary, env, true);
+    file_close(out_file);
+  } else if (!noprint_r) {
+    let env = new $(st, (FILE @)out_file);
+    tds     = Compile::stage(st, "printing", tds, do_print, env, tds);
     file_close(out_file);
   }
 }
@@ -497,11 +367,9 @@ using Arg {
               "print version information and exit");
   make_option(opt3, "-o", false, " <file>", String_spec, set_output_file,
               "set the output file name to <file>");
-  make_option(opt4, "-Wlose-unique", false, "", Set_spec, &Flags::warn_lose_unique,
-              "try to warn when a unique pointer might get lost");
-  make_option(opt5, "-Woverride", false, "", Set_spec, &Flags::warn_override,
-              "warn when a local variable overrides an existing variable");
-  make_option(opt6, "-Wall", false, "", Unit_spec, Flags::set_all_warnings, "turn on all warnings");
+  make_option(opt4, "-W", true, "<name>", Flag_spec, set_warning_flag,
+              "turn the warning <name> on; no-<name> turns it off, error=<name> makes it an "
+              "error, and all and error are for every warning");
   make_option(opt7, "-stopafter-parse", false, "", Unit_spec, Flags::set_parseonly,
               "stop after parsing");
   make_option(opt8, "-stopafter-tc", false, "", Unit_spec, Flags::set_tconly,
@@ -536,14 +404,12 @@ using Arg {
               "print full information for evars (type debugging)");
   make_option(opt23, "-printalleffects", false, "", Set_spec, &print_all_effects_r,
               "print effects for functions (type debugging)");
-  make_option(opt24, "-warnboundschecks", false, "", Set_spec, &Flags::warn_bounds_checks,
-              "warn when bounds checks can't be eliminated");
-  make_option(opt25, "-warnnullchecks", false, "", Set_spec, &Flags::warn_all_null_deref,
-              "warn when any null check can't be eliminated");
-  make_option(opt26, "-warnaliascoercion", false, "", Set_spec, &Flags::warn_alias_coerce,
-              "warn when any alias coercion is inserted");
-  make_option(opt27, "-warnregioncoerce", false, "", Set_spec, &Flags::warn_region_coerce,
-              "warn when any region coercion is inserted");
+  make_option(opt24, "-warnboundschecks", false, "", Unit_spec, warn_bounds_checks,
+              "the same as -Wbounds-check");
+  make_option(opt25, "-warnnullchecks", false, "", Unit_spec, warn_null_checks,
+              "the same as -Wall-null-checks");
+  make_option(opt26, "-warnaliascoercion", false, "", Unit_spec, warn_alias_coercion,
+              "the same as -Walias-coercion");
   make_option(opt28, "-noregister", false, "", Set_spec, &Flags::no_register,
               "treat register storage class as public");
   make_option(opt29, "-detailedlocation", false, "", Clear_spec, &Position::use_gcc_style_location,
@@ -582,20 +448,28 @@ using Arg {
               "controls the maximum number of paths explored by constraint solver");
   make_option(opt46, "--max_vc_term_size", false, "", Int_spec, set_max_vc_term_size,
               "controls the maximum size of terms considered by the constraint solver");
-  make_option(opt47, "--warnassert", false, "", Set_spec, &Flags::warn_assert,
-              "warn when an assert might fail at run-time");
+  make_option(opt47, "--warnassert", false, "", Unit_spec, warn_assert,
+              "the same as -Wassert");
   make_option(opt48, "--no-lower", false, "", Set_spec, &nolower_r, "do not lower the C code");
   make_option(opt49, "--better-widen", false, "", Set_spec, &Flags::better_widen,
               "construct better loop invariants within vcgen analysis");
   make_option(opt50, "--inf", false, "", Unit_spec, set_interproc,
               "Use interprocedural type inference");
+  make_option(opt51, "--inf-summary", false, "", Unit_spec, set_bound_summary,
+              "Write the summary of the bounds for inference over several files, not C");
+  make_option(opt52, "--inf-header", false, " <file>", String_spec, add_bound_header,
+              "Infer the bounds in this header too, one of the library");
+  make_option(opt53, "--inf-solution", false, " <file>", String_spec, add_bound_solution,
+              "Take the bounds of shared declarations from this solution of a library");
+  make_option(opt54, "--inf-solve", false, "", Set_spec, &bound_solve_r,
+              "Solve the summaries on the command line, and write the solution");
 
   struct List<option_t @`H,`H> @`H global_options[] = {
-    &opt1, &opt2, &opt3, &opt4, &opt5, &opt6, &opt7, &opt8, &opt9, &opt10, &opt11, &opt12, &opt13,
+    &opt1, &opt2, &opt3, &opt4, &opt7, &opt8, &opt9, &opt10, &opt11, &opt12, &opt13,
         &opt14, &opt15, &opt16, &opt17, &opt18, &opt19, &opt20, &opt21, &opt22, &opt23, &opt24,
-        &opt25, &opt26, &opt27, &opt28, &opt29, &opt30, &opt31, &opt32, &opt33, &opt34, &opt35,
+        &opt25, &opt26, &opt28, &opt29, &opt30, &opt31, &opt32, &opt33, &opt34, &opt35,
         &opt36, &opt37, &opt38, &opt39, &opt40, &opt41, &opt42, &opt43, &opt44, &opt45, &opt46,
-        &opt47, &opt48, &opt49, &opt50,
+        &opt47, &opt48, &opt49, &opt50, &opt51, &opt52, &opt53, &opt54,
   };
 
   void print_options() { usage(global_options[0], "<program.cyc>"); }
@@ -613,9 +487,19 @@ int main(int argc, string_t<`H> ?`H argv)
   // Finally parse the other command-line arguments
   Arg::current = 0;
   Arg::parse(options, add_other, add_other_flag, optstring, argv);
+  Warn::flush_context(options_diag);
   if (cyclone_files == NULL) {
     fprintf(stderr, "missing file\n");
     exit(1);
+  }
+
+  if (bound_solve_r) {
+    let out = try_file_open(output_file, "wb", "output file");
+    if (out == NULL)
+      return 1;
+    let ok = Bounds::solve_summaries(rev(cyclone_files), (FILE @)out);
+    file_close((FILE @)out);
+    return ok ? 0 : 1;
   }
 
   // Process each .cyc file

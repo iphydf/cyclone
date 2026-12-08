@@ -17,7 +17,7 @@ void decode_file()
         putchar( symbol );
 }
 
-void main(argc, argv)
+int main(argc, argv)
 int argc;
 string_t? argv;
 {
@@ -28,4 +28,5 @@ string_t? argv;
 	init_arguments(argc,argv,3);
 
     decode_file();
+    return 0;
 }

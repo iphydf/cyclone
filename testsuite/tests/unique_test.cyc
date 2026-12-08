@@ -146,7 +146,7 @@ struct another {
   int *y;
 };
 void arr() {
-  struct another *`U?`U arr = new { for i < 5 : new another(new i, new (i+1)) };  int *`U x = NULL;
+  struct another *`U?`U arr = new { for i < 5 : new another(new (int)i, new (int)(i+1)) };  int *`U x = NULL;
   arr[0] :=: arr[1];
   struct another *`U x = NULL;
   struct another *`U y = new another(new 1, new 2);

@@ -1,0 +1,58 @@
+load("//cyclone:build_defs.bzl", "cyc_same_c_test")
+
+# Compiles stage 1 again with the stage 0 compiler built for the host. Unlike
+# the compiler that builds stage 1, it has UBSan.
+cyc_same_c_test(
+    name = "same_c_host",
+    size = "small",
+    cyclone = "//cyclone/stage0/tools/cyclone",
+    platform = "@rules_nixpkgs_core//platforms:host",
+    # The host compiler gets the link options of the target configuration,
+    # which are for Windows when the target is.
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "//cyclone/stage1/tools/bison",
+        "//cyclone/stage1/tools/buildlib",
+        "//cyclone/stage1/tools/cyclex",
+        "//cyclone/stage1/tools/cyclone",
+        "//cyclone/stage1/tools/errorgen",
+        "//cyclone/stage1/tools/stringify",
+    ],
+)
+
+# The same for 32-bit x86.
+cyc_same_c_test(
+    name = "same_c_x86_32",
+    size = "small",
+    cyclone = "//cyclone/stage0/tools/cyclone",
+    platform = "//tools/config:nix-x86_32",
+    tags = ["manual"],
+    visibility = ["//cyclone/testsuite/tests:__pkg__"],
+    deps = [
+        "//cyclone/stage1/tools/bison",
+        "//cyclone/stage1/tools/buildlib",
+        "//cyclone/stage1/tools/cyclex",
+        "//cyclone/stage1/tools/cyclone",
+        "//cyclone/stage1/tools/errorgen",
+        "//cyclone/stage1/tools/stringify",
+    ],
+)
+
+# The same for the compiler of stage 2 built for Windows, which runs with wine.
+# It's stage 2 because stage 0 is C for Linux.
+cyc_same_c_test(
+    name = "same_c_windows",
+    size = "small",
+    cyclone = "//cyclone/tools/cyclone",
+    platform = "@zig_sdk//platform:windows_amd64",
+    runner = "//tools/wine",
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [
+        "//cyclone/stage1/tools/bison",
+        "//cyclone/stage1/tools/buildlib",
+        "//cyclone/stage1/tools/cyclex",
+        "//cyclone/stage1/tools/cyclone",
+        "//cyclone/stage1/tools/errorgen",
+        "//cyclone/stage1/tools/stringify",
+    ],
+)

@@ -47,7 +47,7 @@ extern rope_t concata(rope_t ?`H);
 extern rope_t concatl(List::list_t<rope_t>);
 /** [concata(l)] returns a rope that contains the concatenation of
     the characters in the list [l] of ropes. */
-extern unsigned int length(rope_t);
+extern size_t length(rope_t);
 /** [length(r)] returns the number of characters in the rope [r], up
  to but not including the first NUL character. */
 extern int cmp(rope_t, rope_t);

@@ -1,47 +1,28 @@
 """C standard library header list."""
 
+# Headers on every platform.
 LIBC_HEADERS = [
-    "aio.h",
-    "arpa/inet.h",
     "assert.h",
     "complex.h",
-    "cpio.h",
     "ctype.h",
     "dirent.h",
-    "dlfcn.h",
     "errno.h",
     "fcntl.h",
     "fenv.h",
     "float.h",
-    "fmtmsg.h",
-    "fnmatch.h",
     "ftw.h",
-    "glob.h",
-    "grp.h",
     "inttypes.h",
     "iso646.h",
-    "langinfo.h",
     "libgen.h",
     "limits.h",
-    "link.h",
     "locale.h",
     "math.h",
-    "monetary.h",
-    "mqueue.h",
-    "net/if.h",
-    "netdb.h",
-    "netinet/in.h",
-    "netinet/tcp.h",
-    "nl_types.h",
-    "poll.h",
     "pthread.h",
-    "pwd.h",
     "sched.h",
     "search.h",
     "semaphore.h",
     "setjmp.h",
     "signal.h",
-    "spawn.h",
     "stdarg.h",
     "stdbool.h",
     "stddef.h",
@@ -50,8 +31,42 @@ LIBC_HEADERS = [
     "stdlib.h",
     "string.h",
     "strings.h",
-    "sys/dir.h",
     "sys/file.h",
+    "sys/stat.h",
+    "sys/time.h",
+    "sys/timeb.h",
+    "sys/types.h",
+    # "tgmath.h",
+    "time.h",
+    "unistd.h",
+    "utime.h",
+    "wchar.h",
+    "wctype.h",
+]
+
+# POSIX headers. Windows doesn't have these.
+POSIX_HEADERS = [
+    "aio.h",
+    "arpa/inet.h",
+    "cpio.h",
+    "dlfcn.h",
+    "fmtmsg.h",
+    "fnmatch.h",
+    "glob.h",
+    "grp.h",
+    "langinfo.h",
+    "link.h",
+    "monetary.h",
+    "mqueue.h",
+    "net/if.h",
+    "netdb.h",
+    "netinet/in.h",
+    "netinet/tcp.h",
+    "nl_types.h",
+    "poll.h",
+    "pwd.h",
+    "spawn.h",
+    "sys/dir.h",
     "sys/ioctl.h",
     "sys/ipc.h",
     "sys/mman.h",
@@ -61,26 +76,44 @@ LIBC_HEADERS = [
     "sys/sem.h",
     "sys/shm.h",
     "sys/socket.h",
-    "sys/stat.h",
     "sys/statvfs.h",
     "sys/syslog.h",
-    "sys/time.h",
-    "sys/timeb.h",
     "sys/times.h",
-    "sys/types.h",
     "sys/uio.h",
     "sys/utsname.h",
     "sys/wait.h",
     "tar.h",
     "termios.h",
-    # "tgmath.h",
-    "time.h",
     "ucontext.h",
     "ulimit.h",
-    "unistd.h",
-    "utime.h",
     "utmpx.h",
-    "wchar.h",
-    "wctype.h",
     "wordexp.h",
 ]
+
+def _libc_select(fn):
+    return select({
+        "@platforms//os:windows": fn(LIBC_HEADERS),
+        "//conditions:default": fn(sorted(LIBC_HEADERS + POSIX_HEADERS)),
+    })
+
+def _identity(hdrs):
+    return hdrs
+
+def libc_headers():
+    """Get the C library headers of the target platform."""
+    return _libc_select(_identity)
+
+def _include_cmd(hdrs):
+    return "printf '#include <%%s>\\n' %s > $@" % " ".join(hdrs)
+
+def libc_cyc(name):
+    """Generate `libc.cyc`, which includes every C library header.
+
+    Args:
+        name: The name of the rule.
+    """
+    native.genrule(
+        name = name,
+        outs = ["libc.cyc"],
+        cmd = _libc_select(_include_cmd),
+    )

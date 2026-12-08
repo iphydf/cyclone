@@ -70,7 +70,14 @@ while (0)
 #define YYERRCODE	256
 
 
-extern void yyerror(const char ?,int state,int token);
+/* The user can define `YYERROR_PARAM_ARG` for more parameters of `yyerror`
+ * and `YYERROR_ARG` for their arguments. Both start with a comma.
+ */
+#ifndef YYERROR_PARAM_ARG
+#define YYERROR_PARAM_ARG
+#define YYERROR_ARG
+#endif
+extern void yyerror(const char ?,int state,int token YYERROR_PARAM_ARG);
 
 /* The user can define YYLEX_PARAM_ARG for the prototype to yylex 
  * and YYLEX_ARG for the actual argument to yylex -- typically
@@ -223,7 +230,7 @@ yynewstate:
         // grow the stacks
         if (yystacksize >= YYMAXDEPTH)
           {
-            yyerror ("parser stack overflow", yystate, yychar);
+            yyerror ("parser stack overflow", yystate, yychar YYERROR_ARG);
             throw & Yystack_overflow_val;
           }
         yystacksize *= 2;
@@ -489,11 +496,11 @@ $ /* the action file gets copied in place of this dollarsign */
                       count++;
                     }
               }
-            yyerror (msg, yystate, yychar);
+            yyerror (msg, yystate, yychar YYERROR_ARG);
           }
         else
 #endif /* YYERROR_VERBOSE */
-        yyerror ("parse error", yystate, yychar);
+        yyerror ("parse error", yystate, yychar YYERROR_ARG);
       }
     goto yyerrlab1;
 
@@ -587,6 +594,7 @@ $ /* the action file gets copied in place of this dollarsign */
     yyvs[++yyvsp_offset] = Yystacktype (yylval);
 #endif
 
+    yystate = yyn;
     goto yynewstate;
   } /* end of region yyregion */
 }

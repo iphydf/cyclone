@@ -58,7 +58,7 @@ table_t<`a,`b> create(int sz, int(@`H cmp)(`a,`a), int(@`H hash)(`a)) {
 
 void insert(table_t<`a,`b> t, `a key, `b val) {
   bucket_t ? tab  = t->tab;
-  unsigned bucket = (t->hash)(key) % numelts(tab);
+  size_t bucket = (unsigned int)(t->hash)(key) % numelts(tab);
   let b           = (bucket_t @) & tab[bucket];
   b->cells        = rnew(t->r) Cell{key, val, b->cells};
   let i           = b->length + 1;
@@ -72,7 +72,7 @@ void insert(table_t<`a,`b> t, `a key, `b val) {
 `b lookup(table_t<`a,`b> t, `a key) {  // throws Not_found
   let tab  = t->tab;
   let cmp  = t->cmp;
-  cell_t p = tab[(t->hash)(key) % numelts(tab)].cells;
+  cell_t p = tab[(unsigned int)(t->hash)(key) % numelts(tab)].cells;
   for (; p != NULL; p = p->next) {
     if (cmp(p->key, key) == 0)
       return p->value;
@@ -80,10 +80,14 @@ void insert(table_t<`a,`b> t, `a key, `b val) {
   throw &Core::Not_found_val;
 }
 
+bool member(table_t<`a,`b> t, `a key) {
+  return lookup_opt(t, key) != NULL;
+}
+
 `b *`r lookup_opt(table_t<`a,`b,`r> t, `a key) {
   let tab = t->tab;
   let cmp = t->cmp;
-  let p   = tab[(t->hash)(key) % numelts(tab)].cells;
+  let p   = tab[(unsigned int)(t->hash)(key) % numelts(tab)].cells;
   for (; p != NULL; p = p->next) {
     if (cmp(p->key, key) == 0)
       return &p->value;
@@ -94,7 +98,7 @@ void insert(table_t<`a,`b> t, `a key, `b val) {
 // same as above but uses pointer equality
 `b *`r lookup_ptr_opt(table_t<`a,`b,`r> t, `a key) {
   let tab = t->tab;
-  let p   = tab[(t->hash)(key) % numelts(tab)].cells;
+  let p   = tab[(unsigned int)(t->hash)(key) % numelts(tab)].cells;
   for (; p != NULL; p = p->next) {
     if ((int)p->key == (int)key)
       return &p->value;
@@ -108,7 +112,7 @@ void insert(table_t<`a,`b> t, `a key, `b val) {
 // when building hash-cons tables.
 `b *`r lookup_other_opt(table_t<`a,`b,`r> t, `c key, int cmp(`c,`a), int hash(`c)) {
   let tab = t->tab;
-  let p   = tab[hash(key) % numelts(tab)].cells;
+  let p   = tab[(unsigned int)hash(key) % numelts(tab)].cells;
   for (; p != NULL; p = p->next) {
     if (cmp(key, p->key) == 0)
       return &p->value;
@@ -119,7 +123,7 @@ void insert(table_t<`a,`b> t, `a key, `b val) {
 bool try_lookup(table_t<`a,`b> t, `a key, `b @data) {
   let tab = t->tab;
   let cmp = t->cmp;
-  let p   = tab[(t->hash)(key) % numelts(tab)].cells;
+  let p   = tab[(unsigned int)(t->hash)(key) % numelts(tab)].cells;
   for (; p != NULL; p = p->next) {
     if (cmp(p->key, key) == 0) {
       *data = p->value;
@@ -134,7 +138,7 @@ void remove(table_t<`a,`b> t, `a key) {
   // does a destructive list update since this data structure is not functional
   let tab         = t->tab;
   let cmp         = t->cmp;
-  unsigned bucket = (t->hash)(key) % numelts(tab);
+  size_t bucket = (unsigned int)(t->hash)(key) % numelts(tab);
   let b           = (bucket_t @) & tab[bucket];
   let l           = b->cells;
   if (l == NULL)
@@ -156,9 +160,9 @@ void remove(table_t<`a,`b> t, `a key) {
 int hash_string(string_t s) {
   // could be made faster by explicit loop unrolling
   int ans   = 0;
-  int sz    = numelts(s);
+  size_t sz = numelts(s);
   int shift = 0;
-  for (unsigned i = 0; i < sz; ++i) {
+  for (size_t i = 0; i < sz; ++i) {
     ans = ans ^ (s[i] << shift);
     shift += 8;
     if (shift == 32)
@@ -193,7 +197,7 @@ static void insert_bucket(region_t<`r> r,
   for (; elems != NULL; elems = elems->next) {
     `a key            = elems->key;
     `b val            = elems->value;
-    unsigned int nidx = (hash)(key) % numelts(tab);
+    size_t nidx       = (unsigned int)(hash)(key) % numelts(tab);
     tab[nidx].cells   = rnew(r) Cell{key, val, tab[nidx].cells};
     tab[nidx].length++;
   }
@@ -201,15 +205,15 @@ static void insert_bucket(region_t<`r> r,
 
 void resize(table_t<`a,`b,`r> t) {
   bucket_t<`a,`b,`r> ? odata = t->tab;
-  unsigned int osize         = numelts(odata);
-  unsigned int nsize         = 2 * osize + 7;
+  size_t osize               = numelts(odata);
+  size_t nsize               = 2 * osize + 7;
   bucket_t<`a,`b,`r> ? ndata = rcalloc(t->r, nsize, sizeof(bucket_t));
-  for (unsigned int i = 0; i < osize; i++)
+  for (size_t i = 0; i < osize; i++)
     insert_bucket(t->r, ndata, t->hash, rev_cells(odata[i].cells));
   t->tab = ndata;
   // double the length allowed on the bucket lists before resizing again.
   unsigned cur_max_len = 0;
-  for (unsigned int j = 0; j < nsize; j++) {
+  for (size_t j = 0; j < nsize; j++) {
     let k = ndata[j].length;
     if (k > cur_max_len)
       cur_max_len = k;
@@ -220,28 +224,28 @@ void resize(table_t<`a,`b,`r> t) {
 // Iterating over a hashtable
 void iter(void f(`a,`b), table_t<`a,`b> t) {
   bucket_t ? odata   = t->tab;
-  unsigned int osize = numelts(odata);
-  for (unsigned int i = 0; i < osize; i++)
+  size_t osize = numelts(odata);
+  for (size_t i = 0; i < osize; i++)
     for (let iter = odata[i].cells; iter != NULL; iter = iter->next)
       f(iter->key, iter->value);
 }
 
 void iter_c(void f(`a,`b,`c), table_t<`a,`b> t, `c env) {
   bucket_t ? odata   = t->tab;
-  unsigned int osize = numelts(odata);
-  for (unsigned int i = 0; i < osize; i++)
+  size_t osize = numelts(odata);
+  for (size_t i = 0; i < osize; i++)
     for (let iter = odata[i].cells; iter != NULL; iter = iter->next)
       f(iter->key, iter->value, env);
 }
 
-unsigned int num_buckets(table_t<`a,`b> t) { return numelts(t->tab); }
+size_t num_buckets(table_t<`a,`b> t) { return numelts(t->tab); }
 
 // debugging
 void print_table_map(table_t<`a,`b> t, void prn_key(`a), void prn_val(`b)) {
   bucket_t ? odata   = t->tab;
-  unsigned int osize = numelts(odata);
-  for (unsigned int i = 0; i < osize; i++) {
-    printf("%d: ", i);
+  size_t osize = numelts(odata);
+  for (size_t i = 0; i < osize; i++) {
+    printf("%d: ", (int)i);
     for (let iter = odata[i].cells; iter != NULL; iter = iter->next) {
       printf("(");
       prn_key(iter->key);
@@ -255,7 +259,7 @@ void print_table_map(table_t<`a,`b> t, void prn_key(`a), void prn_val(`b)) {
 
 void print_hist(table_t<`a,`b> t) {
   bucket_t ? odata      = t->tab;
-  unsigned int osize    = numelts(odata);
+  size_t osize          = numelts(odata);
   unsigned int ? counts = new { for i < osize : odata[i].length };
   unsigned int sum = 0;
   for (unsigned i = 0; i < osize; ++i)

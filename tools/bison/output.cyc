@@ -477,7 +477,7 @@ output_rule_data()
           "static string_t yytname[] = {   \"%s\"",
           (string_t)tags[0]);
 
-  j = strlen ((string_t)tags[0]) + 44;
+  j = (int)strlen ((string_t)tags[0]) + 44;
   for (i = 1; i < nsyms; i++)
 		/* this used to be i<=nsyms, but that output a final "" symbol
 			almost by accident */
@@ -1360,8 +1360,8 @@ output_parser()
 {
   register int c;
 
-  unsigned int i = 0;
-  unsigned int len = numelts(cycbison_simple);
+  size_t i = 0;
+  size_t len = numelts(cycbison_simple);
 
   if (pure_parser)
     fprintf((FILE @)ftable, "#define YYPURE 1\n\n");

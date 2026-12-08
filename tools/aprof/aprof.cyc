@@ -221,7 +221,7 @@ main (int argc, string_t<`H> ?`H argv)
   if (user_colors != NULL) {
     int n  = List::length(user_colors);
     colors = new { for
-        i < n : *List::nth(user_colors, n - i - 1)
+        i < n : *List::nth(user_colors, n - (int)i - 1)
     };
   }
 

@@ -1,0 +1,23 @@
+// Name resolution (`binding.cyc`), warnings behind `-Woverride`.
+// flags: -Woverride
+void hides_parameter(int p) {
+  int p;  // expect-warning {{declaration hides parameter}}
+}
+
+void hides_local() {
+  int l;
+  { int l; }  // expect-warning {{declaration hides local variable}}
+}
+
+int global;
+enum Colour { Red };
+struct Point { int x; };
+datatype Shape { Circle(int); };
+
+void hides_globals() {
+  int global;  // expect-warning {{declaration hides global variable}}
+  int Red;  // expect-warning {{declaration hides enum tag}}
+  int Point;  // expect-warning {{declaration hides struct constructor}}
+  int Circle;  // expect-warning {{declaration hides datatype constructor}}
+  int fresh;
+}

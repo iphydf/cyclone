@@ -7,6 +7,7 @@ cyc_binary(
     visibility = [
         "//cyclone/library/compiler:__pkg__",
         "//cyclone/library/std:__pkg__",
+        "//cyclone/stage1:__pkg__",
         "//cyclone/tools/cyclone:__pkg__",
         "//cyclone/tools/errorgen:__pkg__",
     ],

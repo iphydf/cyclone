@@ -64,14 +64,17 @@ namespace Toc {
 
   // Context for the translation pass
   struct TocContext {
+    Session::session_t sess;
     list_t<decl_t> result_decls;
-    table_t<fndecl_t, table_t<stmt_t, intptr_t>> *pop_tables;
-    table_t<stmt_t, intptr_t> *fn_pop_table;
+    table_t<fndecl_t, table_t<stmt_t, int>> *pop_tables;
+    table_t<stmt_t, int> *fn_pop_table;
 
     // Global state moved from toc.cyc
     int tuple_type_counter;
     int temp_var_counter;
     int fresh_label_counter;
+    // How many labels the lowering of the C code has made.
+    unsigned lower_labels;
     
     // Internal state (opaque pointer to TocStateWrap)
     toc_state_t toc_state;
@@ -117,7 +120,8 @@ namespace Toc {
   typedef struct Env<`r> @`r env_t<`r>;
 
   // translate the declarations to C
-  list_t<decl_t> toc(toc_context_t ctxt, table_t<fndecl_t, table_t<stmt_t, intptr_t>> pop_tables, list_t<decl_t>);
+  list_t<decl_t> toc(toc_context_t ctxt, table_t<fndecl_t, table_t<stmt_t, int>> pop_tables,
+                     list_t<decl_t>);
 
   // translate a Cyclone type to a C type (functionally)
   type_t typ_to_c(toc_context_t, type_t);
@@ -136,7 +140,7 @@ namespace Toc {
     extern NewInfo(exp_t, type_t);
   };
   
-  toc_context_t Toc_Ctx_create();
+  toc_context_t Toc_Ctx_create(Session::session_t);
   void Toc_Ctx_destroy(toc_context_t);
 }  // namespace Toc
 #endif

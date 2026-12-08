@@ -1,0 +1,150 @@
+// Errors in `printf` and `scanf` format strings (`formatstr.cyc`).
+#include <stdio.h>
+
+extern datatype ScanfArg<`r::E> {
+  IntPtr_sa(int @`r);
+};
+typedef datatype ScanfArg<`r1> @`r2 sarg_t<`r1,`r2>;
+extern int scanf(const char ?, ... inject sarg_t)
+__attribute__((format(scanf,1,2)))
+    ;
+
+void printf_no_conversion() {
+  printf("%");  // expect-error {{bad format string}}
+}
+
+void printf_unknown_conversion() {
+  printf("%q");  // expect-error {{bad format string}}
+}
+
+void printf_j() {
+  printf("%jd");  // expect-error {{length modifier 'j' is not supported}}
+}
+
+void printf_t() {
+  printf("%td");  // expect-error {{length modifier 't' is not supported}}
+}
+
+void printf_d_hash() {
+  printf("%#d");  // expect-error {{flag '#' is not valid with %d}}
+}
+
+void printf_d_length() {
+  printf("%Ld");  // expect-error {{length modifier 'L' is not allowed with %d}}
+}
+
+void printf_u_hash() {
+  printf("%#u");  // expect-error {{Flag '#' not valid with %u}}
+}
+
+void printf_x_length() {
+  printf("%Lx");  // expect-error {{length modifier 'L' is not allowed with %x}}
+}
+
+void printf_f_length() {
+  printf("%hf");  // expect-error {{length modifier 'h' is not allowed with %f}}
+}
+
+void printf_c_flag() {
+  printf("%#c");  // expect-error {{flag '#' not allowed with %c}}
+}
+
+void printf_c_length() {
+  printf("%lc");  // expect-error {{length modifier 'l' not allowed with %c}}
+}
+
+void printf_c_precision() {
+  printf("%.2c");  // expect-error {{precision '.2' not allowed with %c}}
+}
+
+void printf_s_flag() {
+  printf("%0s");  // expect-error {{a flag not allowed with %s}}
+}
+
+void printf_s_length() {
+  printf("%ls");  // expect-error {{length modifiers not allowed with %s}}
+}
+
+void printf_n_flag() {
+  printf("%#n");  // expect-error {{flag '#' not allowed with %n}}
+}
+
+void printf_n_precision() {
+  printf("%.2n");  // expect-error {{precision '.2' not allowed with %n}}
+}
+
+void printf_n_length() {
+  printf("%lln");  // expect-error {{length modifier 'll' is not allowed with %n}}
+}
+
+void printf_percent_flags() {
+  printf("%-%");  // expect-error {{flags '-' not allowed with %%}}
+}
+
+void printf_percent_width() {
+  printf("%5%");  // expect-error {{width '5' not allowed with %%}}
+}
+
+void printf_percent_precision() {
+  printf("%.2%");  // expect-error {{precision '.2' not allowed with %%}}
+}
+
+void printf_percent_length() {
+  printf("%l%");  // expect-error {{length modifier 'l' not allowed with %%}}
+}
+
+void printf_error_drops_arguments() {
+  printf("%jd", 1);  // expect-error {{length modifier 'j' is not supported}} expect-error {{too many arguments}}
+}
+
+void scanf_no_conversion() {
+  scanf("%");  // expect-error {{bad format string}}
+}
+
+void scanf_unknown_conversion() {
+  scanf("%[a]");  // expect-error {{bad format string}}
+}
+
+void scanf_j() {
+  scanf("%jd");  // expect-error {{length modifier 'j' is not supported}}
+}
+
+void scanf_z() {
+  scanf("%zd");  // expect-error {{length modifier 'z' is not supported}}
+}
+
+void scanf_t() {
+  scanf("%td");  // expect-error {{length modifier 't' is not supported}}
+}
+
+void scanf_d_length() {
+  scanf("%Ld");  // expect-error {{length modifier 'L' is not allowed with %d}}
+}
+
+void scanf_u_length() {
+  scanf("%Lu");  // expect-error {{length modifier 'L' is not allowed with %u}}
+}
+
+void scanf_f_length() {
+  scanf("%hf");  // expect-error {{length modifier 'h' is not allowed with %f}}
+}
+
+void scanf_p() {
+  scanf("%p");  // expect-error {{%p is not supported}}
+}
+
+void scanf_n_length() {
+  scanf("%lln");  // expect-error {{length modifier 'll' is not allowed with %n}}
+}
+
+void scanf_percent_width() {
+  scanf("%5%");  // expect-error {{width '5' not allowed with %%}}
+}
+
+void scanf_percent_length() {
+  scanf("%l%");  // expect-error {{length modifier 'l' not allowed with %%}}
+}
+
+void scanf_suppressed_percent() {
+  scanf("%*%");  // expect-error {{Assignment suppression (*) is not allowed with %%}}
+}

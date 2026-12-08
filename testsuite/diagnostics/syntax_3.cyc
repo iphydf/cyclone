@@ -1,0 +1,2 @@
+// A parser error that ends the parse: a `struct` without its end.
+struct NoEnd { int x;  // expect-error@+1 {{missing '};' (found end-of-file instead)}}

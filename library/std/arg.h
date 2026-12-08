@@ -66,7 +66,7 @@ namespace Arg {
   extern void usage(speclist_t<`r1,`r2>, string_t);
   /** [usage(s,prog)] prints a usage string for the given speclist,
       assuming the program is named [prog]. */
-  extern int current;
+  extern size_t current;
 
 extern void parse(speclist_t<`r1,`r2> specs,
                   void anonfun(string_t<`H>),

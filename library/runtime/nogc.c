@@ -83,6 +83,7 @@ void GC_register_finalizer_no_order(GC_PTR obj, GC_finalization_proc fn, GC_PTR 
 /* This is the platform default allocator (malloc) */
 
 #include <stdlib.h>
+#include <string.h>
 
 #include "cyc_include.h"
 
@@ -158,14 +159,18 @@ void *GC_realloc(void *x, size_t n) {
 
   p--;
 
+  // Allocate the header and the extra byte too, like GC_malloc.
 #if (defined(__linux__) && defined(__KERNEL__))
-  p = realloc(p, sz, n);
+  p = realloc(p, sizeof *p + sz + 1, sizeof *p + n + 1);
 #else
-  p = realloc(p, n);
+  p = realloc(p, sizeof *p + n + 1);
 #endif
   if (!p)
     out_of_memory();
 
+  // Zero the new part: memory from GC_malloc is always zeroed.
+  if (n > sz)
+    memset((char *)(p + 1) + sz, 0, n - sz);
   p->size = n;
 
   total_bytes_allocd += n - sz;

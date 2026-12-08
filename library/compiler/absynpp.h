@@ -30,37 +30,60 @@ namespace Absynpp {
   using PP;
 
   extern struct Params {
+    // Flag controlling whether typedefs are expanded during printing
     bool expand_typedefs;
+    // Flag controlling how to print identifiers (better performance (???) than
+    // re-writing them all in Toc).
     bool qvar_to_Cids;
+    // Flag controlling whether to add the cyc prefix to the C-identifiers
     bool add_cyc_prefix;
+    // Flag controlling whether declarations have to be at the beginning of blocks
     bool decls_first;
+    // Flag controlling whether to rewrite temporary type variables
+    // makes reparsing impossible, but gives nicer error messages
     bool rewrite_temp_tvars;
+    // Flag controlling whether to print all type variables
     bool print_all_tvars;
+    // Flag controlling whether to print all kinds
     bool print_all_kinds;
+    // Flag controlling whether to print effects on functions
     bool print_all_effects;
+    // Flag controlling whether to print the Using statements
     bool print_using_stmts;
+    // Flag controlling whether to print the extern "C" {...} statements
+    // after the TC, the extern "C" are propagated to the functions,
+    // and we get a warning if we don't hide this one
     bool print_externC_stmts;
+    // Flag controlling whether to print out free tvars that can be
+    // used when instantiating evars
     bool print_full_evars;
+    // Flag controlling whether to print [NO]ZEROTERM
     bool print_zeroterm;
+    // Flag controlling whether to insert #line directives in c output
     bool generate_line_directives;
+    // Flag controlling whether to use the variable curr_namespace or not
     bool use_curr_namespace;
-    list_t<var_t> curr_namespace;
-    bool gen_clean_cyclone;
+    list_t<var_t> curr_namespace;  // keep a track of the current namespace
   };
 
   // used by cycdoc to suppress printing extern, etc.
   extern int print_for_cycdoc;  // FLAG
 
-  void set_params(struct Params @);
+  // The parameters of one printing, and where it is.
+  extern struct Printer;
+  typedef struct Printer @printer_t;
+  printer_t new_printer(struct Params @);
 
-  extern struct Params cyc_params_r, cycinf_params_r, cyci_params_r, c_params_r, tc_params_r;
+  extern struct Params cyc_params_r, cyci_params_r, c_params_r, tc_params_r;
 
-  void decllist2file(list_t<decl_t>, FILE @);
+  void decllist2file(struct Params @, list_t<decl_t>, FILE @);
 
-  doc_t decl2doc(decl_t);
+  doc_t decl2doc(printer_t, decl_t);
 
   string_t longlong2string(unsigned long long);
+  // These print for a message, with the parameters `tc_params_r`.
   string_t typ2string(type_t);   // doesn't rewrite temp tvars
+  string_t typ2string_with(struct Params @, type_t);  // with these parameters
   string_t typ2cstring(type_t);  // doesn't rewrite temp tvars
   string_t kind2string(kind_t);
   string_t attribute2string(attribute_t);
@@ -87,7 +110,7 @@ namespace Absynpp {
   string_t prim2str(primop_t);
   bool is_declaration(stmt_t);
   $(tqual_t, type_t, list_t<type_modifier_t<`r>, `r>)
-  to_tms(region_t<`r>, tqual_t, type_t);
+  to_tms(printer_t, region_t<`r>, tqual_t, type_t);
 
   // Returns true if the declaration d shadows any of the variables in
   // the list of varsinblock.  In this case, we also return a singleton

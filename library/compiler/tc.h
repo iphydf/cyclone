@@ -27,12 +27,17 @@ namespace Tc {
   using Tcenv;
 
   struct TcContext {
+    Session::session_t sess;
     bool debug;
     string_t tc_msg;
+    // How many temporary variables the statements have got.
+    int stmt_temps;
+    // How many type variables the overrides of C declarations have got.
+    int override_tvars;
   };
   typedef struct TcContext Tc_context;
   typedef struct TcContext *tc_context_t;
-  tc_context_t tc_init();
+  tc_context_t tc_init(Session::session_t);
 
   void tc(tc_context_t, tenv_t, bool, List::list_t<decl_t,`H>);
 

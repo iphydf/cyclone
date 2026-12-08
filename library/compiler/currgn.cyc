@@ -18,6 +18,7 @@
    Suite 330, Boston, MA 02111-1307, USA. */
 
 #include "currgn.h"
+#include "session.h"
 
 #include "kinds.h"
 #include "tcutil.h"
@@ -31,25 +32,16 @@ using List;
 
 namespace CurRgn;
 
-static struct Tvar *curr_tvar  = NULL;
-static type_opt_t curr_rgn_typ = NULL;
-
 string_t curr_rgn_name = "`C";
 
-tvar_t curr_rgn_tvar(void) {
-  if (curr_tvar == NULL) {
-    curr_tvar =
-        new Tvar(new curr_rgn_name, Tcutil::new_tvar_id(), Kinds::kind_to_bound(&Kinds::ek), NULL);
-    curr_rgn_typ = var_type((tvar_t)curr_tvar);
-  }
-  return (tvar_t)curr_tvar;
+tvar_t curr_rgn_tvar(Session::session_t sess) {
+  if (sess->curr_rgn == NULL)
+    sess->curr_rgn = new Tvar(new curr_rgn_name, Tcutil::new_tvar_id(sess),
+                              Kinds::kind_to_bound(&Kinds::ek), NULL);
+  return (tvar_t)sess->curr_rgn;
 }
 
-type_t curr_rgn_type(void) {
-  curr_rgn_tvar();
-  curr_rgn_typ = var_type((tvar_t)curr_tvar);
-  return (type_t)curr_rgn_typ;
-}
+type_t curr_rgn_type(Session::session_t sess) { return var_type(curr_rgn_tvar(sess)); }
 
 void subst_inst(list_t<$(tvar_t, type_t) @> inst, tvar_t tv, type_t t) {
   for (; inst != NULL; inst->tl) {
@@ -64,7 +56,8 @@ void subst_inst(list_t<$(tvar_t, type_t) @> inst, tvar_t tv, type_t t) {
 // if the argument is a function type, we return a new argument
 // descriptor that abstracts for `C.  Otherwise we return the original
 // argument.
-static $(var_opt_t, tqual_t, type_t) @argtype($(var_opt_t, tqual_t, type_t) @`H arg) {
+static $(var_opt_t, tqual_t, type_t) @argtype(Session::session_t sess,
+                                               $(var_opt_t, tqual_t, type_t) @`H arg) {
   let &$(vopt, tq, t) = arg;
   switch (t) {
     case &PointerType(PtrInfo(t1, ...)):
@@ -82,7 +75,7 @@ static $(var_opt_t, tqual_t, type_t) @argtype($(var_opt_t, tqual_t, type_t) @`H 
           // change the type of functions to be parameterized by `C, so
           // that `C is not substituted for
           let tvars2 = *tvars;
-          *tvars     = new List((tvar_t)curr_tvar, tvars2);
+          *tvars     = new List(curr_rgn_tvar(sess), tvars2);
           return new $(vopt, tq, t2);
         default:
           Warn::impos("internal compiler error: not a function type");
@@ -93,7 +86,7 @@ static $(var_opt_t, tqual_t, type_t) @argtype($(var_opt_t, tqual_t, type_t) @`H 
 }
 
 // "Instantiates" `C in the function's type with the current LIFO region
-type_t instantiate(type_t fntype, type_t currgn) {
+type_t instantiate(Session::session_t sess, type_t fntype, type_t currgn) {
   switch (fntype) {
     case &FnType(FnInfo{tvars, eff, res_tq, res_typ, *args_info, ...}):
       // Need to make sure we don't instantiate for any functions
@@ -101,10 +94,10 @@ type_t instantiate(type_t fntype, type_t currgn) {
       // assumption that they will be higher order
       let old_args_info = *args_info;
       // adds `C to bound variables in the function
-      *args_info = List::map(argtype, *args_info);
+      *args_info = List::map_c(argtype, sess, *args_info);
       // instantiate `C
-      let inst    = new List(new $((tvar_t)curr_tvar, currgn), NULL);
-      let fntype2 = Tcutil::substitute(inst, fntype);
+      let inst    = new List(new $(curr_rgn_tvar(sess), currgn), NULL);
+      let fntype2 = Tcutil::substitute(sess, inst, fntype);
       // restore the old bound variables in both types
       switch (fntype2) {
         case &FnType(FnInfo{tvars, _, _, _, *args_info2, ...}):
@@ -122,9 +115,13 @@ type_t instantiate(type_t fntype, type_t currgn) {
 }
 
 // Used as an argument to filter for type variable lists
-bool is_not_curr_rgn(tvar_t v) { return tvar_cmp(v, (tvar_t)curr_tvar) != 0; }
+bool is_not_curr_rgn(Session::session_t sess, tvar_t v) {
+  return tvar_cmp(v, curr_rgn_tvar(sess)) != 0;
+}
 // Used as an argument to exists for type variable lists
-bool is_curr_rgn(tvar_t v) { return tvar_cmp(v, (tvar_t)curr_tvar) == 0; }
+bool is_curr_rgn(Session::session_t sess, tvar_t v) {
+  return tvar_cmp(v, curr_rgn_tvar(sess)) == 0;
+}
 
 struct rgnsubenv {
   list_t<$(tvar_t, type_t) @`H, `H> inst;
@@ -132,84 +129,88 @@ struct rgnsubenv {
   bool toplevel;
 };
 
-static void rgnsubstmt(struct rgnsubenv, stmt_t);
-static void rgnsubexp(struct rgnsubenv, exp_t);
-static void rgnsubexpopt(struct rgnsubenv, exp_opt_t);
-static void rgnsubds(struct rgnsubenv, list_t<$(list_t<designator_t>, exp_t) @>);
-static void rgnsubdtdecl(Position::seg_t, struct rgnsubenv, datatypedecl_t);
-static void rgnsubaggrdecl(Position::seg_t, struct rgnsubenv, aggrdecl_t);
+static void rgnsubstmt(Session::session_t sess, struct rgnsubenv, stmt_t);
+static void rgnsubexp(Session::session_t sess, struct rgnsubenv, exp_t);
+static void rgnsubexpopt(Session::session_t sess, struct rgnsubenv, exp_opt_t);
+static void rgnsubds(Session::session_t sess, struct rgnsubenv,
+                     list_t<$(list_t<designator_t>, exp_t) @>);
+static void rgnsubdtdecl(Session::session_t sess, Position::seg_t, struct rgnsubenv,
+                         datatypedecl_t);
+static void rgnsubaggrdecl(Session::session_t sess, Position::seg_t, struct rgnsubenv, aggrdecl_t);
 
 // Checks that the given tvar is not `C.
-static void check_tvar(Position::seg_t loc, tvar_t tv) {
-  if (tvar_cmp(tv, (tvar_t)curr_tvar) == 0)
-    Warn::err2(loc, "Cannot abstract special type variable ", (tvar_t)curr_tvar);
+static void check_tvar(Session::session_t sess, Position::seg_t loc, tvar_t tv) {
+  if (tvar_cmp(tv, curr_rgn_tvar(sess)) == 0)
+    Warn::error2(sess->diag, loc, "Cannot abstract special type variable ", curr_rgn_tvar(sess));
 }
 
-static void check_tvars(Position::seg_t loc, list_t<tvar_t> tvs) {
+static void check_tvars(Session::session_t sess, Position::seg_t loc, list_t<tvar_t> tvs) {
   for (; tvs != NULL; tvs = tvs->tl)
-    check_tvar(loc, tvs->hd);
+    check_tvar(sess, loc, tvs->hd);
 }
 
-static void rgnsubtypes(Position::seg_t loc, struct rgnsubenv env, list_t<type_t> ts);
+static void rgnsubtypes(Session::session_t sess, Position::seg_t loc, struct rgnsubenv env,
+                        list_t<type_t> ts);
 
 // Checks that a type doesn't contain occurrences of curr_rgn tvar
-static void rgnsubtype(Position::seg_t loc, struct rgnsubenv env, type_t type) {
+static void rgnsubtype(Session::session_t sess, Position::seg_t loc, struct rgnsubenv env,
+                       type_t type) {
   switch (compress(type)) {
     case &VarType(v):
       if (env.toplevel)
-        check_tvar(loc, v);
+        check_tvar(sess, loc, v);
       return;
     case &TypedefType(_, ts, ...):
-      rgnsubtypes(loc, env, ts);
+      rgnsubtypes(sess, loc, env, ts);
       return;
     case &SubsetType(vd, e, ...):
-      rgnsubtype(loc, env, vd->type);
-      rgnsubexpopt(env, e);
+      rgnsubtype(sess, loc, env, vd->type);
+      rgnsubexpopt(sess, env, e);
       return;
     case &ArrayType(ArrayInfo{t1, _, e, zt, _}):
-      rgnsubtype(loc, env, t1);
-      rgnsubexpopt(env, e);
-      rgnsubtype(loc, env, zt);
+      rgnsubtype(sess, loc, env, t1);
+      rgnsubexpopt(sess, env, e);
+      rgnsubtype(sess, loc, env, zt);
       return;
     case &PointerType(PtrInfo(t1, _, PtrAtts(r, _, b, zt, _, rel, _))):
-      rgnsubtype(loc, env, t1);
-      rgnsubtype(loc, env, r);
-      rgnsubtype(loc, env, b);
-      rgnsubtype(loc, env, zt);
-      rgnsubtype(loc, env, rel);
+      rgnsubtype(sess, loc, env, t1);
+      rgnsubtype(sess, loc, env, r);
+      rgnsubtype(sess, loc, env, b);
+      rgnsubtype(sess, loc, env, zt);
+      rgnsubtype(sess, loc, env, rel);
       return;
     // Assume that function types are always OK to refer to `C.
     case &FnType(...):
       return;
     case &AnonAggrType(_, _, fs):
       for (; fs != NULL; fs = fs->tl) {
-        rgnsubtype(loc, env, fs->hd->type);
-        rgnsubexpopt(env, fs->hd->requires_clause);
+        rgnsubtype(sess, loc, env, fs->hd->type);
+        rgnsubexpopt(sess, env, fs->hd->requires_clause);
       }
       return;
     case &Cvar(_, r, ...):
       fallthru(r);
     case &Evar(_, r, _, _):
       if (r != NULL)
-        rgnsubtype(loc, env, r);
+        rgnsubtype(sess, loc, env, r);
       return;
     case &AppType(c, ts):
-      rgnsubtypes(loc, env, ts);
+      rgnsubtypes(sess, loc, env, ts);
       return;
     case &ValueofType(e):
-      rgnsubexp(env, e);
+      rgnsubexp(sess, env, e);
       return;
     case &TypeofType(e):
-      rgnsubexp(env, e);
+      rgnsubexp(sess, env, e);
       return;
     case &TypeDeclType(td, topt):
       assert(topt == NULL);
       switch (td->r) {
         case &Aggr_td(ad):
-          rgnsubaggrdecl(loc, env, ad);
+          rgnsubaggrdecl(sess, loc, env, ad);
           return;
         case &Datatype_td(dtd):
-          rgnsubdtdecl(loc, env, dtd);
+          rgnsubdtdecl(sess, loc, env, dtd);
           return;
         case &Enum_td(...):
           return;
@@ -218,14 +219,15 @@ static void rgnsubtype(Position::seg_t loc, struct rgnsubenv env, type_t type) {
   }
 }
 
-static void rgnsubtypes(Position::seg_t loc, struct rgnsubenv env, list_t<type_t> ts) {
+static void rgnsubtypes(Session::session_t sess, Position::seg_t loc, struct rgnsubenv env,
+                        list_t<type_t> ts) {
   for (; ts != NULL; ts = ts->tl)
-    rgnsubtype(loc, env, ts->hd);
+    rgnsubtype(sess, loc, env, ts->hd);
 }
 
 // substitute the type instantiation inst throughout the expression e.
 // Side-effects e, rather than creating a new expression.
-static void rgnsubexp(struct rgnsubenv env, exp_t e) {
+static void rgnsubexp(Session::session_t sess, struct rgnsubenv env, exp_t e) {
   switch (e->r) {
     case &Const_e(_):
     case &Enum_e(...):
@@ -238,15 +240,15 @@ static void rgnsubexp(struct rgnsubenv env, exp_t e) {
     case &Offsetof_e(*t, f):
       fallthru(t);
     case &Sizeoftype_e(*t):
-      rgnsubtype(e->loc, env, *t);
+      rgnsubtype(sess, e->loc, env, *t);
       if (!env.toplevel)
-        *t = Tcutil::substitute_nofun(env.inst, *t);
+        *t = Tcutil::substitute_nofun(sess, env.inst, *t);
       break;
 
     case &Conditional_e(e1, e2, e3):
-      rgnsubexp(env, e1);
-      rgnsubexp(env, e2);
-      rgnsubexp(env, e3);
+      rgnsubexp(sess, env, e1);
+      rgnsubexp(sess, env, e2);
+      rgnsubexp(sess, env, e3);
       break;
 
     case &Comprehension_e(vd, e1, e2, res):
@@ -262,8 +264,8 @@ static void rgnsubexp(struct rgnsubenv env, exp_t e) {
     case &Subscript_e(e1, e2):
       fallthru(e1, e2);
     case &SeqExp_e(e1, e2):
-      rgnsubexp(env, e1);
-      rgnsubexp(env, e2);
+      rgnsubexp(sess, env, e1);
+      rgnsubexp(sess, env, e2);
       break;
 
     case &Datatype_e(es, dtd, dtfd):
@@ -271,15 +273,15 @@ static void rgnsubexp(struct rgnsubenv env, exp_t e) {
     // FIX: deal with datatype defs?
     case &Primop_e(_, es):
       for (; es != NULL; es = es->tl)
-        rgnsubexp(env, es->hd);
+        rgnsubexp(sess, env, es->hd);
       break;
 
     case &ComprehensionNoinit_e(e1, *t, _):
       fallthru(t, e1);
     case &Cast_e(*t, e1, ...):
-      rgnsubtype(e->loc, env, *t);
+      rgnsubtype(sess, e->loc, env, *t);
       if (!env.toplevel)
-        *t = Tcutil::substitute_nofun(env.inst, *t);
+        *t = Tcutil::substitute_nofun(sess, env.inst, *t);
       fallthru(e1);
 
     case &AggrMember_e(e1, ...):
@@ -305,13 +307,13 @@ static void rgnsubexp(struct rgnsubenv env, exp_t e) {
     case &Throw_e(e1, _):
       fallthru(e1);
     case &NoInstantiate_e(e1):
-      rgnsubexp(env, e1);
+      rgnsubexp(sess, env, e1);
       break;
 
     case &Valueof_e(*t):
-      rgnsubtype(e->loc, env, *t);
+      rgnsubtype(sess, e->loc, env, *t);
       if (!env.toplevel) {
-        let new_typ = Tcutil::substitute_nofun(env.inst, *t);
+        let new_typ = Tcutil::substitute_nofun(sess, env.inst, *t);
         if (new_typ == *t)
           break;
         // reduce valueof(valueof_t(e)) to e
@@ -329,93 +331,94 @@ static void rgnsubexp(struct rgnsubenv env, exp_t e) {
       break;
     case &FnCall_e(e1, es, vararg, resv):
       while (es != NULL) {
-        rgnsubexp(env, es->hd);
+        rgnsubexp(sess, env, es->hd);
         es = es->tl;
       }
-      rgnsubexp(env, e1);
+      rgnsubexp(sess, env, e1);
       break;
     case &Instantiate_e(e1, ts):
       while (ts != NULL) {
-        rgnsubtype(e->loc, env, ts->hd);
+        rgnsubtype(sess, e->loc, env, ts->hd);
         if (!env.toplevel)
-          ts->hd = Tcutil::substitute_nofun(env.inst, ts->hd);
+          ts->hd = Tcutil::substitute_nofun(sess, env.inst, ts->hd);
         ts = ts->tl;
       }
-      rgnsubexp(env, e1);
+      rgnsubexp(sess, env, e1);
       break;
 
     case &New_e(eopt, e1, qopt):
-      rgnsubexpopt(env, eopt);
-      rgnsubexpopt(env, qopt);
-      rgnsubexp(env, e1);
+      rgnsubexpopt(sess, env, eopt);
+      rgnsubexpopt(sess, env, qopt);
+      rgnsubexp(sess, env, e1);
       break;
 
     case &CompoundLit_e(i, ds):
-      rgnsubtype(e->loc, env, (*i)[2]);
+      rgnsubtype(sess, e->loc, env, (*i)[2]);
       if (!env.toplevel)
-        (*i)[2] = Tcutil::substitute_nofun(env.inst, (*i)[2]);
-      rgnsubds(env, ds);
+        (*i)[2] = Tcutil::substitute_nofun(sess, env.inst, (*i)[2]);
+      rgnsubds(sess, env, ds);
       break;
 
     case &UnresolvedMem_e(_, ds):
-      rgnsubds(env, ds);
+      rgnsubds(sess, env, ds);
       break;
     case &Array_e(ds):
-      rgnsubds(env, ds);
+      rgnsubds(sess, env, ds);
       break;
 
     case &Aggregate_e(_, ts, ds, _):
       for (; ts != NULL; ts = ts->tl) {
-        rgnsubtype(e->loc, env, ts->hd);
+        rgnsubtype(sess, e->loc, env, ts->hd);
         if (!env.toplevel)
-          ts->hd = Tcutil::substitute_nofun(env.inst, ts->hd);
+          ts->hd = Tcutil::substitute_nofun(sess, env.inst, ts->hd);
       }
-      rgnsubds(env, ds);
+      rgnsubds(sess, env, ds);
       break;
 
     case &AnonStruct_e(*t, _, ds):
       if (*t != NULL) {
-        rgnsubtype(e->loc, env, (type_t)*t);
+        rgnsubtype(sess, e->loc, env, (type_t)*t);
         if (!env.toplevel)
-          *t = Tcutil::substitute_nofun(env.inst, (type_t)*t);
+          *t = Tcutil::substitute_nofun(sess, env.inst, (type_t)*t);
       }
-      rgnsubds(env, ds);
+      rgnsubds(sess, env, ds);
       break;
 
     case &Malloc_e(MallocInfo(_, rgnopt, aqopt, elt_t, e1, _, _)):
       assert(!env.toplevel);
-      rgnsubexpopt(env, rgnopt);
-      rgnsubexpopt(env, aqopt);
+      rgnsubexpopt(sess, env, rgnopt);
+      rgnsubexpopt(sess, env, aqopt);
       if (elt_t != NULL) {
-        rgnsubtype(e->loc, env, *elt_t);
-        *elt_t = Tcutil::substitute_nofun(env.inst, *elt_t);
+        rgnsubtype(sess, e->loc, env, *elt_t);
+        *elt_t = Tcutil::substitute_nofun(sess, env.inst, *elt_t);
       }
-      rgnsubexp(env, e1);
+      rgnsubexp(sess, env, e1);
       break;
 
     case &StmtExp_e(s):
-      rgnsubstmt(env, s);
+      rgnsubstmt(sess, env, s);
       break;
   }
   if (e->topt != NULL) {
-    rgnsubtype(e->loc, env, (type_t)e->topt);
+    rgnsubtype(sess, e->loc, env, (type_t)e->topt);
     if (!env.toplevel)
-      e->topt = Tcutil::substitute_nofun(env.inst, (type_t)e->topt);
+      e->topt = Tcutil::substitute_nofun(sess, env.inst, (type_t)e->topt);
   }
 }
 
-static void rgnsubexpopt(struct rgnsubenv env, exp_opt_t e) {
+static void rgnsubexpopt(Session::session_t sess, struct rgnsubenv env, exp_opt_t e) {
   if (e == NULL)
     return;
-  rgnsubexp(env, e);
+  rgnsubexp(sess, env, e);
 }
 
-static void rgnsubds(struct rgnsubenv env, list_t<$(list_t<designator_t>, exp_t) @> ds) {
+static void rgnsubds(Session::session_t sess, struct rgnsubenv env,
+                     list_t<$(list_t<designator_t>, exp_t) @> ds) {
   for (; ds != NULL; ds = ds->tl)
-    rgnsubexp(env, (*ds->hd)[1]);
+    rgnsubexp(sess, env, (*ds->hd)[1]);
 }
 
-static void rgnsubpat(struct rgnsubenv env, pat_t p) {
+static void rgnsubpat(Session::session_t sess, struct rgnsubenv env, pat_t p) {
   assert(!env.toplevel);
   switch (p->r) {
     case &Wild_p:
@@ -426,38 +429,38 @@ static void rgnsubpat(struct rgnsubenv env, pat_t p) {
     case &Reference_p(vd, p1):
       // FIX: is this the right thing to do here?
       if (vd->type != NULL) {
-        rgnsubtype(p->loc, env, vd->type);
-        vd->type = Tcutil::substitute_nofun(env.inst, vd->type);
+        rgnsubtype(sess, p->loc, env, vd->type);
+        vd->type = Tcutil::substitute_nofun(sess, env.inst, vd->type);
       }
-      rgnsubpat(env, p1);
+      rgnsubpat(sess, env, p1);
       return;
 
     case &AliasVar_p(tv, vd):
-      check_tvar(p->loc, tv);
+      check_tvar(sess, p->loc, tv);
       if (vd->type != NULL) {
-        rgnsubtype(p->loc, env, vd->type);
-        vd->type = Tcutil::substitute_nofun(env.inst, vd->type);
+        rgnsubtype(sess, p->loc, env, vd->type);
+        vd->type = Tcutil::substitute_nofun(sess, env.inst, vd->type);
       }
       return;
 
     case &TagInt_p(tv, vd):
       // FIX: is this the right thing to do here?
       if (vd->type != NULL) {
-        rgnsubtype(p->loc, env, vd->type);
-        vd->type = Tcutil::substitute_nofun(env.inst, vd->type);
+        rgnsubtype(sess, p->loc, env, vd->type);
+        vd->type = Tcutil::substitute_nofun(sess, env.inst, vd->type);
       }
-      check_tvar(p->loc, tv);
+      check_tvar(sess, p->loc, tv);
       return;
 
     case &Pointer_p(p1):
-      rgnsubpat(env, p1);
+      rgnsubpat(sess, env, p1);
       return;
 
     case &Aggr_p(_, _, tvs, ds, _):
       for (; tvs != NULL; tvs = tvs->tl)
-        check_tvar(p->loc, tvs->hd);
+        check_tvar(sess, p->loc, tvs->hd);
       for (; ds != NULL; ds = ds->tl)
-        rgnsubpat(env, (*ds->hd)[1]);
+        rgnsubpat(sess, env, (*ds->hd)[1]);
       return;
 
     // FIX: deal with datatype fields?
@@ -465,7 +468,7 @@ static void rgnsubpat(struct rgnsubenv env, pat_t p) {
       fallthru(ps);
     case &UnknownCall_p(_, ps, _):
       for (; ps != NULL; ps = ps->tl)
-        rgnsubpat(env, ps->hd);
+        rgnsubpat(sess, env, ps->hd);
       return;
 
     case &Null_p:
@@ -478,59 +481,61 @@ static void rgnsubpat(struct rgnsubenv env, pat_t p) {
       return;
 
     case &Exp_p(e):
-      rgnsubexp(env, e);
+      rgnsubexp(sess, env, e);
       return;
   }
 }
 
-static void rgnsubaggrdecl(Position::seg_t loc, struct rgnsubenv env, aggrdecl_t ad) {
-  check_tvars(loc, ad->tvs);
+static void rgnsubaggrdecl(Session::session_t sess, Position::seg_t loc, struct rgnsubenv env,
+                           aggrdecl_t ad) {
+  check_tvars(sess, loc, ad->tvs);
   if (ad->impl != NULL) {
-    check_tvars(loc, ad->impl->exist_vars);
+    check_tvars(sess, loc, ad->impl->exist_vars);
     let fc = ad->impl->effconstr;
     for (; fc != NULL; fc = fc->tl) {
       switch (fc->hd) {
         case &SingleConstraint(e):
-          rgnsubtype(loc, env, e);
+          rgnsubtype(sess, loc, env, e);
           break;
         case &DisjointConstraint(e1, e2):
           fallthru(e1, e2);
         case &SubsetConstraint(e1, e2):
-          rgnsubtype(loc, env, e1);
-          rgnsubtype(loc, env, e2);
+          rgnsubtype(sess, loc, env, e1);
+          rgnsubtype(sess, loc, env, e2);
           break;
       }
     }
     let fs = ad->impl->fields;
     for (; fs != NULL; fs = fs->tl) {
-      rgnsubtype(loc, env, fs->hd->type);
-      rgnsubexpopt(env, fs->hd->requires_clause);
+      rgnsubtype(sess, loc, env, fs->hd->type);
+      rgnsubexpopt(sess, env, fs->hd->requires_clause);
     }
   }
 }
 
-static void rgnsubdtdecl(Position::seg_t loc, struct rgnsubenv env, datatypedecl_t tud) {
-  check_tvars(loc, tud->tvs);
+static void rgnsubdtdecl(Session::session_t sess, Position::seg_t loc, struct rgnsubenv env,
+                         datatypedecl_t tud) {
+  check_tvars(sess, loc, tud->tvs);
   if (tud->fields != NULL)
     for (_ fs = tud->fields->v; fs != NULL; fs = fs->tl) {
       let ts = fs->hd->typs;
       while (ts != NULL) {
         let &$(_, *typ) = ts->hd;
-        rgnsubtype(loc, env, *typ);
+        rgnsubtype(sess, loc, env, *typ);
         ts = ts->tl;
       }
     }
 }
 
-static void rgnsubdecls(struct rgnsubenv, list_t<decl_t>);
-static void rgnsubdecl(struct rgnsubenv env, decl_t d) {
+static void rgnsubdecls(Session::session_t sess, struct rgnsubenv, list_t<decl_t>);
+static void rgnsubdecl(Session::session_t sess, struct rgnsubenv env, decl_t d) {
   switch (d->r) {
     case &Var_d(vd):
       let &Vardecl(_, _, _, _, *t, initializer, ...) = vd;
-      rgnsubexpopt(env, initializer);
-      rgnsubtype(d->loc, env, *t);
+      rgnsubexpopt(sess, env, initializer);
+      rgnsubtype(sess, d->loc, env, *t);
       if (!env.toplevel)
-        *t = Tcutil::substitute_nofun(env.inst, *t);
+        *t = Tcutil::substitute_nofun(sess, env.inst, *t);
       return;
 
     case &Fn_d(fd):
@@ -540,29 +545,25 @@ static void rgnsubdecl(struct rgnsubenv env, decl_t d) {
       // for during typechecking). FIX: probably need to substitute for
       // ensures clauses
       env.toplevel = false;
-      env.inst     = new List(new $((tvar_t)curr_tvar, (type_t)curr_rgn_typ), NULL);
-      rgnsubstmt(env, fd->body);
-#if 0
-      rgnsubtype (d->loc, env, fd->i.ret_type);
-      fd->i.ret_type = Tcutil::substitute_nofun (env.inst, fd->i.ret_type);
-#endif
+      env.inst     = new List(new $(curr_rgn_tvar(sess), curr_rgn_type(sess)), NULL);
+      rgnsubstmt(sess, env, fd->body);
       return;
 
     case &Typedef_d(td):
       assert(env.toplevel);
-      check_tvars(d->loc, td->tvs);
+      check_tvars(sess, d->loc, td->tvs);
       if (td->defn != NULL)
-        rgnsubtype(d->loc, env, (type_t)td->defn);
+        rgnsubtype(sess, d->loc, env, (type_t)td->defn);
       return;
 
     case &Aggr_d(ad):
       assert(env.toplevel);
-      rgnsubaggrdecl(d->loc, env, ad);
+      rgnsubaggrdecl(sess, d->loc, env, ad);
       return;
 
     case &Datatype_d(tud):
       assert(env.toplevel);
-      rgnsubdtdecl(d->loc, env, tud);
+      rgnsubdtdecl(sess, d->loc, env, tud);
       return;
 
     // FIX: probably need to deal with these decls
@@ -579,19 +580,19 @@ static void rgnsubdecl(struct rgnsubenv env, decl_t d) {
     case &Namespace_d(v, ds2):
       fallthru(ds2);
     case &Using_d(_, ds2):
-      rgnsubdecls(env, ds2);
+      rgnsubdecls(sess, env, ds2);
       return;
 
     case &Let_d(p, _, e, _):
-      rgnsubpat(env, p);
-      rgnsubexp(env, e);
+      rgnsubpat(sess, env, p);
+      rgnsubexp(sess, env, e);
       return;
 
     case &Letv_d(vds):
       assert(!env.toplevel);
       for (; vds != NULL; vds = vds->tl) {
-        rgnsubtype(d->loc, env, vds->hd->type);
-        vds->hd->type = Tcutil::substitute_nofun(env.inst, vds->hd->type);
+        rgnsubtype(sess, d->loc, env, vds->hd->type);
+        vds->hd->type = Tcutil::substitute_nofun(sess, env.inst, vds->hd->type);
       }
       return;
     case &Region_d(...):
@@ -599,7 +600,7 @@ static void rgnsubdecl(struct rgnsubenv env, decl_t d) {
   }
 }
 
-static void rgnsubstmt(struct rgnsubenv env, stmt_t s) {
+static void rgnsubstmt(Session::session_t sess, struct rgnsubenv env, stmt_t s) {
   switch (s->r) {
     case &Skip_s:
     case &Break_s:
@@ -608,54 +609,54 @@ static void rgnsubstmt(struct rgnsubenv env, stmt_t s) {
       break;
 
     case &Exp_s(e):
-      rgnsubexp(env, e);
+      rgnsubexp(sess, env, e);
       break;
     case &Seq_s(s1, s2):
-      rgnsubstmt(env, s1);
-      rgnsubstmt(env, s2);
+      rgnsubstmt(sess, env, s1);
+      rgnsubstmt(sess, env, s2);
       break;
     case &Return_s(eopt):
-      rgnsubexpopt(env, eopt);
+      rgnsubexpopt(sess, env, eopt);
       break;
 
     case &IfThenElse_s(e, s1, s2):
-      rgnsubexp(env, e);
-      rgnsubstmt(env, s1);
-      rgnsubstmt(env, s2);
+      rgnsubexp(sess, env, e);
+      rgnsubstmt(sess, env, s1);
+      rgnsubstmt(sess, env, s2);
       break;
 
     case &Do_s(s, $(e, _)):
       fallthru(e, s);
     case &While_s($(e, _), s1):
-      rgnsubexp(env, e);
-      rgnsubstmt(env, s1);
+      rgnsubexp(sess, env, e);
+      rgnsubstmt(sess, env, s1);
       break;
 
     case &For_s(e1, $(e2, guard_s), $(e3, cont_s), s1):
-      rgnsubexp(env, e1);
-      rgnsubexp(env, e2);
-      rgnsubexp(env, e3);
-      rgnsubstmt(env, s1);
+      rgnsubexp(sess, env, e1);
+      rgnsubexp(sess, env, e2);
+      rgnsubexp(sess, env, e3);
+      rgnsubstmt(sess, env, s1);
       break;
 
     case &Label_s(l, s1):
-      rgnsubstmt(env, s1);
+      rgnsubstmt(sess, env, s1);
       break;
 
     case &Fallthru_s(es, _):
       while (es != NULL) {
-        rgnsubexp(env, es->hd);
+        rgnsubexp(sess, env, es->hd);
         es = es->tl;
       }
       break;
 
     case &Switch_s(e, scs, _):
-      rgnsubexp(env, e);
+      rgnsubexp(sess, env, e);
       while (scs != NULL) {
         let &Switch_clause(p, _, eopt, s1, _) = scs->hd;
-        rgnsubpat(env, p);
-        rgnsubexpopt(env, eopt);
-        rgnsubstmt(env, s1);
+        rgnsubpat(sess, env, p);
+        rgnsubexpopt(sess, env, eopt);
+        rgnsubstmt(sess, env, s1);
         scs = scs->tl;
       }
       break;
@@ -663,9 +664,9 @@ static void rgnsubstmt(struct rgnsubenv env, stmt_t s) {
     case &TryCatch_s(s1, scs, _):
       while (scs != NULL) {
         let &Switch_clause(p, _, eopt, s1, _) = scs->hd;
-        rgnsubpat(env, p);
-        rgnsubexpopt(env, eopt);
-        rgnsubstmt(env, s1);
+        rgnsubpat(sess, env, p);
+        rgnsubexpopt(sess, env, eopt);
+        rgnsubstmt(sess, env, s1);
         scs = scs->tl;
       }
       break;
@@ -673,34 +674,34 @@ static void rgnsubstmt(struct rgnsubenv env, stmt_t s) {
     case &Decl_s(d, s1):
       switch (d->r) {
         case &Region_d(tv, vd, open_exp_opt):
-          check_tvar(d->loc, tv);
-          rgnsubexpopt(env, open_exp_opt);
+          check_tvar(sess, d->loc, tv);
+          rgnsubexpopt(sess, env, open_exp_opt);
           // Here's the interesting case.  We switch the current region to
           // be the tvar declared here, and then recur.
           // FIX: support dynamic regions
           if (open_exp_opt == NULL) {
-            subst_inst(env.inst, (tvar_t)curr_tvar, var_type(tv));
-            rgnsubstmt(env, s1);
+            subst_inst(env.inst, curr_rgn_tvar(sess), var_type(tv));
+            rgnsubstmt(sess, env, s1);
           } else
-            rgnsubstmt(env, s1);
+            rgnsubstmt(sess, env, s1);
           break;
 
         default:
-          rgnsubdecl(env, d);
-          rgnsubstmt(env, s1);
+          rgnsubdecl(sess, env, d);
+          rgnsubstmt(sess, env, s1);
           break;
       }
       break;
   }
 }
 
-static void rgnsubdecls(struct rgnsubenv env, list_t<decl_t> ds) {
+static void rgnsubdecls(Session::session_t sess, struct rgnsubenv env, list_t<decl_t> ds) {
   for (; ds != NULL; ds = ds->tl)
-    rgnsubdecl(env, ds->hd);
+    rgnsubdecl(sess, env, ds->hd);
 }
 
-void adjust_all(list_t<Absyn::decl_t, `H> tds) {
-  curr_rgn_type();  // initializes the globals if not there already
+void adjust_all(Session::session_t sess, list_t<Absyn::decl_t, `H> tds) {
+  curr_rgn_type(sess);  // initializes the globals if not there already
   struct rgnsubenv env = {NULL, false, true};
-  rgnsubdecls(env, tds);
+  rgnsubdecls(sess, env, tds);
 }

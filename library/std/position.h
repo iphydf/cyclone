@@ -19,6 +19,7 @@
 #ifndef _POSITION_H_
 #define _POSITION_H_
 // operations for tracking positions (locations) within source code
+#include "fn.h"
 #include "list.h"
 
 namespace Position {
@@ -29,14 +30,29 @@ namespace Position {
   extern string_t get_position_file();
 
   //////// Location Tracking /////////
-  // As wide as a pointer, so it can be in a List or a Dict.
-  typedef uintptr_t seg_t;
+  typedef unsigned int seg_t;
   extern seg_t loc_to_seg(unsigned int);
   extern seg_t segment_join(seg_t, seg_t);
   extern bool segment_equals(seg_t, seg_t);
   extern mstring_t string_of_loc(seg_t);
   extern mstring_t string_of_segment(seg_t);
   extern List::list_t<mstringptr_t> strings_of_segments(List::list_t<seg_t>);
+
+  // The place of a segment: the file of the last line directive before it,
+  // the line and the column.
+  struct Place {
+    string_t file;
+    unsigned int line;
+    unsigned int col;
+  };
+  // A function that finds the place of a segment. It gives `NULL` for a
+  // segment that it doesn't know.
+  typedef Fn::fn_t<seg_t, struct Place *, `H> resolver_t;
+  typedef struct Fn::Function<seg_t, struct Place *, `H> *resolver_opt_t;
+  // Set the resolver that the functions above ask, or none with `NULL`.
+  // Returns the one before. Without one, and for a segment that it doesn't
+  // know, the source file is read again.
+  extern resolver_opt_t set_resolver(resolver_opt_t);
 
   //////// Errors ////////////////////
   struct Error;

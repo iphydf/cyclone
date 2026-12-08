@@ -47,6 +47,9 @@
     return fcntl(fd, cmd, lock);
   }
 
+  #include "cyc_include.h"
+  #include <fcntl.h>
+  #include <sys/types.h>
   int open_with_mode(const char * s, int flags, mode_t m) {
     return open(s,flags,m);
   }
@@ -220,13 +223,12 @@ void *pthread_cycfun_wrap(struct __pair *arg) {
   }
   int Cyc_file_string_read(struct Cyc___cycFILE *sf,
                                  struct _fat_ptr dest,
-                                 int dest_offset, int max_count) {
+                                 size_t dest_offset, size_t max_count) {
     unsigned char *new_curr = dest.curr + dest_offset;
-    size_t sz = dest.last_plus_one - new_curr;
     FILE *fd = _sfile_to_file(sf);
     if (new_curr < dest.base || new_curr >= dest.last_plus_one)
       _throw(Cyc_Null_Exception);
-    if(dest_offset + max_count > sz) {
+    if (max_count > (size_t)(dest.last_plus_one - new_curr)) {
       fprintf(stderr,"Attempt to read off end of string.\n");
       exit(255);
     }
@@ -234,13 +236,12 @@ void *pthread_cycfun_wrap(struct __pair *arg) {
   }
   int Cyc_file_string_write(struct Cyc___cycFILE *sf,
                                   struct _fat_ptr src,
-                                  int src_offset, int max_count) {
-    size_t sz = src.last_plus_one - src.curr;
+                                  size_t src_offset, size_t max_count) {
     unsigned char *new_curr = src.curr + src_offset;
     FILE *fd = _sfile_to_file(sf);
     if (new_curr < src.base || new_curr >= src.last_plus_one)
       _throw(Cyc_Null_Exception);
-    if(src_offset + max_count > sz) {
+    if (max_count > (size_t)(src.last_plus_one - new_curr)) {
       fprintf(stderr,"Attempt to write off end of string.\n");
       exit(255);
     }

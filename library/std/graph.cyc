@@ -221,22 +221,22 @@ graph_t<`a> tkernel(graph_t<`a> g) {
    However, we allow self-loops. */
 struct nodestate<`a> {
   `a root;
-  intptr_t C;
+  int C;
   int visitindex;
 };
 struct componentstate<`a> {
-  Set::set_t<intptr_t> Succ;
+  Set::set_t<int> Succ;
   Set::set_t<`a> nodes;
 };
 struct tcstate<`a> {
   Set::set_t<`a> visited;
   int visitindex;
   Dict::dict_t<`a, struct nodestate<`a> @> ns;
-  Dict::dict_t<intptr_t, struct componentstate<`a> @> cs;
-  intptr_t Cindex;
+  Dict::dict_t<int, struct componentstate<`a> @> cs;
+  int Cindex;
   //  void (@pr)(`a);
   List::list_t<`a> nstack;
-  List::list_t<intptr_t> cstack;
+  List::list_t<int> cstack;
 };
 static void comp_tc(struct tcstate<`a> @ts, graph_t<`a> g,`a v) {
   let cmp     = g.rel;
@@ -276,7 +276,7 @@ static void comp_tc(struct tcstate<`a> @ts, graph_t<`a> g,`a v) {
     return;
   }
   let Cnew   = ts->Cindex++;
-  let csCnew = new componentstate{.Succ = Set::empty(Core::intptrcmp), .nodes = Set::empty(cmp)};
+  let csCnew = new componentstate{.Succ = Set::empty(Core::intcmp), .nodes = Set::empty(cmp)};
   ts->cs     = Dict::insert(ts->cs, Cnew, csCnew);
   switch (ts->nstack) {
     case NULL:
@@ -311,7 +311,7 @@ graph_t<`a> tc(graph_t<`a> g) {
   let ts  = new tcstate{.visited    = Set::empty(cmp),
                        .visitindex = 1,
                        .ns         = Dict::empty(cmp),
-                       .cs         = Dict::empty(Core::intptrcmp),
+                       .cs         = Dict::empty(Core::intcmp),
                        .Cindex     = 1,
                        .nstack     = NULL,
                        .cstack     = NULL};
@@ -323,7 +323,7 @@ graph_t<`a> tc(graph_t<`a> g) {
   }
 
   let result = empty(cmp);
-  for (intptr_t C = 1; C < ts->Cindex; C++) {
+  for (let C = 1; C < ts->Cindex; C++) {
     let cs      = Dict::lookup(ts->cs, C);
     let targets = Set::empty(cmp);
     let Succ    = cs->Succ;
@@ -352,9 +352,9 @@ graph_t<`a> tc(graph_t<`a> g) {
 /* This is approximately algorith digraph of the Pennello and DeRemer */
 /* paper, "Efficient Computation of LALR(1) Look-Ahead Sets"          */
 /**********************************************************************/
-static void traverse(graph_t<`a> input, graph_t<`a> @output, Dict::dict_t<`a, uintptr_t> @N,
+static void traverse(graph_t<`a> input, graph_t<`a> @output, Dict::dict_t<`a, unsigned int> @N,
                      List::list_t<`a,`H> @S,
-         `a x, uintptr_t k) {
+         `a x, unsigned int k) {
   *S = new List::List(x, *S);
   *N = Dict::insert(*N, x, k);
   for (let targets = get_targets(input, x); !Set::is_empty(targets);) {
@@ -377,7 +377,7 @@ static void traverse(graph_t<`a> input, graph_t<`a> @output, Dict::dict_t<`a, ui
     }
     for (; *S; *S = (*S)->tl) {
       let top = (*S)->hd;
-      *N      = Dict::insert(*N, top, (uintptr_t)-1);
+      *N      = Dict::insert(*N, top, (unsigned int)-1);
       *output = add_node(*output, top);
       *output = add_edges(*output, top, component);
       if (cmp(top, x) == 0) {
@@ -392,10 +392,10 @@ graph_t<`a> scc(graph_t<`a> input) {
   let edges                        = Dict::to_list(input);
   let output                       = empty(cmp);
   let S                            = NULL;
-  Dict::dict_t<`a, uintptr_t> N = Dict::empty(cmp);
+  Dict::dict_t<`a, unsigned int> N = Dict::empty(cmp);
   for (let e = edges; e; e = e->tl) {
     let &$(x, _) = e->hd;
-    N            = Dict::insert(N, x, (uintptr_t)0);
+    N            = Dict::insert(N, x, (unsigned int)0);
   }
   for (let e = edges; e; e = e->tl) {
     let &$(x, _) = e->hd;
@@ -407,8 +407,8 @@ graph_t<`a> scc(graph_t<`a> input) {
 
 /* Topological sort, based on the above SCC algorithm. */
 static void tsort0(graph_t<`a> input, List::list_t<`a,`H> @output,
-                   Dict::dict_t<`a, uintptr_t> @N, List::list_t<`a,`H> @S,
-       `a x, uintptr_t k) {
+                   Dict::dict_t<`a, unsigned int> @N, List::list_t<`a,`H> @S,
+       `a x, unsigned int k) {
   *S = new List::List(x, *S);
   *N = Dict::insert(*N, x, k);
   for (let targets = get_targets(input, x); !Set::is_empty(targets);) {
@@ -431,7 +431,7 @@ static void tsort0(graph_t<`a> input, List::list_t<`a,`H> @output,
     }
     for (; *S; *S = (*S)->tl) {
       let top = (*S)->hd;
-      *N      = Dict::insert(*N, top, (uintptr_t)-1);
+      *N      = Dict::insert(*N, top, (unsigned int)-1);
       *output = new List::List(top, *output);
       if (cmp(top, x) == 0) {
         *S = (*S)->tl;
@@ -445,10 +445,10 @@ List::list_t<`a> tsort(graph_t<`a> input) {
   let edges                        = Dict::to_list(input);
   let output                       = NULL;
   let S                            = NULL;
-  Dict::dict_t<`a, uintptr_t> N = Dict::empty(cmp);
+  Dict::dict_t<`a, unsigned int> N = Dict::empty(cmp);
   for (let e = edges; e; e = e->tl) {
     let &$(x, _) = e->hd;
-    N            = Dict::insert(N, x, (uintptr_t)0);
+    N            = Dict::insert(N, x, (unsigned int)0);
   }
   for (let e = edges; e; e = e->tl) {
     let &$(x, _) = e->hd;

@@ -30,6 +30,7 @@ namespace Kinds {
 #endif
   extern struct Kind ak;     // shareable abstract kind
   extern struct Kind bk;     // shareable boxed kind
+  extern struct Kind wk;     // word kind: boxed, and a word in memory
   extern struct Kind mk;     // shareable mem kind
   extern struct Kind ek;     // effect kind
   extern struct Kind ik;     // int kind
@@ -58,6 +59,7 @@ namespace Kinds {
 #endif
   extern struct Core::Opt<kind_t> ako;
   extern struct Core::Opt<kind_t> bko;
+  extern struct Core::Opt<kind_t> wko;
   extern struct Core::Opt<kind_t> mko;
   extern struct Core::Opt<kind_t> iko;
   extern struct Core::Opt<kind_t> eko;
@@ -85,7 +87,7 @@ namespace Kinds {
   kindbound_t kind_to_bound(kind_t);
   kindbound_t copy_kindbound(kindbound_t);
 
-  kind_t id_to_kind(string_t<`H>, seg_t);  // used in parse.cyy
+  kind_t id_to_kind(Session::session_t sess, string_t<`H>, seg_t);  // used in parse.cyy
   string_t kind2string(kind_t);
 
   kind_t tvar_kind(tvar_t, kind_t def);
@@ -106,7 +108,8 @@ namespace Kinds {
   bool constrain_kinds(kindbound_t, kindbound_t);
 
   // used only by parse.cyy
-  type_opt_t consistent_aliashint(seg_t loc, kindbound_t kb, type_opt_t aq);
+  type_opt_t consistent_aliashint(Session::session_t sess, seg_t loc, kindbound_t kb,
+                                  type_opt_t aq);
 }  // namespace Kinds
 
 #endif

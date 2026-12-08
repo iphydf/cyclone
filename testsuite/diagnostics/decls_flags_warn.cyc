@@ -1,0 +1,8 @@
+// The warning for an alias that the compiler adds around a call.
+// flags: -warnaliascoercion
+
+void aliasable(int *@aqual(ALIASABLE) `r a);
+
+void unique(int *{2}@aqual(UNIQUE) `H a) {
+  aliasable(a);  // expect-warning {{implicit alias coercion for (int *)a:int *{2U}@aqual(UNIQUE) to int *}}
+}

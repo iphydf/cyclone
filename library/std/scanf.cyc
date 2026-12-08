@@ -393,7 +393,7 @@ int *errp;
               if (flags & SHORT)
                 *va_arg_short_ptr(*ap) = (short)nread;
               else if (flags & LONG)
-                *va_arg_int_ptr(*ap) = (long)nread;
+                *va_arg_int_ptr(*ap) = (int)nread;
               else
                 *va_arg_int_ptr(*ap) = (int)nread;
               ap++;
@@ -528,7 +528,7 @@ int *errp;
                     break;
                   }
                 }
-                n = p5 - p4;
+                n = (int)(p5 - p4);
                 if (n == 0)
                   goto match_failure;
                 if (numelts(p5) == 0)
@@ -728,9 +728,9 @@ int *errp;
                 else if (flags & SHORT)
                   *va_arg_short_ptr(*ap) = (short)res;
                 else if (flags & LONG)
-                  *va_arg_int_ptr(*ap) = res;
+                  *va_arg_int_ptr(*ap) = (int)res;
                 else
-                  *va_arg_int_ptr(*ap) = res;
+                  *va_arg_int_ptr(*ap) = (int)res;
                 ap++;
                 nassigned++;
               }

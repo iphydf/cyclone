@@ -10,6 +10,7 @@ void end() {
 }
 
 
+#ifdef __linux__
 static int sigcnt = 0;
 void sig_handler(int sig) {
   switch (sigcnt) {
@@ -22,6 +23,7 @@ void sig_handler(int sig) {
   }
   sigcnt++;
 }
+#endif
 
 void sig_test() {
 #ifdef __linux__

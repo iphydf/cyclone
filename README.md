@@ -24,7 +24,6 @@ bazel test //testsuite/...
 
 *   `library/`: Contains the core compiler source code and standard libraries.
     *   `library/compiler/`: The Cyclone compiler implementation (written in Cyclone).
-    *   `library/banshee/`: Constraint solver used for flow analysis.
     *   `library/std/`: The Cyclone standard library.
 *   `testsuite/`: Comprehensive test suite for the compiler.
 *   `tools/`: various utilities.
@@ -35,7 +34,7 @@ bazel test //testsuite/...
 The Cyclone compiler follows a classic multi-pass architecture but utilizes a **mutable AST** design where passes often modify the Abstract Syntax Tree in place.
 
 1.  **Parsing**: Uses `bison` (`parse.cyy`) and a custom lexer (`lex.cyl`) to produce an AST.
-2.  **Semantic Analysis**: A modular type-checking system (`tc*.cyc`) traverses the AST, enforcing Cyclone's advanced type rules (regions, pointers, effects). It relies on the Banshee constraint solver.
+2.  **Semantic Analysis**: A modular type-checking system (`tc*.cyc`) traverses the AST, enforcing Cyclone's advanced type rules (regions, pointers, effects). Under `--inf`, it infers the bounds of pointers with its own solver (`bounds.cyc`).
 3.  **Transformation/Lowering**: Several passes transform the AST to simplify it (e.g., `remove_aggregates.cyc`, `lower.cyc`).
 4.  **Code Generation**: The `toc.cyc` pass translates the Cyclone AST into a C AST, which is then emitted as C code.
 

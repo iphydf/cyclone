@@ -1,7 +1,7 @@
 #include <cyc_include.h>
  struct Cyc_String_pa_PrintArg_struct{int tag;struct _fat_ptr f1;};
-# 75 "cyclone/library/std/cycboot.h"
-extern struct _fat_ptr Cyc_aprintf(struct _fat_ptr,struct _fat_ptr);
+# 74 "cyclone/library/std/cycboot.h"
+extern struct _fat_ptr Cyc_aprintf(struct _fat_ptr,struct _fat_ptr);struct Cyc_AP_T;
 # 7 "cyclone/library/std/ap.h"
 extern struct Cyc_AP_T*Cyc_AP_zero;
 extern struct Cyc_AP_T*Cyc_AP_one;
@@ -20,7 +20,7 @@ extern struct Cyc_AP_T*Cyc_AP_div(struct Cyc_AP_T*,struct Cyc_AP_T*);
 extern int Cyc_AP_cmp(struct Cyc_AP_T*,struct Cyc_AP_T*);
 # 34
 extern struct Cyc_AP_T*Cyc_AP_gcd(struct Cyc_AP_T*,struct Cyc_AP_T*);
-extern struct Cyc_AP_T*Cyc_AP_lcm(struct Cyc_AP_T*,struct Cyc_AP_T*);struct Cyc_APQ_T{struct Cyc_AP_T*n;struct Cyc_AP_T*d;};char Cyc_Invalid_argument[17U]="Invalid_argument";struct Cyc_Invalid_argument_exn_struct{char*tag;struct _fat_ptr f1;};
+extern struct Cyc_AP_T*Cyc_AP_lcm(struct Cyc_AP_T*,struct Cyc_AP_T*);struct Cyc_APQ_T;struct Cyc_APQ_T{struct Cyc_AP_T*n;struct Cyc_AP_T*d;};char Cyc_Invalid_argument[17U]="Invalid_argument";struct Cyc_Invalid_argument_exn_struct{char*tag;struct _fat_ptr f1;};
 # 13 "cyclone/library/std/apq.cyc"
 struct Cyc_APQ_T*Cyc_reduce(struct Cyc_APQ_T*q){struct Cyc_APQ_T*_T0;struct Cyc_AP_T*_T1;struct Cyc_AP_T*_T2;int _T3;struct Cyc_APQ_T*_T4;struct Cyc_APQ_T*_T5;struct Cyc_AP_T*_T6;struct Cyc_APQ_T*_T7;struct Cyc_APQ_T*_T8;struct Cyc_AP_T*_T9;struct Cyc_APQ_T*_TA;struct Cyc_AP_T*_TB;struct Cyc_AP_T*_TC;struct Cyc_APQ_T*_TD;struct Cyc_AP_T*_TE;int _TF;struct Cyc_APQ_T*_T10;void*_T11;struct Cyc_APQ_T*_T12;struct Cyc_APQ_T*_T13;struct Cyc_AP_T*_T14;struct Cyc_AP_T*_T15;struct Cyc_APQ_T*_T16;struct Cyc_APQ_T*_T17;struct Cyc_AP_T*_T18;struct Cyc_AP_T*_T19;struct Cyc_APQ_T*_T1A;_T0= 
 _check_null(q);_T1= _T0->d;_T2= Cyc_AP_zero;_T3= Cyc_AP_cmp(_T1,_T2);if(_T3 >= 0)goto _TL0;_T4= q;_T5= q;_T6= _T5->d;
@@ -49,21 +49,21 @@ _T4->n= n;_T5= q;
 _T5->d= d;_T6= 
 Cyc_reduce(q);return _T6;}}
 # 43
-struct Cyc_APQ_T*Cyc_APQ_fromstr(struct _fat_ptr str,int base){void*_T0;struct _fat_ptr _T1;unsigned char*_T2;const char*_T3;char _T4;struct _fat_ptr _T5;unsigned char*_T6;const char*_T7;char _T8;int _T9;struct _fat_ptr*_TA;struct Cyc_APQ_T*_TB;struct _fat_ptr _TC;unsigned char*_TD;const char*_TE;int _TF;struct _fat_ptr _T10;unsigned char*_T11;const char*_T12;char _T13;struct _fat_ptr _T14;struct _fat_ptr _T15;unsigned char*_T16;const char*_T17;int _T18;int _T19;struct Cyc_APQ_T*_T1A;struct Cyc_Invalid_argument_exn_struct*_T1B;void*_T1C;struct Cyc_APQ_T*_T1D;struct Cyc_APQ_T*_T1E;_T0= _cycalloc(sizeof(struct Cyc_APQ_T));{
+struct Cyc_APQ_T*Cyc_APQ_fromstr(struct _fat_ptr str,int base){void*_T0;struct _fat_ptr _T1;unsigned char*_T2;const char*_T3;char _T4;struct _fat_ptr _T5;unsigned char*_T6;const char*_T7;char _T8;int _T9;struct _fat_ptr*_TA;struct Cyc_APQ_T*_TB;struct _fat_ptr _TC;unsigned char*_TD;const char*_TE;int _TF;struct _fat_ptr _T10;unsigned char*_T11;const char*_T12;char _T13;struct _fat_ptr _T14;ptrdiff_t _T15;struct _fat_ptr _T16;unsigned char*_T17;const char*_T18;int _T19;int _T1A;struct Cyc_APQ_T*_T1B;struct Cyc_Invalid_argument_exn_struct*_T1C;void*_T1D;struct Cyc_APQ_T*_T1E;struct Cyc_APQ_T*_T1F;_T0= _cycalloc(sizeof(struct Cyc_APQ_T));{
 struct Cyc_APQ_T*q=(struct Cyc_APQ_T*)_T0;
 struct _fat_ptr s=str;
 _TL6: _T1= s;_T2= _check_fat_subscript(_T1,sizeof(char),0U);_T3= (const char*)_T2;_T4= *_T3;if(_T4)goto _TL9;else{goto _TL8;}_TL9: _T5= s;_T6= _T5.curr;_T7= (const char*)_T6;_T8= *_T7;_T9= (int)_T8;if(_T9!=47)goto _TL7;else{goto _TL8;}
 _TL7: _TA= & s;_fat_ptr_inplace_plus(_TA,sizeof(char),1);goto _TL6;_TL8: _TB= q;_TC= str;_TD= _untag_fat_ptr_check_bound(_TC,sizeof(char),1U);_TE= (const char*)_TD;_TF= base;
-({__typeof__(Cyc_AP_fromstr(_TE,_TF))_T1F=Cyc_AP_fromstr(_TE,_TF);_TB->n= _T1F;});_T10= s;_T11= _T10.curr;_T12= (const char*)_T11;_T13= *_T12;
-if(!_T13)goto _TLA;_T14= s;_T15= 
-_fat_ptr_plus(_T14,sizeof(char),1);_T16= _untag_fat_ptr_check_bound(_T15,sizeof(char),1U);_T17= (const char*)_T16;_T18= base;{struct Cyc_AP_T*d=Cyc_AP_fromstr(_T17,_T18);_T19= 
-Cyc_AP_cmp(d,Cyc_AP_zero);if(!_T19)goto _TLC;_T1A= q;
-_T1A->d= d;goto _TLD;
+({__typeof__(Cyc_AP_fromstr(_TE,_TF))_T20=Cyc_AP_fromstr(_TE,_TF);_TB->n= _T20;});_T10= s;_T11= _T10.curr;_T12= (const char*)_T11;_T13= *_T12;
+if(!_T13)goto _TLA;_T14= s;_T15= (ptrdiff_t)1;_T16= 
+_fat_ptr_plus(_T14,sizeof(char),_T15);_T17= _untag_fat_ptr_check_bound(_T16,sizeof(char),1U);_T18= (const char*)_T17;_T19= base;{struct Cyc_AP_T*d=Cyc_AP_fromstr(_T18,_T19);_T1A= 
+Cyc_AP_cmp(d,Cyc_AP_zero);if(!_T1A)goto _TLC;_T1B= q;
+_T1B->d= d;goto _TLD;
 # 54
-_TLC:{struct Cyc_Invalid_argument_exn_struct*_T1F=_cycalloc(sizeof(struct Cyc_Invalid_argument_exn_struct));_T1F->tag= Cyc_Invalid_argument;({__typeof__(_tag_fat("APQ_fromstr: malformed string",sizeof(char),30U))_T20=_tag_fat("APQ_fromstr: malformed string",sizeof(char),30U);_T1F->f1= _T20;});_T1B= (struct Cyc_Invalid_argument_exn_struct*)_T1F;}_T1C= (void*)_T1B;_rethrow(_T1C);_TLD:;}goto _TLB;
+_TLC:{struct Cyc_Invalid_argument_exn_struct*_T20=_cycalloc(sizeof(struct Cyc_Invalid_argument_exn_struct));_T20->tag= Cyc_Invalid_argument;({__typeof__(_tag_fat("APQ_fromstr: malformed string",sizeof(char),30U))_T21=_tag_fat("APQ_fromstr: malformed string",sizeof(char),30U);_T20->f1= _T21;});_T1C= (struct Cyc_Invalid_argument_exn_struct*)_T20;}_T1D= (void*)_T1C;_rethrow(_T1D);_TLD:;}goto _TLB;
 # 56
-_TLA: _T1D= q;_T1D->d= Cyc_AP_one;_TLB: _T1E= 
-Cyc_reduce(q);return _T1E;}}
+_TLA: _T1E= q;_T1E->d= Cyc_AP_one;_TLB: _T1F= 
+Cyc_reduce(q);return _T1F;}}
 # 60
 struct _fat_ptr Cyc_APQ_tostr(struct Cyc_APQ_T*q,int base){struct Cyc_APQ_T*_T0;struct Cyc_AP_T*_T1;struct Cyc_AP_T*_T2;int _T3;struct _fat_ptr _T4;struct Cyc_APQ_T*_T5;struct Cyc_AP_T*_T6;int _T7;void*_T8;void*_T9;unsigned _TA;struct _fat_ptr _TB;struct Cyc_String_pa_PrintArg_struct _TC;struct _fat_ptr _TD;struct Cyc_APQ_T*_TE;struct Cyc_AP_T*_TF;int _T10;void*_T11;void*_T12;unsigned _T13;struct Cyc_String_pa_PrintArg_struct _T14;struct _fat_ptr _T15;struct Cyc_APQ_T*_T16;struct Cyc_AP_T*_T17;int _T18;void*_T19;void*_T1A;unsigned _T1B;struct _fat_ptr _T1C;struct _fat_ptr _T1D;_T0= 
 _check_null(q);_T1= _T0->d;_T2= Cyc_AP_one;_T3= Cyc_AP_cmp(_T1,_T2);if(_T3!=0)goto _TLE;_T5= q;_T6= _T5->n;_T7= base;{char*_T1E=

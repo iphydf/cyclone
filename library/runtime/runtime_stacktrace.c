@@ -1,10 +1,15 @@
 #define _GNU_SOURCE
 #include <ctype.h>
-#include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
 #include "backtrace.h"
 
@@ -53,10 +58,19 @@ static void cyc_print_symbol(const char *name) {
 
 static int cyc_backtrace_full_callback(void *data, uintptr_t pc, const char *filename, int lineno,
                                        const char *function) {
+#ifdef _WIN32
+  HMODULE module;
+  if (GetModuleHandleExA(
+          GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+          (LPCSTR)pc, &module)) {
+    pc -= (uintptr_t)module;
+  }
+#else
   Dl_info info;
   if (dladdr((void *)pc, &info) != 0) {
     pc -= (uintptr_t)info.dli_fbase;
   }
+#endif
 
   const char proc_dir[] = "/proc/self/cwd/";
   if (filename != NULL && strncmp(filename, proc_dir, sizeof(proc_dir) - 1) == 0) {

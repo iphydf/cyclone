@@ -18,6 +18,7 @@
    Suite 330, Boston, MA 02111-1307, USA. */
 
 #include "cifc.h"
+#include "session.h"
 
 #include "absynpp.h"
 #include "attributes.h"
@@ -40,7 +41,6 @@ using Tcenv;
 
 namespace Cifc;
 
-static int glob_tvar_id   = 0;
 static bool opt_inst_tvar = false;
 
 static string_t get_type_kind(type_t t) {
@@ -115,22 +115,25 @@ string_t list2string(list_t<`a> l, string_t (*tostr)(`a)) {
 
 // Merges the user definition of a type and the slurped C version.  On
 // success, this mutates user_decl with the changes.
-static void fail_merge(bool warn, seg_t loc, bool is_buildlib, qvar_t n, string_t<`H> s) {
+static void fail_merge(Session::session_t sess, bool warn, seg_t loc, bool is_buildlib, qvar_t n,
+                       string_t<`H> s) {
   if (is_buildlib) {
     string_t preamble = warn ? "Warning: user-defined" : "User-defined";
     fprintf(stderr,
             "%s type for %s incompatible with "
             "system version %s\n",
-            preamble, Absynpp::qvar2string(n), s);
+            preamble, Absynpp::qvar2string(n), Warn::unmark(s));
   } else if (warn)
-    Warn::warn2(loc, "User-defined type for ", n, " incompatible with system version ", s);
+    Warn::warning2(sess->diag, Warn::WCInclude, loc, "User-defined type for ", n,
+                " incompatible with system version ", s);
   else
-    Warn::err2(loc, "User-defined type for ", n, " incompatible with system version ", s);
+    Warn::error2(sess->diag, loc, "User-defined type for ", n, " incompatible with system version ",
+                 s);
 }
 
 #define FAIL_MERGE(w, l, b, n, s) \
   do {                            \
-    fail_merge(w, l, b, n, s);    \
+    fail_merge(ctx->sess, w, l, b, n, s);  \
     if (!w)                       \
       return;                     \
   } while (0)
@@ -152,7 +155,7 @@ static type_t expand_c_type(Tc::tc_context_t ctx, seg_t loc, tenv_t te, Toc::toc
 #endif
           return (type_t)to;
         default:
-          Warn::err2(loc, "Impos");
+          Warn::error2(ctx->sess->diag, loc, "Impos");
           break;
       }
       return ctyp;
@@ -295,11 +298,11 @@ static bool c_types_ok(Tc::tc_context_t ctx, seg_t loc, tenv_t te, Toc::toc_cont
            Absynpp::typ2string (utyp_cp), Absynpp::typ2string (u_typ));
 #endif
 
-  if (!Unify::unify(c_typ, u_typ))  // if types are the same, we're ok, o.w
+  if (!Unify::unify(ctx->sess, c_typ, u_typ))  // if types are the same, we're ok, o.w
   {
     c_typ = expand_c_type(ctx, loc, te, ctxt, c_typ);  // try expanding typedefs
     u_typ = expand_c_type(ctx, loc, te, ctxt, u_typ);
-    if (!Unify::unify(c_typ, u_typ)) {
+    if (!Unify::unify(ctx->sess, c_typ, u_typ)) {
       // ow, accept if they're both boxed kinds
       // need to de-construct the types ... damn!
       if (Tcutil::is_function_type(c_typ))
@@ -388,7 +391,7 @@ void merge_sys_user_decl(Tc::tc_context_t ctx, seg_t loc, tenv_t te, Toc::toc_co
             cd->i = fi;
             break;
           default:
-            Warn::err2(0, "oops!\n");
+            Warn::error2(ctx->sess->diag, 0, "oops!\n");
         }
       }
       break;
@@ -508,10 +511,11 @@ void merge_sys_user_decl(Tc::tc_context_t ctx, seg_t loc, tenv_t te, Toc::toc_co
     default:
       if (is_buildlib)
         fprintf(stderr, "Error in .cys file: bad (or unsupported) user-defined type %s\n",
-                Absynpp::decllist2string(list(user_decl)));
-      else
-        Warn::err2(loc, "bad (or unsupported) user-defined type %s",
+                Warn::unmark(Absynpp::decllist2string(list(user_decl))));
+      else {
+        Warn::error2(ctx->sess->diag, loc, "bad (or unsupported) user-defined type ",
                    Absynpp::decllist2string(list(user_decl)));
+      }
       return;
   }
 }
@@ -631,12 +635,12 @@ static list_t<tvar_t> extract_tvars(types_t ts) {
   return res;
 }
 
-static type_t instantiate_tvar(seg_t loc, tvar_t tv) {
+static type_t instantiate_tvar(Session::session_t sess, seg_t loc, tvar_t tv) {
   switch (tv->kind) {
     case &Eq_kb(k):
       fallthru(k);
     case &Less_kb(_, k):
-      if (k->kind == BoxKind || k->kind == AnyKind)
+      if (k->kind == WordKind || k->kind == BoxKind || k->kind == AnyKind)
         return cstar_type(void_type, empty_tqual(loc));
       else if (k->kind == EffKind)
         return heap_rgn_type;  // new AppType (new HeapCon, NULL);
@@ -644,7 +648,7 @@ static type_t instantiate_tvar(seg_t loc, tvar_t tv) {
     case &Unknown_kb(_):
       return cstar_type(void_type, empty_tqual(loc));
   }
-  Warn::err2(loc, "Unable to instantiate tvar ", Absynpp::tvar2string(tv));
+  Warn::error2(sess->diag, loc, "Unable to instantiate tvar ", Absynpp::tvar2string(tv));
   return void_type;
 }
 
@@ -656,7 +660,8 @@ static type_t instantiate_tvar(seg_t loc, tvar_t tv) {
 // that controls whether a tvar is introduced, or if the free var is instantiated
 // to void* returns: first elt is the added tvars, snd is the removed tvars if
 // any; null implies no-action taken
-static $(list_t<tvar_t>, list_t<tvar_t>) * update_tvars(tenv_t te, list_t<decl_t> tv_ovrs, type_t t,
+static $(list_t<tvar_t>, list_t<tvar_t>) * update_tvars(Tc::tc_context_t ctx, tenv_t te,
+                                                        list_t<decl_t> tv_ovrs, type_t t,
                                                         decl_t enclosing_decl, bool instantiate) {
 #if 0
   fprintf (stderr, "!!!!update_tvars for %s -- (%s)\n", Absynpp::typ2string (t), Absynpp::get_type_kind (t));
@@ -703,11 +708,11 @@ static $(list_t<tvar_t>, list_t<tvar_t>) * update_tvars(tenv_t te, list_t<decl_t
                         if (instantiate || opt_inst_tvar)
                           // since "foo<`a> f;" is illegal generarate
                           // "foo<void*> f;" instead
-                          *ts = new List(instantiate_tvar(enclosing_decl->loc, tv), *ts);
+                          *ts = new List(instantiate_tvar(ctx->sess, enclosing_decl->loc, tv), *ts);
                         else  // normal case -- add a new tvar
                         {
                           let tvcpy   = new *tv;
-                          let tvn     = new ((string_t)aprintf("`ovr_%d", ++glob_tvar_id));
+                          let tvn     = new ((string_t)aprintf("`ovr_%d", ++ctx->override_tvars));
                           tvcpy->name = tvn;
                           added_tvars = new List(tvcpy, added_tvars);
                           *ts         = new List(new VarType(tvcpy), *ts);
@@ -733,18 +738,18 @@ static $(list_t<tvar_t>, list_t<tvar_t>) * update_tvars(tenv_t te, list_t<decl_t
       }
       return NULL;
     case &PointerType(*pi):
-      return update_tvars(te, tv_ovrs, pi->elt_type, enclosing_decl, instantiate);
+      return update_tvars(ctx, te, tv_ovrs, pi->elt_type, enclosing_decl, instantiate);
     case &FnType(fi):  // this case is only possible in function pointer cases
                        // ... no need to add tvars at this level
       let added_tvars   = NULL;
       let removed_tvars = NULL;  // ignore return type ... bound variable; no reasonable binding
                                  // strategy-- use manual override in that case
       if (opt_inst_tvar)
-        update_tvars(te, tv_ovrs, fi.ret_type, enclosing_decl, instantiate);
+        update_tvars(ctx, te, tv_ovrs, fi.ret_type, enclosing_decl, instantiate);
       let argit = fi.args;
       while (argit) {
         let &$(_, _, at) = argit->hd;
-        let ar_tup       = update_tvars(te, tv_ovrs, at, enclosing_decl, instantiate);
+        let ar_tup       = update_tvars(ctx, te, tv_ovrs, at, enclosing_decl, instantiate);
         if (ar_tup) {
           if ((*ar_tup)[0])
             added_tvars = List::append((*ar_tup)[0], added_tvars);
@@ -757,16 +762,16 @@ static $(list_t<tvar_t>, list_t<tvar_t>) * update_tvars(tenv_t te, list_t<decl_t
         return new $(added_tvars, removed_tvars);
       return NULL;
     case &ArrayType(*ai):
-      return update_tvars(te, tv_ovrs, ai->elt_type, enclosing_decl, instantiate);
+      return update_tvars(ctx, te, tv_ovrs, ai->elt_type, enclosing_decl, instantiate);
     default:
       return NULL;
   }
   return NULL;
 }
 
-static bool update_fninfo_usage(seg_t loc, tenv_t te, list_t<decl_t> tv_ovrs, fn_info_t *fi,
-                                decl_t enclosing_decl) {
-  let ad = update_tvars(te, tv_ovrs, fi->ret_type, enclosing_decl, false);
+static bool update_fninfo_usage(Tc::tc_context_t ctx, seg_t loc, tenv_t te, list_t<decl_t> tv_ovrs,
+                                fn_info_t *fi, decl_t enclosing_decl) {
+  let ad = update_tvars(ctx, te, tv_ovrs, fi->ret_type, enclosing_decl, false);
   // how to bind the dependent tvar in the return type?  -- Revisit
   let argit = fi->args;
 
@@ -775,7 +780,7 @@ static bool update_fninfo_usage(seg_t loc, tenv_t te, list_t<decl_t> tv_ovrs, fn
   bool change                  = false;
   while (argit) {
     let &$(_, _, *at) = argit->hd;
-    let ad            = update_tvars(te, tv_ovrs, *at, enclosing_decl, false);
+    let ad            = update_tvars(ctx, te, tv_ovrs, *at, enclosing_decl, false);
     if (ad) {
       added_tvars   = append((*ad)[0], added_tvars);
       removed_tvars = append((*ad)[1], removed_tvars);
@@ -789,7 +794,8 @@ static bool update_fninfo_usage(seg_t loc, tenv_t te, list_t<decl_t> tv_ovrs, fn
       fi->tvars = List::delete (fi->tvars, rtv);
     } catch {
       case &Core::Not_found:
-        Warn::warn(loc, "Removed tvar %s not found", Absynpp::tvar2string(rtv));
+        Warn::warning(ctx->sess->diag, Warn::WCInclude, loc, "Removed tvar %s not found",
+                      Absynpp::tvar2string(rtv));
         break;
     }
     removed_tvars = removed_tvars->tl;
@@ -896,18 +902,19 @@ static void deconstruct_type(type_t t) {
   }
 }
 
-static $(list_t<tvar_t>, list_t<tvar_t>) *
-    add_tvars_to_type(tenv_t te, decl_t encloser, type_t t, list_t<decl_t> tv_ovrs) {
+static $(list_t<tvar_t>, list_t<tvar_t>) * add_tvars_to_type(Tc::tc_context_t ctx, tenv_t te,
+                                                             decl_t encloser, type_t t,
+                                                             list_t<decl_t> tv_ovrs) {
   switch (t) {
     case &AppType(tc, ts):
-      return update_tvars(te, tv_ovrs, t, encloser, false);
+      return update_tvars(ctx, te, tv_ovrs, t, encloser, false);
     case &PointerType(*pi):
-      return add_tvars_to_type(te, encloser, pi->elt_type, tv_ovrs);
+      return add_tvars_to_type(ctx, te, encloser, pi->elt_type, tv_ovrs);
     case &ArrayType(...):
       break;
     case &FnType(*fi):
       list_t<tvar_t> old_tvars = List::copy(fi->tvars);
-      let changed              = update_fninfo_usage(encloser->loc, te, tv_ovrs, fi, encloser);
+      let changed              = update_fninfo_usage(ctx, encloser->loc, te, tv_ovrs, fi, encloser);
       if (changed)
         return new $(fi->tvars, old_tvars);
       break;
@@ -934,14 +941,15 @@ static $(list_t<tvar_t>, list_t<tvar_t>) *
   return NULL;
 }
 
-static bool update_typedef_decl(tenv_t te, decl_t encloser, list_t<decl_t, `H> tv_ovrs) {
+static bool update_typedef_decl(Tc::tc_context_t ctx, tenv_t te, decl_t encloser,
+                                list_t<decl_t, `H> tv_ovrs) {
   let opt_inst_tvar_sav = opt_inst_tvar;
 
   opt_inst_tvar = false;
   bool changed  = false;
   switch (encloser->r) {
     case &Typedef_d(td_decl):
-      let new_old_tvars = add_tvars_to_type(te, encloser, (type_t)td_decl->defn, tv_ovrs);
+      let new_old_tvars = add_tvars_to_type(ctx, te, encloser, (type_t)td_decl->defn, tv_ovrs);
       switch (new_old_tvars) {
         case &$(nt, ot):
           while (ot) {
@@ -967,8 +975,8 @@ static bool update_typedef_decl(tenv_t te, decl_t encloser, list_t<decl_t, `H> t
 // for instance void func(struct foo *a) ----> void func<`ovr_1>(struct
 // foo<`ovr_1> *a) if the option cifc-inst-tvar is set, then we don't add tvars,
 // instead instantiating with void*
-static list_t<decl_t, `H> update_usages(seg_t loc, tenv_t te, list_t<decl_t, `H> in_tv_ovrs,
-                                        list_t<decl_t> dsmm) {
+static list_t<decl_t, `H> update_usages(Tc::tc_context_t ctx, seg_t loc, tenv_t te,
+                                        list_t<decl_t, `H> in_tv_ovrs, list_t<decl_t> dsmm) {
   unsigned niter = 0;
 
   list_t<decl_t> abs_decls     = NULL;
@@ -993,7 +1001,7 @@ static list_t<decl_t, `H> update_usages(seg_t loc, tenv_t te, list_t<decl_t, `H>
         case &Var_d(vd):
           switch (vd->type) {
             case &FnType(*fi):
-              changed = update_fninfo_usage(loc, te, tv_ovrs, fi, d);
+              changed = update_fninfo_usage(ctx, loc, te, tv_ovrs, fi, d);
 #if 0
                   if (changed)
                     dsm = remove_cur (dsm, ds, prev);
@@ -1005,19 +1013,19 @@ static list_t<decl_t, `H> update_usages(seg_t loc, tenv_t te, list_t<decl_t, `H>
 #endif
               break;
             case &AppType(tc, ts):
-              changed = (update_tvars(te, tv_ovrs, vd->type, d, true) != NULL);
+              changed = (update_tvars(ctx, te, tv_ovrs, vd->type, d, true) != NULL);
               break;
             case &PointerType(PtrInfo(et, _, _)):
               fallthru(et);
             case &ArrayType(ArrayInfo(et, _, _, _, _)):
-              changed = (update_tvars(te, tv_ovrs, et, d, true) != NULL);
+              changed = (update_tvars(ctx, te, tv_ovrs, et, d, true) != NULL);
               break;
             default:
               break;
           }
           break;
         case &Fn_d(fd):
-          changed = update_fninfo_usage(loc, te, tv_ovrs, &fd->i, d);
+          changed = update_fninfo_usage(ctx, loc, te, tv_ovrs, &fd->i, d);
 #if 0
               if (changed)
                 dsm = remove_cur (dsm, ds, prev);
@@ -1031,7 +1039,7 @@ static list_t<decl_t, `H> update_usages(seg_t loc, tenv_t te, list_t<decl_t, `H>
             list_t<tvar_t> removed_tvars = NULL;
             while (fit) {
               let fld   = fit->hd;
-              let tvtup = update_tvars(te, tv_ovrs, fld->type, d, false);
+              let tvtup = update_tvars(ctx, te, tv_ovrs, fld->type, d, false);
               if (tvtup) {
                 changed = true;
                 let ad  = (*tvtup)[0];
@@ -1049,7 +1057,8 @@ static list_t<decl_t, `H> update_usages(seg_t loc, tenv_t te, list_t<decl_t, `H>
                 ad->tvs = List::delete (ad->tvs, rtv);
               } catch {
                 case &Core::Not_found:
-                  Warn::warn(loc, "Removed tvar %s not found", Absynpp::tvar2string(rtv));
+                  Warn::warning(ctx->sess->diag, Warn::WCInclude, loc, "Removed tvar %s not found",
+                             Absynpp::tvar2string(rtv));
                   break;
               }
               removed_tvars = removed_tvars->tl;
@@ -1080,7 +1089,7 @@ static list_t<decl_t, `H> update_usages(seg_t loc, tenv_t te, list_t<decl_t, `H>
                   while (tvs) {
                     let tv      = tvs->hd;
                     let tvcpy   = new *tv;
-                    let tvn     = new ((string_t)aprintf("`ovr_%d", ++glob_tvar_id));
+                    let tvn     = new ((string_t)aprintf("`ovr_%d", ++ctx->override_tvars));
                     tvcpy->name = tvn;
                     ad->tvs     = new List(tvcpy, ad->tvs);
                     tvs         = tvs->tl;
@@ -1109,7 +1118,7 @@ static list_t<decl_t, `H> update_usages(seg_t loc, tenv_t te, list_t<decl_t, `H>
               fprintf (stderr, "\n");
               deconstruct_type (td->defn);
 #endif
-          changed = update_typedef_decl(te, d, tv_ovrs);
+          changed = update_typedef_decl(ctx, te, d, tv_ovrs);
           break;
         default:  // ds are extern C include decls ... the other cases are impos
                   // or cannot contain tvars
@@ -1124,11 +1133,10 @@ static list_t<decl_t, `H> update_usages(seg_t loc, tenv_t te, list_t<decl_t, `H>
   } while (some_change && ++niter < 10);
 
   if (niter >= 10) {
-    fprintf(stderr,
-            "Suspected mutually recursive structs involving the following "
-            "decls\n %s",
-            Absynpp::decllist2string(changed_decls));
-    Warn::err2(loc, "Suspected mutually recursive structs -- abandoning cifc");
+    Warn::error2(ctx->sess->diag, loc, "Suspected mutually recursive structs -- abandoning cifc");
+    Warn::note(ctx->sess->diag, aprintf("Suspected mutually recursive structs involving the "
+                                        "following decls\n %s\n",
+                                        Absynpp::decllist2string(changed_decls)));
   }
 
   return abs_decls;
@@ -1219,11 +1227,12 @@ void user_overrides(Tc::tc_context_t ctx, Toc::toc_context_t ctxt, seg_t loc, te
     let ud = x->hd;
     let un = decl_name(ud);
     if (!un)
-      Warn::warn(ud->loc, "Overriding decl without a name\n");
+      Warn::warning(ctx->sess->diag, Warn::WCInclude, ud->loc, "Overriding decl without a name\n");
     else {
       let d = lookup_concrete_decl(*ds, un);
       if (!d)
-        Warn::warn(ud->loc, "%s is overridden but not defined", *un);
+        Warn::warning(ctx->sess->diag, Warn::WCInclude, ud->loc, "%s is overridden but not defined",
+                      *un);
       else {
         overriden_decls = new List(d, overriden_decls);
         let pre_tvars_d = contains_type_vars(d);
@@ -1240,7 +1249,8 @@ void user_overrides(Tc::tc_context_t ctx, Toc::toc_context_t ctxt, seg_t loc, te
     }
   }
   let unoverriden_decls = List::filter_c(decl_not_present, overriden_decls, *ds);
-  abs_decls = List::append(abs_decls, update_usages(loc, te, type_overrides, unoverriden_decls));
+  abs_decls =
+      List::append(abs_decls, update_usages(ctx, loc, te, type_overrides, unoverriden_decls));
   if (abs_decls)
     *ds = List::append(abs_decls, *ds);
 

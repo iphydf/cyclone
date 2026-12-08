@@ -27,15 +27,15 @@ namespace CurRgn {
   using List;
 
   extern string_t curr_rgn_name;
-  tvar_t curr_rgn_tvar(void);  // `C
-  type_t curr_rgn_type(void);  // `C
+  tvar_t curr_rgn_tvar(Session::session_t sess);  // `C
+  type_t curr_rgn_type(Session::session_t sess);  // `C
 
-  type_t instantiate(type_t fntype, type_t currgn);
+  type_t instantiate(Session::session_t sess, type_t fntype, type_t currgn);
 
-  bool is_curr_rgn(tvar_t v);
-  bool is_not_curr_rgn(tvar_t v);
+  bool is_curr_rgn(Session::session_t sess, tvar_t v);
+  bool is_not_curr_rgn(Session::session_t sess, tvar_t v);
 
-  void adjust_all(list_t<decl_t,`H> tds);
+  void adjust_all(Session::session_t sess, list_t<decl_t,`H> tds);
 }  // namespace CurRgn
 
 #endif

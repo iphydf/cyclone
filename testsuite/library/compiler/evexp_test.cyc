@@ -1,0 +1,31 @@
+#include "cyclone/testsuite/cyctest.h"
+#include "cyclone/library/compiler/absyn.h"
+#include "cyclone/library/compiler/evexp.h"
+
+using Absyn;
+
+CT_SUITE_BEGIN(Evexp)
+
+void begin() {}
+void end() {}
+
+  // `S{.x = v}`
+  exp_t struct_exp(unsigned int v) {
+    designator_t x = new FieldName(new "x");
+    let field = new $(new List::List(x, NULL), uint_exp(v, 0));
+    let r = new Aggregate_e(new $(Loc_n(), new "S"), NULL, new List::List(field, NULL), NULL);
+    return new_exp(r, 0);
+  }
+
+  void test_exp_cmp_aggregate() {
+    CT_ASSERT(Evexp::exp_cmp(struct_exp(1), struct_exp(1)) == 0);
+    CT_ASSERT(Evexp::exp_cmp(struct_exp(1), struct_exp(2)) != 0);
+  }
+
+CT_SUITE_INIT
+  CT_ADD_TEST(test_exp_cmp_aggregate)
+CT_SUITE_END
+
+CT_MAIN_BEGIN(print_level)
+  CT_SUITE_REGISTER(Evexp);
+CT_MAIN_END(print_level)

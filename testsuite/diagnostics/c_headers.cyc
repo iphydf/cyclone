@@ -1,0 +1,22 @@
+// C declarations written the way system headers write them, which buildlib
+// reads with the parser of the compiler.
+
+// More than one attribute after a `*` (mingw's dirent.h).
+char *__attribute__((__cdecl__)) __attribute__((__nothrow__)) pointer_atts(const char *);
+
+// An attribute in an abstract function pointer declarator (mingw's atexit).
+int abstract_declarator_atts(void (__attribute__((__cdecl__)) *)(void));
+
+// GCC function attributes.
+int returns_twice_att(void) __attribute__((__returns_twice__));
+void nodebug_att(void) __attribute__((__nodebug__));
+char *warning_att(char *) __attribute__((__warning__("Using this is unsafe")));
+unsigned strftime_att(char *, unsigned, const char *, const int *)
+    __attribute__((__format__(strftime, 3, 0)));
+
+// A typedef again with the same type, which C11 allows. Both corecrt.h of mingw
+// and stddef.h of clang have them.
+typedef long long typedef_again;
+typedef long long typedef_again;
+typedef unsigned short typedef_again_unsigned;
+typedef unsigned short typedef_again_unsigned;

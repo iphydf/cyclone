@@ -1,0 +1,6 @@
+// A warning that `-Wno-` turns off.
+// flags: -Wno-null-check
+
+int @`r not_null(int *`r p) {
+  return p;
+}

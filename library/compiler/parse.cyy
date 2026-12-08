@@ -23,21 +23,24 @@ is adapted from the proposed C9X standard, but the productions are
 arranged as in Kernighan and Ritchie's "The C Programming
 Language (ANSI C)", Second Edition, pages 234-239.
 
-The grammar has 19 shift-reduce conflicts, and 4 reduce-reduce conflicts:
+The grammar has 41 shift-reduce conflicts, and 4 reduce-reduce conflicts:
 
 There is 1 shift-reduce conflict due to the "dangling else"
 problem, resolved with %prec.
 
-There are 10 shift-reduce conflicts due to ambiguities in attribute parsing.
+There are 16 shift-reduce conflicts due to ambiguities in attribute parsing.
 
 There is 1 shift-reduce conflict due to the treatment of && in patterns.
-h
-There are 6 shift-reduce conflicts and 4 reduce-reduce conflicts
+
+There are 17 shift-reduce conflicts and 4 reduce-reduce conflicts
 due to specifier-qualifier-lists and the desire to allow
 typedef names to be redeclared as identifiers.
 
-There are 2 shift-reduce conflicts having to do with
+There are 5 shift-reduce conflicts having to do with
 @requires and @ensures clauses on function prototypes.
+
+There is 1 shift-reduce conflict for `<` after a name in a pattern, and 1 for
+`+` after a type variable in an effect.
 */
 
 %{
@@ -49,7 +52,7 @@ using Parse;
 
 // ANSI C (or GCC) keywords
 %token AUTO REGISTER STATIC EXTERN TYPEDEF VOID CHAR SHORT INT LONG FLOAT
-%token INT128_T UINT128_T FLOAT128 DOUBLE SIGNED UNSIGNED CONST VOLATILE RESTRICT
+%token INT128_T UINT128_T BOOL_T FLOAT128 DOUBLE SIGNED UNSIGNED CONST VOLATILE RESTRICT
 %token STRUCT UNION CASE DEFAULT INLINE ALIGNOF SIZEOF OFFSETOF
 %token IF ELSE SWITCH WHILE DO FOR GOTO CONTINUE BREAK RETURN ENUM TYPEOF
 %token BUILTIN_VA_LIST EXTENSION COMPLEX NORETURN
@@ -58,7 +61,7 @@ using Parse;
 %token NEW QNEW ABSTRACT FALLTHRU USING NAMESPACE NOINFERENCE DATATYPE
 %token MALLOC RMALLOC RVMALLOC RMALLOC_INLINE QMALLOC CALLOC QCALLOC RCALLOC SWAP
 %token ASSERT
-%token REGION_T TAG_T INTPTR_T UINTPTR_T REGION RNEW REGIONS
+%token REGION_T TAG_T INTPTR_T UINTPTR_T SIZE_T PTRDIFF_T REGION RNEW REGIONS
 %token PORTON PORTOFF PRAGMA TEMPESTON TEMPESTOFF
 %token AQ_ALIASABLE  AQ_REFCNT AQ_RESTRICTED AQ_UNIQUE AQUAL_T
 %token NUMELTS TAGOF VALUEOF VALUEOF_T TAGCHECK NUMELTS_QUAL THIN_QUAL
@@ -136,7 +139,7 @@ using Parse;
 %type<list_t<decl_t, `H>> declaration declaration_list
 %type<list_t<decl_t, `H>> translation_unit external_declaration
 %type<list_t<decl_t, `H>> override_opt
-%type<decl_spec_t> declaration_specifiers
+%type<decl_spec_t> declaration_specifiers notypedef_declaration_specifiers
 %type<$(declarator_t<`yy>, exp_opt_t, exp_opt_t)> init_declarator
 %type<declarator_list_t<`yy>> init_declarator_list_rev
 %type<storage_class_t> storage_class_specifier
@@ -194,33 +197,22 @@ using Parse;
 %type<$(string_t<`H>, exp_t) @`H> asm_io_elt
 %type<exp_maker_fun_t> relational_op equality_op
 %type<primop_t> additive_op multiplicative_op
-%type<enum ConstraintOps> c_op
-%type<list_t<$(type_t, list_t<BansheeIf::constraint_t, `H>) @`H, `H>> all_constraints
-%type<$(type_t, list_t<BansheeIf::constraint_t, `H>) @`H> all_constraint
-%type<list_t<BansheeIf::constraint_t, `H>> constraint_list constraint_list_opt
-%type<BansheeIf::constraint_t> constraint
-%type<type_t> tvar_or_string
-%type<int> prog_or_constraints
+%type<int> prog
 
 %nonassoc IF
 %nonassoc ELSE
 
-%expect 24
+%expect 41
 %expect_rr 4
 
-%start prog_or_constraints
+%start prog
 %%
 
-prog_or_constraints
+prog
 	: translation_unit
 		{
 		  $$ = $!1;
-		  parse_result = $1;
-		}
-	| all_constraints
-		{
-		  $$ = ^$(1);
-		  constraint_graph = $1;
+		  pstate->result = $1;
 		}
 
 
@@ -234,7 +226,7 @@ translation_unit
 	| using_action ';' translation_unit
 		{
 		  $$ = ^$(new List (new Decl (new Using_d ($1, $3), LOC (@1, @3)), NULL));
-		  Lex::leave_using ();
+		  Lex::leave_using (pstate->lex);
 		}
 	| using_action '{' translation_unit unusing_action translation_unit
 		{
@@ -244,7 +236,7 @@ translation_unit
 	| namespace_action ';' translation_unit
 		{
 		  $$ = ^$(new List (new Decl (new Namespace_d (new $1, $3), LOC (@1, @3)), NULL));
-		  Lex::leave_namespace ();
+		  Lex::leave_namespace (pstate->lex);
 		}
 	| namespace_action '{' translation_unit unnamespace_action translation_unit
 		{
@@ -261,14 +253,15 @@ translation_unit
 		  let &$(exs, wc) = $6;
 		  let hides = $7;
 		  if (exs != NULL && hides != NULL)
-		    Warn::err (LOC (@1, @2), "hide list can only be used with export { * }, or no export block");
+		    Warn::error (pstate->sess->diag, LOC (@1, @2),
+				 "hide list can only be used with export { * }, or no export block");
 		  if (hides && !wc)
 		    wc = SLOC (@7);
 		  if (!is_c_include)
 		    {
 		      if (exs != NULL || cycdecls != NULL)
 			{
-			  Warn::err (LOC (@1, @2), "expecting \"C include\"");
+			  Warn::error (pstate->sess->diag, LOC (@1, @2), "expecting \"C include\"");
 			  $$ = ^$(new List (new Decl (new ExternCinclude_d ($3, cycdecls, exs, new $(wc, hides)), LOC (@1, @6)), $8));
 			}
 		      else
@@ -302,27 +295,27 @@ translation_unit
 tempest_on_action
 	: TEMPESTON
 		{
-		  parsing_tempest = true;
+		  pstate->parsing_tempest = true;
 		}
 
 tempest_off_action
 	: TEMPESTOFF
 		{
-		  parsing_tempest = false;
+		  pstate->parsing_tempest = false;
 		}
 
 
 extern_c_action
 	: EXTERN STRING
 		{
-		  Lex::enter_extern_c ();
+		  Lex::enter_extern_c (pstate->lex);
 		  if (strcmp ($2, "C") == 0)
 		    $$ = ^$(false);
 		  else if (strcmp ($2, "C include") == 0)
 		    $$ = ^$(true);
 		  else
 		    {
-		      Warn::err (LOC (@1, @2), "expecting \"C\" or \"C include\"");
+		      Warn::error (pstate->sess->diag, LOC (@1, @2), "expecting \"C\" or \"C include\"");
 		      $$ = ^$(true);
 		    }
 		}
@@ -331,7 +324,7 @@ extern_c_action
 end_extern_c
 	: '}'
 		{
-		  Lex::leave_extern_c ();
+		  Lex::leave_extern_c (pstate->lex);
 		}
 
 
@@ -461,12 +454,12 @@ optional_comma
 function_definition
 	: declarator fndef_compound_statement optional_semi
 		{
-		  $$ = ^$(make_function (yyr, NULL, $1, NULL, $2, LOC (@1, @2)));
+		  $$ = ^$(make_function (pstate, yyr, NULL, $1, NULL, $2, LOC (@1, @2)));
 		}
-	| declaration_specifiers declarator fndef_compound_statement optional_semi
+	| declaration_specifiers declarator_withtypedef fndef_compound_statement optional_semi
 		{
 		  let d = $1;
-		  $$ = ^$(make_function (yyr, &d, $2, NULL, $3, LOC (@1, @3)));
+		  $$ = ^$(make_function (pstate, yyr, &d, $2, NULL, $3, LOC (@1, @3)));
 		}
 	/* 2 shift-reduce conflicts come up because of the next two rules and
 	   the final rule of function_definition2.  A declarator can be followed
@@ -479,77 +472,78 @@ function_definition
 	 */
 	| declarator declaration_list fndef_compound_statement optional_semi
 		{
-		  $$ = ^$(make_function (yyr, NULL, $1, $2, $3, LOC (@1, @3)));
+		  $$ = ^$(make_function (pstate, yyr, NULL, $1, $2, $3, LOC (@1, @3)));
 		}
-	| declaration_specifiers declarator declaration_list fndef_compound_statement optional_semi
+	| declaration_specifiers declarator_withtypedef declaration_list fndef_compound_statement
+	  optional_semi
 		{
 		  let d = $1;
-		  $$ = ^$(make_function (yyr, &d, $2, $3, $4, LOC (@1, @4)));
+		  $$ = ^$(make_function (pstate, yyr, &d, $2, $3, $4, LOC (@1, @4)));
 		}
 
 
 /* Used for nested functions; the optional declaration_specifiers
    would cause parser conflicts */
 function_definition2
-	: declaration_specifiers declarator compound_statement
+	: declaration_specifiers declarator_withtypedef compound_statement
 		{
 		  let d = $1;
-		  $$ = ^$(make_function (yyr, &d, $2, NULL, $3, LOC (@1, @3)));
+		  $$ = ^$(make_function (pstate, yyr, &d, $2, NULL, $3, LOC (@1, @3)));
 		}
-	| declaration_specifiers declarator declaration_list compound_statement
+	| declaration_specifiers declarator_withtypedef declaration_list compound_statement
 		{
 		  let d = $1;
-		  $$ = ^$(make_function (yyr, &d, $2, $3, $4, LOC (@1, @4)));
+		  $$ = ^$(make_function (pstate, yyr, &d, $2, $3, $4, LOC (@1, @4)));
 		}
 
 
 using_action
 	: USING qual_opt_identifier
 		{
-		  Lex::enter_using ($2);
+		  Lex::enter_using (pstate->lex, SLOC (@1), $2);
 		  $$ = $!2;
 		}
 
 unusing_action
 	: '}'
 		{
-		  Lex::leave_using ();
+		  Lex::leave_using (pstate->lex);
 		}
 
 namespace_action
 	: NAMESPACE IDENTIFIER
 		{
-		  Lex::enter_namespace (new $2);
+		  Lex::enter_namespace (pstate->lex, new $2);
 		  $$ = $!2;
 		}
 
 unnamespace_action
 	: '}'
 		{
-		  Lex::leave_namespace ();
+		  Lex::leave_namespace (pstate->lex);
 		}
 
 noinference_action
 	: NOINFERENCE
 		{
-		  ++inside_noinference_block;
+		  ++pstate->inside_noinference_block;
 		}
 
 unnoinference_action
 	: '}'
 		{
-		  --inside_noinference_block;
+		  --pstate->inside_noinference_block;
 		}
 
 /***************************** DECLARATIONS *****************************/
 declaration
 	: declaration_specifiers ';'
 		{
-		  $$ = ^$(make_declarations ($1, NULL, SLOC (@1), SLOC (@1)));
+		  $$ = ^$(make_declarations (pstate, $1, NULL, SLOC (@1), SLOC (@1)));
 		}
 	| declaration_specifiers init_declarator_list_rev ';'
 		{
-		  $$ = ^$(make_declarations ($1, flat_imp_rev ($2), SLOC (@1), LOC (@1, @3)));
+		  $$ = ^$(make_declarations (pstate, $1, flat_imp_rev ($2), SLOC (@1), LOC (@1, @3)));
 		}
 	/* Cyc: let declaration */
 	| LET pattern '=' expression ';'
@@ -562,7 +556,7 @@ declaration
 		  for (let ids = $2; ids != NULL; ids = ids->tl)
 		    {
 		      qvar_t qv = new $(Rel_n (NULL), ids->hd);
-		      vds = new List (new_vardecl (0, qv, wildtyp (NULL), NULL, NULL), vds);
+		      vds = new List (new_vardecl (0, qv, wildtyp (pstate->sess, NULL), NULL, NULL), vds);
 		    }
 		  $$ = ^$(new List (letv_decl (List::imp_rev (vds), LOC (@1, @3)), NULL));
 		}
@@ -570,7 +564,7 @@ declaration
 	/* region <`r> h;  */
 	| REGION '<' TYPE_VAR '>' IDENTIFIER ';'
 		{
-		  tvar_ok ($3, SLOC (@3));
+		  tvar_ok (pstate, $3, SLOC (@3));
 		  tvar_t tv = new Tvar (new $3, -1, Kinds::kind_to_bound (&Kinds::ek), NULL);
 		  type_t t = var_type (tv);
 		  vardecl_t vd = new_vardecl (SLOC (@5), new $(Loc_n (), new $5), rgn_handle_type (t), NULL, NULL);
@@ -580,7 +574,7 @@ declaration
 	| REGION IDENTIFIER open_opt ';'
 		{
 		  string_t tvstring = (string_t)aprintf ("`%s", $2);
-		  tvar_ok ($2, SLOC (@2));
+		  tvar_ok (pstate, $2, SLOC (@2));
 		  tvar_t tv = new Tvar (new tvstring, -1, Kinds::kind_to_bound (&Kinds::ek), NULL);
 		  type_t t = var_type (tv);
 		  vardecl_t vd = new_vardecl (SLOC (@2), new $(Loc_n (), new $2), rgn_handle_type (t), NULL, NULL);
@@ -596,7 +590,7 @@ open_opt
 	| '=' IDENTIFIER '(' expression ')'
 		{
 		  if (strcmp ($2, "open") != 0)
-		    Warn::err (SLOC (@4), "expecting `open'");
+		    Warn::error (pstate->sess->diag, SLOC (@4), "expecting `open'");
 		  $$ = ^$($4);
 		}
 
@@ -622,14 +616,15 @@ declaration_specifiers
 		{
 		  let two = $2;
 		  if (two.sc != None_sc)
-		    Warn::warn (LOC (@1, @2),
+		    Warn::warning (pstate->sess->diag, Warn::WStorageClass, LOC (@1, @2),
 				"Only one storage class is allowed in a declaration (missing ';' or ','?)");
 		  $$ = ^$(Declaration_spec ($1, two.tq, two.type_specs,
 					    two.is_inline, two.attributes));
 		}
 	| EXTENSION declaration_specifiers
 		{
-		  Warn::warn (LOC (@1, @1), "__extension__ keyword ignored in declaration");
+		  Warn::warning (pstate->sess->diag, Warn::WIgnored, LOC (@1, @1),
+				 "__extension__ keyword ignored in declaration");
 		  $$ = $!2;
 		}
 	| type_specifier
@@ -637,11 +632,11 @@ declaration_specifiers
 		  $$ = ^$(Declaration_spec (None_sc, empty_tqual (SLOC (@1)),
 					    $1, false, NULL));
 		}
-	| type_specifier declaration_specifiers
+	| type_specifier notypedef_declaration_specifiers
 		{
 		  let two = $2;
 		  $$ = ^$(Declaration_spec (two.sc, two.tq,
-					    combine_specifiers (SLOC (@1), two.type_specs, $1),
+					    combine_specifiers (pstate, SLOC (@1), two.type_specs, $1),
 					    two.is_inline, two.attributes));
 		}
 	| type_qualifier
@@ -678,6 +673,76 @@ declaration_specifiers
 		}
 
 
+
+// Same as above after a type: a typedef name here is the declarator, as in
+// `typedef long long ptrdiff_t;` when `ptrdiff_t` is a typedef already.
+notypedef_declaration_specifiers
+	: storage_class_specifier
+		{
+		  $$ = ^$(Declaration_spec ($1, empty_tqual (SLOC (@1)),
+					    empty_spec (0), false, NULL));
+		}
+	| storage_class_specifier notypedef_declaration_specifiers
+		{
+		  let two = $2;
+		  if (two.sc != None_sc)
+		    Warn::warning (pstate->sess->diag, Warn::WStorageClass, LOC (@1, @2),
+				"Only one storage class is allowed in a declaration (missing ';' or ','?)");
+		  $$ = ^$(Declaration_spec ($1, two.tq, two.type_specs,
+					    two.is_inline, two.attributes));
+		}
+	| EXTENSION notypedef_declaration_specifiers
+		{
+		  Warn::warning (pstate->sess->diag, Warn::WIgnored, LOC (@1, @1),
+				 "__extension__ keyword ignored in declaration");
+		  $$ = $!2;
+		}
+	| type_specifier_notypedef
+		{
+		  $$ = ^$(Declaration_spec (None_sc, empty_tqual (SLOC (@1)),
+					    $1, false, NULL));
+		}
+	| type_specifier_notypedef notypedef_declaration_specifiers
+		{
+		  let two = $2;
+		  $$ = ^$(Declaration_spec (two.sc, two.tq,
+					    combine_specifiers (pstate, SLOC (@1), two.type_specs, $1),
+					    two.is_inline, two.attributes));
+		}
+	| type_qualifier
+		{
+		  $$ = ^$(Declaration_spec (None_sc, $1, empty_spec (0), false, NULL));
+		}
+	| type_qualifier notypedef_declaration_specifiers
+		{
+		  let two = $2;
+		  $$ = ^$(Declaration_spec (two.sc, combine_tqual ($1, two.tq),
+					    two.type_specs, two.is_inline, two.attributes));
+		}
+	| INLINE
+		{
+		  $$ = ^$(Declaration_spec (None_sc, empty_tqual (SLOC (@1)),
+					    empty_spec (0), true, NULL));
+		}
+	| INLINE notypedef_declaration_specifiers
+		{
+		  let two = $2;
+		  $$ = ^$(Declaration_spec (two.sc, two.tq, two.type_specs, true, two.attributes));
+		}
+	| attributes
+		{
+		  $$ = ^$(Declaration_spec (None_sc, empty_tqual (SLOC (@1)),
+					    empty_spec (0), false, $1));
+		}
+	| attributes notypedef_declaration_specifiers
+		{
+		  let two = $2;
+		  $$ = ^$(Declaration_spec (two.sc, two.tq,
+					    two.type_specs, two.is_inline,
+					    List::imp_append ($1, two.attributes)));
+		}
+
+
 storage_class_specifier
 	: AUTO
 		{
@@ -702,7 +767,7 @@ storage_class_specifier
 	| EXTERN STRING
 		{
 		  if (strcmp ($2, "C") != 0)
-		    Warn::err (LOC (@1, @2), "only extern or extern \"C\" is allowed");
+		    Warn::error (pstate->sess->diag, LOC (@1, @2), "only extern or extern \"C\" is allowed");
 		  $$ = ^$(ExternC_sc);
 		}
 	| TYPEDEF
@@ -722,9 +787,9 @@ attributes_opt
 		{
 		  $$ = ^$(NULL);
 		}
-	| attributes
+	| attributes attributes_opt
 		{
-		  $$ = $!1;
+		  $$ = ^$(List::imp_append ($1, $2));
 		}
 
 
@@ -747,7 +812,7 @@ attribute_list
 attribute
 	: IDENTIFIER
 		{
-		  $$ = ^$(Atts::parse_nullary_att (SLOC (@1), $1));
+		  $$ = ^$(Atts::parse_nullary_att (pstate->sess, SLOC (@1), $1));
 		}
 	| CONST
 		{
@@ -755,7 +820,7 @@ attribute
 		}                                  // because const a keyword!
 	| IDENTIFIER '(' argument_expression_list ')'
 		{
-		  $$ = ^$(Atts::parse_args_att(SLOC(@1), $1, $3));
+		  $$ = ^$(Atts::parse_args_att(pstate->sess, SLOC(@1), $1, $3));
 		}
 
 
@@ -816,6 +881,10 @@ type_specifier_notypedef
 		{
 		  $$ = ^$(type_spec (uint128_type, SLOC (@1)));
 		}
+	| BOOL_T
+		{
+		  $$ = ^$(type_spec (bool_type, SLOC (@1)));
+		}
 	| INTPTR_T
 		{
 		  $$ = ^$(type_spec (sintptr_type, SLOC (@1)));
@@ -823,6 +892,14 @@ type_specifier_notypedef
 	| UINTPTR_T
 		{
 		  $$ = ^$(type_spec (uintptr_type, SLOC (@1)));
+		}
+	| SIZE_T
+		{
+		  $$ = ^$(type_spec (size_type, SLOC (@1)));
+		}
+	| PTRDIFF_T
+		{
+		  $$ = ^$(type_spec (ptrdiff_type, SLOC (@1)));
 		}
 	| SIGNED
 		{
@@ -866,11 +943,11 @@ type_specifier_notypedef
 	/* Cyc: everything below here is an addition */
 	| '_'
 		{
-		  $$ = ^$(type_spec (new_evar (NULL, NULL), SLOC (@1)));
+		  $$ = ^$(type_spec (new_evar (pstate->sess, NULL, NULL), SLOC (@1)));
 		}
 	| '_' COLON_COLON kind
 		{
-		  $$ = ^$(type_spec (new_evar (Kinds::kind_to_opt ($3), NULL), LOC (@1, @3)));
+		  $$ = ^$(type_spec (new_evar (pstate->sess, Kinds::kind_to_opt ($3), NULL), LOC (@1, @3)));
 		}
 	| '$' '(' parameter_list ')'
 		{
@@ -883,7 +960,7 @@ type_specifier_notypedef
 		}
 	| REGION_T
 		{
-		  $$ = ^$(type_spec (rgn_handle_type (new_evar (&Kinds::eko, NULL)), SLOC (@1)));
+		  $$ = ^$(type_spec (rgn_handle_type (new_evar (pstate->sess, &Kinds::eko, NULL)), SLOC (@1)));
 		}
 	| AQUAL_T '<' aqual_specifier right_angle
 		{
@@ -895,7 +972,7 @@ type_specifier_notypedef
 		}
 	| TAG_T
 		{
-		  $$ = ^$(type_spec (tag_type (new_evar (&Kinds::iko, NULL)), SLOC (@1)));
+		  $$ = ^$(type_spec (tag_type (new_evar (pstate->sess, &Kinds::iko, NULL)), SLOC (@1)));
 		}
 	| VALUEOF_T '(' expression ')'
 		{
@@ -907,14 +984,16 @@ type_specifier_notypedef
 		  if (tq.loc == 0)
 		    tq.loc = SLOC (@3);
 		  let Declarator (qv, varloc, tms) = $4;
-		  let t = speclist2typ (tspecs, SLOC (@3));
-		  let $(tq2, t2, tvs, atts2) = apply_tms (tq, t, atts, tms);
+		  let t = speclist2typ (pstate, tspecs, SLOC (@3));
+		  let $(tq2, t2, tvs, atts2) = apply_tms (pstate, tq, t, atts, tms);
 		  if (tvs != NULL)
-		    Warn::err2 (SLOC (@4), "parameter with bad type params");
+		    Warn::error2 (pstate->sess->diag, SLOC (@4), "parameter with bad type params");
 		  if (is_qvar_qualified (qv))
-		    Warn::err2 (SLOC (@1), "parameter cannot be qualified with a namespace");
+		    Warn::error2 (pstate->sess->diag, SLOC (@1),
+				  "parameter cannot be qualified with a namespace");
 		  if (atts2 != NULL)
-		    Warn::warn2 (LOC (@1, @4), "extra attributes on parameter, ignoring");
+		    Warn::warning2 (pstate->sess->diag, Warn::WIgnored, LOC (@1, @4),
+				    "extra attributes on parameter, ignoring");
 		  let vd = new_vardecl (varloc, qv, t2, NULL, NULL);
 		  $$ = ^$(type_spec (new SubsetType (vd, $6, NULL), LOC (@1, @7)));
 		}
@@ -924,7 +1003,7 @@ type_specifier_notypedef
 kind
 	: field_name
 		{
-		  $$ = ^$(Kinds::id_to_kind ($1, SLOC (@1)));
+		  $$ = ^$(Kinds::id_to_kind (pstate->sess, $1, SLOC (@1)));
 		}
 
 
@@ -998,8 +1077,8 @@ struct_or_union_specifier
 	/* Cyc:  TAGGED_QUAL, type_params_opt are added */
 	| maybe_tagged_struct_union struct_union_name type_params_opt '{' type_params_opt optional_effconstr_qualbnd struct_declaration_list '}'
 		{
-		  let ts = List::map_c (typ2tvar, SLOC (@3), $3);
-		  let exist_ts = List::map_c (typ2tvar, SLOC (@5), $5);
+		  let ts = typs2tvars (pstate, SLOC (@3), $3);
+		  let exist_ts = typs2tvars (pstate, SLOC (@5), $5);
 		  let ec_qb = $6;
 		  let $(ec, qb) = ec_qb ? *ec_qb : $(NULL, NULL);
 		  let td = aggr_tdecl ($1[1], Public, $2, ts,
@@ -1091,19 +1170,19 @@ init_declarator_list_rev
 
 
 init_declarator
-	: declarator
+	: declarator_withtypedef
 		{
 		  $$ = ^$($($1, NULL, NULL));
 		}
-	| declarator ASM_TOK asm_expr
+	| declarator_withtypedef ASM_TOK asm_expr
 		{
 		  $$ = ^$($($1, NULL, new_exp ($3, SLOC (@2))));
 		}
-	| declarator '=' initializer
+	| declarator_withtypedef '=' initializer
 		{
 		  $$ = ^$($($1, $3, NULL));
 		}
-	| declarator ASM_TOK asm_expr '=' initializer
+	| declarator_withtypedef ASM_TOK asm_expr '=' initializer
 		{
 		  $$ = ^$($($1, $5, new_exp ($3, SLOC (@2))));
 		}
@@ -1124,10 +1203,13 @@ struct_declaration
 		      decls = rnew (temp) FlatList (decls, d);
 		      widths_and_reqs = rnew (temp) List (rnew (temp) $(wd, wh), widths_and_reqs);
 		    }
-		  let t = speclist2typ (tspecs, SLOC (@1));
+		  let t = speclist2typ (pstate, tspecs, SLOC (@1));
 		  let info = List::rzip (temp, temp,
-					 apply_tmss (temp, tq, t, decls, atts), widths_and_reqs);
-		  $$ = ^$(List::map_c (make_aggr_field, LOC (@1, @2), info));
+					 apply_tmss (pstate, temp, tq, t, decls, atts), widths_and_reqs);
+		  list_t<aggrfield_t> fields = NULL;
+		  for (; info != NULL; info = info->tl)
+		    fields = new List (make_aggr_field (pstate, LOC (@1, @2), info->hd), fields);
+		  $$ = ^$(List::imp_rev (fields));
 		}
 
 
@@ -1142,7 +1224,7 @@ specifier_qualifier_list
 	| type_specifier notypedef_specifier_qualifier_list
 		{
 		  let two = $2;
-		  $$ = ^$($(two[0], combine_specifiers (SLOC (@1), $1, two[1]), two[2]));
+		  $$ = ^$($(two[0], combine_specifiers (pstate, SLOC (@1), $1, two[1]), two[2]));
 		}
 	| type_qualifier
 		{
@@ -1173,7 +1255,7 @@ notypedef_specifier_qualifier_list
 	| type_specifier_notypedef notypedef_specifier_qualifier_list
 		{
 		  let two = $2;
-		  $$ = ^$($(two[0], combine_specifiers (SLOC (@1), $1, two[1]), two[2]));
+		  $$ = ^$($(two[0], combine_specifiers (pstate, SLOC (@1), $1, two[1]), two[2]));
 		}
 	| type_qualifier
 		{
@@ -1246,7 +1328,7 @@ datatype_specifier
 	: qual_datatype qual_opt_identifier type_params_opt '{' datatypefield_list '}'
 		{
 		  let is_extensible = $1;
-		  let ts = List::map_c (typ2tvar, SLOC (@3), $3);
+		  let ts = typs2tvars (pstate, SLOC (@3), $3);
 		  let dd = datatype_tdecl (Public, $2, ts, new Opt ($5),
 					   is_extensible, LOC (@1, @6));
 		  $$ = ^$(type_spec (new TypeDeclType (dd, NULL), LOC (@1, @6)));
@@ -1379,7 +1461,7 @@ direct_declarator
 	/* Cyc: added type parameters */
 	| direct_declarator '<' type_name_list right_angle
 		{
-		  let ts = List::map_c (typ2tvar, LOC (@2, @4), List::imp_rev ($3));
+		  let ts = typs2tvars (pstate, LOC (@2, @4), List::imp_rev ($3));
 		  $$ = ^$(Declarator ($1.id, $1.varloc, rnew (yyr) List (rnew (yyr) TypeParams_mod (ts, LOC (@1, @4), false), $1.tms)));
 		}
 	| direct_declarator attributes
@@ -1439,7 +1521,7 @@ direct_declarator_withtypedef
 	/* Cyc: added type parameters */
 	| direct_declarator_withtypedef '<' type_name_list right_angle
 		{
-		  let ts = List::map_c (typ2tvar, LOC (@2, @4), List::imp_rev ($3));
+		  let ts = typs2tvars (pstate, LOC (@2, @4), List::imp_rev ($3));
 		  let one = $1;
 		  $$ = ^$(Declarator (one.id, one.varloc, rnew (yyr) List (rnew (yyr) TypeParams_mod (ts, LOC (@1, @4), false), one.tms)));
 		}
@@ -1474,7 +1556,7 @@ one_pointer
 		    ptrloc = new PtrLoc {
 		      .ptr_loc = ploc, .rgn_loc = SLOC (@3), .zt_loc = SLOC (@2)
 		    };
-		  let mod = make_pointer_mod (yyr, ptrloc, nullable, bound, $3, $2, $5);
+		  let mod = make_pointer_mod (pstate, yyr, ptrloc, nullable, bound, $3, $2, $5);
 		  ans = rnew (yyr) List (mod, ans);
 		  $$ = ^$(ans);
 		}
@@ -1497,7 +1579,8 @@ pointer_qual
 		}
 	| REGION_QUAL '(' any_type_name ')'
 		{
-		  Warn::warn (SLOC (@1), "@region qualifiers are deprecated; use @effect instead");
+		  Warn::warning (pstate->sess->diag, Warn::WDeprecated, SLOC (@1),
+			      "@region qualifiers are deprecated; use @effect instead");
 		  $$ = ^$(rnew (yyr) Effect_ptrqual (new List ($3, NULL)));
 		}
 	| EFFECT_QUAL '(' eff_set ')'
@@ -1538,7 +1621,7 @@ pointer_qual
 		}
 	| AQUAL_SHORT_CONST
 		{
-		  _ aq = id2aqual (SLOC (@1), $1);
+		  _ aq = id2aqual (pstate, SLOC (@1), $1);
 		  $$ = ^$(rnew (yyr) Alias_ptrqual (aq));
 		}
 
@@ -1564,25 +1647,23 @@ aqual_specifier
 pointer_null_and_bound
 	: '*' pointer_bound
 		{
-		  // avoid putting location info on here when not porting C code??
-		  $$ = ^$(new $(SLOC (@1), true_type, parsing_tempest ? fat_bound_type : assign_cvar_pos (Position::string_of_segment (SLOC (@1)), false, $2)));
+		  let bound = pstate->parsing_tempest ? fat_bound_type : $2;
+		  $$ = ^$(new $(SLOC (@1), true_type, bound));
 		}
 	| '@' pointer_bound
 		{
-		  $$ = ^$(new $(SLOC (@1), false_type, assign_cvar_pos (Position::string_of_segment (SLOC (@1)), false, $2)));
+		  $$ = ^$(new $(SLOC (@1), false_type, $2));
 		}
 	| '?'
 		{
-		  $$ = ^$(Flags::override_fat && inside_noinference_block == 0 && Flags::interproc
-			  ? new $(SLOC (@1), true_type, assign_cvar_pos (Position::string_of_segment (SLOC (@1)), true, cvar_type (&Kinds::ptrbko)))
-			  : new $(SLOC (@1), true_type, fat_bound_type));
+		  $$ = ^$(new $(SLOC (@1), true_type, fat_bound_type));
 		}
 
 pointer_bound
 	: /* empty */
 		{
-		  $$ = ^$(Flags::interproc && inside_noinference_block == 0
-			  ? cvar_type (&Kinds::ptrbko)
+		  $$ = ^$(infer_bound (pstate)
+			  ? cvar_type (pstate->sess, &Kinds::ptrbko)
 			  : bounds_one ());
 		}
 	| '{' assignment_expression '}'
@@ -1591,16 +1672,14 @@ pointer_bound
 		}
 	| '{' TYPE_VAR '}'
 		{
-		  if (!Flags::resolve)
-		    parse_abort (0, "Type variable not permitted in pointer bound");
-		  $$ = ^$(typevar2cvar ($2));
+		  parse_abort (pstate, SLOC (@2), "Type variable not permitted in pointer bound");
 		}
 
 
 zeroterm_qual_opt
 	: /* empty */
 		{
-		  $$ = ^$(Tcutil::any_bool (NULL));
+		  $$ = ^$(Tcutil::any_bool (pstate->sess, NULL));
 		}
 	| ZEROTERM_QUAL
 		{
@@ -1626,7 +1705,7 @@ eff_set
 eff_opt
 	: /* empty */
 		{
-		  $$ = ^$(new_evar (&Kinds::eko, NULL));
+		  $$ = ^$(new_evar (pstate->sess, &Kinds::eko, NULL));
 		}
 	| eff_set
 		{
@@ -1638,7 +1717,7 @@ eff_opt
 		}
 	| '_'
 		{
-		  $$ = ^$(new_evar (&Kinds::eko, NULL));
+		  $$ = ^$(new_evar (pstate->sess, &Kinds::eko, NULL));
 		}
 
 
@@ -1705,17 +1784,17 @@ opt_aqual_bnd
 		}
 	| AQUAL_SHORT_CONST
 		{
-		  $$ = ^$(id2aqual (SLOC (@1), $1));
+		  $$ = ^$(id2aqual (pstate, SLOC (@1), $1));
 		}
 
 type_var
 	: TYPE_VAR opt_aqual_bnd
 		{
-		  $$ = ^$(id2type ($1, new Unknown_kb (NULL), $2, SLOC (@1)));
+		  $$ = ^$(id2type (pstate, $1, new Unknown_kb (NULL), $2, SLOC (@1)));
 		}
 	| TYPE_VAR COLON_COLON kind opt_aqual_bnd
 		{
-		  $$ = ^$(id2type ($1, Kinds::kind_to_bound ($3), $4, SLOC (@1)));
+		  $$ = ^$(id2type (pstate, $1, Kinds::kind_to_bound ($3), $4, SLOC (@1)));
 		}
 
 optional_effect
@@ -1769,7 +1848,7 @@ effconstr_elt
 	: atomic_effect LE_OP TYPE_VAR
 		{
 		  let kb = new Less_kb (NULL, &Kinds::ek);
-		  let t = id2type ($3, kb, NULL, SLOC (@3));
+		  let t = id2type (pstate, $3, kb, NULL, SLOC (@3));
 		  $$ = ^$(new SubsetConstraint (effect_from_atomic ($1), t));
 		}
 	| atomic_effect '|' atomic_effect
@@ -1779,7 +1858,7 @@ effconstr_elt
 		}
 	| IDENTIFIER '(' atomic_effect ')'
 		{
-		  check_single_constraint (SLOC (@1), $1);
+		  check_single_constraint (pstate, SLOC (@1), $1);
 		  $$ = ^$(new SingleConstraint (effect_from_atomic ($3)));
 		}
 
@@ -1810,7 +1889,7 @@ aqual_const
 		}
 	| AQUAL_SHORT_CONST
 		{
-		  $$ = ^$(id2aqual (SLOC (@1), $1));
+		  $$ = ^$(id2aqual (pstate, SLOC (@1), $1));
 		}
 
 
@@ -1830,7 +1909,7 @@ qual_bnd_term
 	: TYPE_VAR
 		{
 		  let kb = new Eq_kb (&Kinds::aqk);
-		  $$ = ^$(id2type ($1, kb, NULL, SLOC (@1)));
+		  $$ = ^$(id2type (pstate, $1, kb, NULL, SLOC (@1)));
 		}
 	| AQUALS '(' any_type_name ')'
 		{
@@ -1869,7 +1948,7 @@ optional_inject
 	| IDENTIFIER
 		{
 		  if (zstrcmp ($1, "inject") != 0)
-		    Warn::err2 (SLOC (@1), "missing type in function declaration");
+		    Warn::error2 (pstate->sess->diag, SLOC (@1), "missing type in function declaration");
 		  $$ = ^$(true);
 		}
 
@@ -1909,11 +1988,11 @@ atomic_effect
 region_set
 	: type_name
 		{
-		  $$ = ^$(new List (type_name_to_type ($1, SLOC (@1)), NULL));
+		  $$ = ^$(new List (type_name_to_type (pstate, $1, SLOC (@1)), NULL));
 		}
 	| type_name ',' region_set
 		{
-		  $$ = ^$(new List (type_name_to_type ($1, SLOC (@1)), $3));
+		  $$ = ^$(new List (type_name_to_type (pstate, $1, SLOC (@1)), $3));
 		}
 
 
@@ -1937,15 +2016,17 @@ parameter_declaration
 		  if (tq.loc == 0)
 		    tq.loc = SLOC (@1);
 		  let Declarator (qv, varloc, tms) = $2;
-		  let t = speclist2typ (tspecs, SLOC (@1));
-		  let $(tq2, t2, tvs, atts2) = apply_tms (tq, t, atts, tms);
+		  let t = speclist2typ (pstate, tspecs, SLOC (@1));
+		  let $(tq2, t2, tvs, atts2) = apply_tms (pstate, tq, t, atts, tms);
 		  if (tvs != NULL)
-		    Warn::err2 (SLOC (@2), "parameter with bad type params");
+		    Warn::error2 (pstate->sess->diag, SLOC (@2), "parameter with bad type params");
 		  if (is_qvar_qualified (qv))
-		    Warn::err2 (SLOC (@1), "parameter cannot be qualified with a namespace");
+		    Warn::error2 (pstate->sess->diag, SLOC (@1),
+				  "parameter cannot be qualified with a namespace");
 		  var_opt_t idopt = (*qv)[1];
 		  if (atts2 != NULL)
-		    Warn::warn2 (LOC (@1, @2), "extra attributes on parameter, ignoring");
+		    Warn::warning2 (pstate->sess->diag, Warn::WIgnored, LOC (@1, @2),
+				    "extra attributes on parameter, ignoring");
 		  $$ = ^$(new $(idopt, tq2, t2));
 		}
 	| specifier_qualifier_list
@@ -1953,9 +2034,10 @@ parameter_declaration
 		  let $(tq, tspecs, atts) = $1;
 		  if (tq.loc == 0)
 		    tq.loc = SLOC (@1);
-		  let t = speclist2typ (tspecs, SLOC (@1));
+		  let t = speclist2typ (pstate, tspecs, SLOC (@1));
 		  if (atts != NULL)
-		    Warn::warn2 (SLOC (@1), "bad attributes on parameter, ignoring");
+		    Warn::warning2 (pstate->sess->diag, Warn::WIgnored, SLOC (@1),
+				    "bad attributes on parameter, ignoring");
 		  $$ = ^$(new $(NULL, tq, t));
 		}
 	| specifier_qualifier_list abstract_declarator
@@ -1963,14 +2045,15 @@ parameter_declaration
 		  let $(tq, tspecs, atts) = $1;
 		  if (tq.loc == 0)
 		    tq.loc = SLOC (@1);
-		  let t = speclist2typ (tspecs, SLOC (@1));
+		  let t = speclist2typ (pstate, tspecs, SLOC (@1));
 		  let tms = $2.tms;
-		  let $(tq2, t2, tvs, atts2) = apply_tms (tq, t, atts, tms);
+		  let $(tq2, t2, tvs, atts2) = apply_tms (pstate, tq, t, atts, tms);
 		  if (tvs != NULL)                 // Ex: int (@)<`a>
-		    Warn::warn2 (LOC (@1, @2),
+		    Warn::warning2 (pstate->sess->diag, Warn::WIgnored, LOC (@1, @2),
 				 "bad type parameters on formal argument, ignoring");
 		  if (atts2 != NULL)
-		    Warn::warn2 (LOC (@1, @2), "bad attributes on parameter, ignoring");
+		    Warn::warning2 (pstate->sess->diag, Warn::WIgnored, LOC (@1, @2),
+				    "bad attributes on parameter, ignoring");
 		  $$ = ^$(new $(NULL, tq2, t2));
 		}
 
@@ -2014,7 +2097,7 @@ array_initializer
 		}
 	| '{' FOR IDENTIFIER '<' expression ':' expression '}'
 		{
-		  let vd = new_vardecl (SLOC (@3), new $(Loc_n (), new $3), uint_type,
+		  let vd = new_vardecl (SLOC (@3), new $(Loc_n (), new $3), size_type,
 					uint_exp (0, SLOC (@3)), NULL);
 		  // make the index variable const
 		  vd->tq.real_const = true;
@@ -2023,7 +2106,7 @@ array_initializer
 	| '{' FOR IDENTIFIER '<' expression ':' type_name '}'
 		{
 		  // DJG: notice the parser drops the IDENTIFIER on the floor.
-		  let t = type_name_to_type ($7, SLOC (@7));
+		  let t = type_name_to_type (pstate, $7, SLOC (@7));
 		  $$ = ^$(new_exp (new ComprehensionNoinit_e ($5, t, false), LOC (@1, @8)));
 		}
 
@@ -2086,21 +2169,21 @@ type_name
 	: specifier_qualifier_list
 		{
 		  let $(tq, tss, atts) = $1;
-		  let t = speclist2typ (tss, SLOC (@1));
+		  let t = speclist2typ (pstate, tss, SLOC (@1));
 		  if (atts != NULL)
-		    Warn::warn (SLOC (@1), "ignoring attributes in type");
+		    Warn::warning (pstate->sess->diag, Warn::WIgnored, SLOC (@1), "ignoring attributes in type");
 		  $$ = ^$(new $(NULL, tq, t));
 		}
 	| specifier_qualifier_list abstract_declarator
 		{
 		  let $(tq, tss, atts) = $1;
-		  let t = speclist2typ (tss, SLOC (@1));
+		  let t = speclist2typ (pstate, tss, SLOC (@1));
 		  let tms = $2.tms;
-		  let t_info = apply_tms (tq, t, atts, tms);
+		  let t_info = apply_tms (pstate, tq, t, atts, tms);
 		  if (t_info[2] != NULL)                 // for example: int (@)<`a>
-		    Warn::warn (SLOC (@2), "bad type params, ignoring");
+		    Warn::warning (pstate->sess->diag, Warn::WIgnored, SLOC (@2), "bad type params, ignoring");
 		  if (t_info[3] != NULL)
-		    Warn::warn (SLOC (@2), "bad specifiers, ignoring");
+		    Warn::warning (pstate->sess->diag, Warn::WIgnored, SLOC (@2), "bad specifiers, ignoring");
 		  $$ = ^$(new $(NULL, t_info[0], t_info[1]));
 		}
 
@@ -2108,7 +2191,7 @@ type_name
 any_type_name
 	: type_name
 		{
-		  $$ = ^$(type_name_to_type ($1, SLOC (@1)));
+		  $$ = ^$(type_name_to_type (pstate, $1, SLOC (@1)));
 		}
 	| '{' '}'
 		{
@@ -2165,6 +2248,11 @@ direct_abstract_declarator
 		{
 		  $$ = $!2;
 		}
+	| '(' attributes abstract_declarator ')'
+		{
+		  let mod = rnew (yyr) Attributes_mod (SLOC (@2), $2);
+		  $$ = ^$(Abstractdeclarator (rnew (yyr) List (mod, $3.tms)));
+		}
 	| '[' ']' zeroterm_qual_opt
 		{
 		  $$ = ^$(Abstractdeclarator (rnew (yyr) List (rnew (yyr) Carray_mod ($3, SLOC (@3)), NULL)));
@@ -2198,7 +2286,7 @@ direct_abstract_declarator
 	/* Cyc: new */
 	| direct_abstract_declarator '<' type_name_list right_angle
 		{
-		  let ts = List::map_c (typ2tvar, LOC (@2, @4), List::imp_rev ($3));
+		  let ts = typs2tvars (pstate, LOC (@2, @4), List::imp_rev ($3));
 		  $$ = ^$(Abstractdeclarator (rnew (yyr) List (rnew (yyr) TypeParams_mod (ts, LOC (@2, @4), false),
 							       $1.tms)));
 		}
@@ -2302,30 +2390,20 @@ expression_statement
 //| error ';'	   { $$ = ^$(skip_stmt (SLOC (@1))); }
 
 
-start_fndef_block
-	: '{'
-		{
-		  inside_function_definition = true;
-		}
-
-
-end_fndef_block
-	: '}'
-		{
-		  inside_function_definition = false;
-		}
-
-
 fndef_compound_statement
-	: start_fndef_block end_fndef_block
+	: '{' '}'
 		{
 		  $$ = ^$(skip_stmt (LOC (@1, @2)));
 		}
-	| start_fndef_block block_item_list end_fndef_block
+	| '{' block_item_list '}'
 		{
 		  $$ = $!2;
 		}
-//| '{' error '}'	    { $$ = ^$(skip_stmt (LOC (@1,@2))); }
+	/* A syntax error in a block skips the rest of the block. */
+	| '{' error '}'
+		{
+		  $$ = ^$(skip_stmt (LOC (@1, @3)));
+		}
 
 
 compound_statement
@@ -2337,7 +2415,11 @@ compound_statement
 		{
 		  $$ = $!2;
 		}
-//| '{' error '}'	    { $$ = ^$(skip_stmt (LOC (@1,@2))); }
+	/* A syntax error in a block skips the rest of the block. */
+	| '{' error '}'
+		{
+		  $$ = ^$(skip_stmt (LOC (@1, @3)));
+		}
 
 
 block_item_list
@@ -2538,7 +2620,7 @@ conditional_pattern
 		}
 	| logical_or_pattern '?' expression ':' conditional_expression
 		{
-		  $$ = ^$(exp_pat (conditional_exp (pat2exp ($1), $3, $5, LOC (@1, @5))));
+		  $$ = ^$(exp_pat (conditional_exp (pat2exp (pstate, $1), $3, $5, LOC (@1, @5))));
 		}
 
 logical_or_pattern
@@ -2548,7 +2630,7 @@ logical_or_pattern
 		}
 	| logical_or_pattern OR_OP logical_and_expression
 		{
-		  $$ = ^$(exp_pat (or_exp (pat2exp ($1), $3, LOC (@1, @3))));
+		  $$ = ^$(exp_pat (or_exp (pat2exp (pstate, $1), $3, LOC (@1, @3))));
 		}
 
 logical_and_pattern
@@ -2558,7 +2640,7 @@ logical_and_pattern
 		}
 	| inclusive_or_pattern AND_OP inclusive_or_expression
 		{
-		  $$ = ^$(exp_pat (and_exp (pat2exp ($1), $3, LOC (@1, @3))));
+		  $$ = ^$(exp_pat (and_exp (pat2exp (pstate, $1), $3, LOC (@1, @3))));
 		}
 
 inclusive_or_pattern
@@ -2568,7 +2650,7 @@ inclusive_or_pattern
 		}
 	| exclusive_or_pattern '|' exclusive_or_expression
 		{
-		  $$ = ^$(exp_pat (prim2_exp (Bitor, pat2exp ($1), $3, LOC (@1, @3))));
+		  $$ = ^$(exp_pat (prim2_exp (Bitor, pat2exp (pstate, $1), $3, LOC (@1, @3))));
 		}
 
 exclusive_or_pattern
@@ -2578,7 +2660,7 @@ exclusive_or_pattern
 		}
 	| and_pattern '^' exclusive_or_expression
 		{
-		  $$ = ^$(exp_pat (prim2_exp (Bitxor, pat2exp ($1), $3, LOC (@1, @3))));
+		  $$ = ^$(exp_pat (prim2_exp (Bitxor, pat2exp (pstate, $1), $3, LOC (@1, @3))));
 		}
 
 and_pattern
@@ -2588,7 +2670,7 @@ and_pattern
 		}
 	| and_pattern '&' equality_expression
 		{
-		  $$ = ^$(exp_pat (prim2_exp (Bitand, pat2exp ($1), $3, LOC (@1, @3))));
+		  $$ = ^$(exp_pat (prim2_exp (Bitand, pat2exp (pstate, $1), $3, LOC (@1, @3))));
 		}
 
 equality_pattern
@@ -2598,7 +2680,7 @@ equality_pattern
 		}
 	| equality_pattern equality_op relational_expression
 		{
-		  $$ = ^$(exp_pat ($2 (pat2exp ($1), $3, LOC (@1, @3))));
+		  $$ = ^$(exp_pat ($2 (pat2exp (pstate, $1), $3, LOC (@1, @3))));
 		}
 
 relational_pattern
@@ -2608,7 +2690,7 @@ relational_pattern
 		}
 	| relational_pattern relational_op shift_expression
 		{
-		  $$ = ^$(exp_pat (($2)(pat2exp ($1), $3, LOC (@1, @3))));
+		  $$ = ^$(exp_pat (($2)(pat2exp (pstate, $1), $3, LOC (@1, @3))));
 		}
 
 shift_pattern
@@ -2618,11 +2700,11 @@ shift_pattern
 		}
 	| shift_pattern LEFT_OP additive_expression
 		{
-		  $$ = ^$(exp_pat (prim2_exp (Bitlshift, pat2exp ($1), $3, LOC (@1, @3))));
+		  $$ = ^$(exp_pat (prim2_exp (Bitlshift, pat2exp (pstate, $1), $3, LOC (@1, @3))));
 		}
 	| shift_pattern RIGHT_OP additive_expression
 		{
-		  $$ = ^$(exp_pat (prim2_exp (Bitlrshift, pat2exp ($1), $3, LOC (@1, @3))));
+		  $$ = ^$(exp_pat (prim2_exp (Bitlrshift, pat2exp (pstate, $1), $3, LOC (@1, @3))));
 		}
 
 additive_pattern
@@ -2632,7 +2714,7 @@ additive_pattern
 		}
 	| additive_pattern additive_op multiplicative_expression
 		{
-		  $$ = ^$(exp_pat (prim2_exp ($2, pat2exp ($1), $3, LOC (@1, @3))));
+		  $$ = ^$(exp_pat (prim2_exp ($2, pat2exp (pstate, $1), $3, LOC (@1, @3))));
 		}
 
 multiplicative_pattern
@@ -2642,7 +2724,7 @@ multiplicative_pattern
 		}
 	| multiplicative_pattern multiplicative_op cast_expression
 		{
-		  $$ = ^$(exp_pat (prim2_exp ($2, pat2exp ($1), $3, LOC (@1, @3))));
+		  $$ = ^$(exp_pat (prim2_exp ($2, pat2exp (pstate, $1), $3, LOC (@1, @3))));
 		}
 
 cast_pattern
@@ -2652,7 +2734,7 @@ cast_pattern
 		}
 	| '(' type_name ')' cast_expression
 		{
-		  let t = type_name_to_type ($2, SLOC (@2));
+		  let t = type_name_to_type (pstate, $2, SLOC (@2));
 		  $$ = ^$(exp_pat (cast_exp (t, $4, true, Unknown_coercion, LOC (@1, @4))));
 		}
 
@@ -2670,12 +2752,12 @@ unary_pattern
 		}
 	| ALIGNOF '(' type_name ')'
 		{
-		  let t = type_name_to_type ($3, SLOC (@3));
+		  let t = type_name_to_type (pstate, $3, SLOC (@3));
 		  $$ = ^$(exp_pat (sizeoftype_exp (t, LOC (@1, @4))));
 		}
 	| SIZEOF '(' type_name ')'
 		{
-		  let t = type_name_to_type ($3, SLOC (@3));
+		  let t = type_name_to_type (pstate, $3, SLOC (@3));
 		  $$ = ^$(exp_pat (sizeoftype_exp (t, LOC (@1, @4))));
 		}
 	| SIZEOF unary_expression
@@ -2750,42 +2832,45 @@ pattern
 		      break;
 		    case &Const_e ({ .String_c = _ }):
 		    case &Const_e ({ .Wstring_c = _ }):
-		      Warn::err (SLOC (@1), "strings cannot occur within patterns");
+		      Warn::error (pstate->sess->diag, SLOC (@1), "strings cannot occur within patterns");
+		      $$ = ^$(new_pat (&Wild_p_val, e->loc));
 		      break;
 		    case &Const_e ({ .LongLong_c = _ }):
-		      Warn::err (SLOC (@1), "long long's in patterns not yet implemented");
+		      Warn::error (pstate->sess->diag, SLOC (@1), "long long's in patterns not yet implemented");
+		      $$ = ^$(new_pat (&Wild_p_val, e->loc));
 		      break;
 		    default:
-		      Warn::err (SLOC (@1), "bad constant in case");
+		      Warn::error (pstate->sess->diag, SLOC (@1), "bad constant in case");
+		      $$ = ^$(new_pat (&Wild_p_val, e->loc));
 		    }
 		}
 	| IDENTIFIER IDENTIFIER pattern
 		{
 		  if (strcmp ($2, "as") != 0)
-		    Warn::err (SLOC (@2), "expecting `as'");
+		    Warn::error (pstate->sess->diag, SLOC (@2), "expecting `as'");
 		  $$ = ^$(new_pat (new Var_p (new_vardecl (SLOC (@1), new $(Loc_n (), new $1), void_type, NULL, NULL),
 					      $3), SLOC (@1)));
 		}
 	| IDENTIFIER '<' TYPE_VAR '>' type_name IDENTIFIER
 		{
 		  if (strcmp ($1, "alias") != 0)
-		    Warn::err (SLOC (@2), "expecting `alias'");
+		    Warn::error (pstate->sess->diag, SLOC (@2), "expecting `alias'");
 		  let location = LOC (@1, @6);
-		  tvar_ok ($3, location);
+		  tvar_ok (pstate, $3, location);
 		  tvar_t tv = new Tvar (new $3, -1, new Eq_kb (&Kinds::ek), NULL);
 		  vardecl_t vd = new_vardecl (SLOC (@1), new $(Loc_n (), new $6),
-					      type_name_to_type ($5, SLOC (@5)), NULL, NULL);
+					      type_name_to_type (pstate, $5, SLOC (@5)), NULL, NULL);
 		  $$ = ^$(new_pat (new AliasVar_p (tv, vd), location));
 		}
 	| TYPEDEF_NAME '<' TYPE_VAR '>' type_name IDENTIFIER //why do we have this production twice?
 		{
 		  if (strcmp ($1, "alias") != 0)
-		    Warn::err (SLOC (@2), "expecting `alias'");
+		    Warn::error (pstate->sess->diag, SLOC (@2), "expecting `alias'");
 		  let location = LOC (@1, @6);
-		  tvar_ok ($3, location);
+		  tvar_ok (pstate, $3, location);
 		  tvar_t tv = new Tvar (new $3, -1, new Eq_kb (&Kinds::ek), NULL);
 		  vardecl_t vd = new_vardecl (SLOC (@1), new $(Loc_n (), new $6),
-					      type_name_to_type ($5, SLOC (@5)), NULL, NULL);
+					      type_name_to_type (pstate, $5, SLOC (@5)), NULL, NULL);
 		  $$ = ^$(new_pat (new AliasVar_p (tv, vd), location));
 		}
 	| '$' '(' field_pattern_list ')'
@@ -2801,7 +2886,7 @@ pattern
 	| qual_opt_identifier '{' type_params_opt field_pattern_list '}'
 		{
 		  let $(fps, dots) = *$4;
-		  let exist_ts = List::map_c (typ2tvar, SLOC (@3), $3);
+		  let exist_ts = typs2tvars (pstate, SLOC (@3), $3);
 		  let ai = UnknownAggr (StructA, $1, NULL);
 		  let typ = new AppType (new AggrCon (ai), NULL);
 		  $$ = ^$(new_pat (new Aggr_p (typ, false, exist_ts, fps, dots), LOC (@1, @5)));
@@ -2809,7 +2894,7 @@ pattern
 	| '{' type_params_opt field_pattern_list '}'
 		{
 		  let $(fps, dots) = *$3;
-		  let exist_ts = List::map_c (typ2tvar, SLOC (@2), $2);
+		  let exist_ts = typs2tvars (pstate, SLOC (@2), $2);
 		  $$ = ^$(new_pat (new Aggr_p (NULL, false, exist_ts, fps, dots), LOC (@1, @4)));
 		}
 	| AND_OP pattern /* to allow &&p */
@@ -2826,22 +2911,22 @@ pattern
 	| '*' IDENTIFIER IDENTIFIER pattern
 		{
 		  if (strcmp ($3, "as") != 0)
-		    Warn::err (SLOC (@3), "expecting `as'");
+		    Warn::error (pstate->sess->diag, SLOC (@3), "expecting `as'");
 		  $$ = ^$(new_pat (new Reference_p (new_vardecl (SLOC (@1), new $(Loc_n (), new $2),
 								 void_type, NULL, NULL),
 						    $4), LOC (@1, @2)));
 		}
 	| IDENTIFIER '<' TYPE_VAR '>'
 		{
-		  let tag = id2type ($3, Kinds::kind_to_bound (&Kinds::ik), NULL, SLOC (@3));
-		  $$ = ^$(new_pat (new TagInt_p (typ2tvar (SLOC (@3), tag),
+		  let tag = id2type (pstate, $3, Kinds::kind_to_bound (&Kinds::ik), NULL, SLOC (@3));
+		  $$ = ^$(new_pat (new TagInt_p (typ2tvar (pstate, SLOC (@3), tag),
 						 new_vardecl (SLOC (@1), new $(Loc_n (), new $1),
 							      tag_type (tag), NULL, NULL)),
 				   LOC (@1, @4)));
 		}
 	| IDENTIFIER '<' '_' '>'
 		{
-		  let tv = Tcutil::new_tvar (Kinds::kind_to_bound (&Kinds::ik));
+		  let tv = Tcutil::new_tvar (pstate->sess, Kinds::kind_to_bound (&Kinds::ik));
 		  $$ = ^$(new_pat (new TagInt_p (tv,
 						 new_vardecl (SLOC (@1), new $(Loc_n (), new $1),
 							      tag_type (var_type (tv)), NULL, NULL)),
@@ -3202,7 +3287,7 @@ cast_expression
 		}
 	| '(' type_name ')' cast_expression
 		{
-		  let t = type_name_to_type ($2, SLOC (@2));
+		  let t = type_name_to_type (pstate, $2, SLOC (@2));
 		  $$ = ^$(cast_exp (t, $4, true, Unknown_coercion, LOC (@1, @4)));
 		}
 
@@ -3234,12 +3319,12 @@ unary_expression
 		}
 	| ALIGNOF '(' type_name ')'
 		{
-		  let t = type_name_to_type ($3, SLOC (@3));
+		  let t = type_name_to_type (pstate, $3, SLOC (@3));
 		  $$ = ^$(sizeoftype_exp (t, LOC (@1, @4)));
 		}
 	| SIZEOF '(' type_name ')'
 		{
-		  let t = type_name_to_type ($3, SLOC (@3));
+		  let t = type_name_to_type (pstate, $3, SLOC (@3));
 		  $$ = ^$(sizeoftype_exp (t, LOC (@1, @4)));
 		}
 	| SIZEOF unary_expression
@@ -3248,7 +3333,7 @@ unary_expression
 		}
 	| OFFSETOF '(' type_name ',' field_expression ')'
 		{
-		  let t = type_name_to_type ($3, SLOC (@3));
+		  let t = type_name_to_type (pstate, $3, SLOC (@3));
 		  $$ = ^$(offsetof_exp (t, List::imp_rev ($5), LOC (@1, @6)));
 		}
 	/* Cyc: malloc, rmalloc, rvmalloc, qmalloc, qcalloc numelts, swap, etc. */
@@ -3281,19 +3366,19 @@ unary_expression
 		}
 	| CALLOC '(' assignment_expression ',' SIZEOF '(' type_name ')' ')'
 		{
-		  let t = type_name_to_type ($7, SLOC (@7));
+		  let t = type_name_to_type (pstate, $7, SLOC (@7));
 		  $$ = ^$(new_exp (new Malloc_e (MallocInfo { Calloc, NULL, NULL, new (t), $3, false, false }),
 				   LOC (@1, @9)));
 		}
 	| QCALLOC '(' assignment_expression ',' assignment_expression ',' assignment_expression ',' SIZEOF '(' type_name ')' ')'
 		{
-		  let t = type_name_to_type ($11, SLOC (@11));
+		  let t = type_name_to_type (pstate, $11, SLOC (@11));
 		  $$ = ^$(new_exp (new Malloc_e (MallocInfo { Calloc, $3, $5, new (t), $7, false, false }),
 				   LOC (@1, @13)));
 		}
 	| RCALLOC '(' assignment_expression ',' assignment_expression ',' SIZEOF '(' type_name ')' ')'
 		{
-		  let t = type_name_to_type ($9, SLOC (@9));
+		  let t = type_name_to_type (pstate, $9, SLOC (@9));
 		  $$ = ^$(new_exp (new Malloc_e (MallocInfo { Calloc, $3, NULL, new (t), $5, false, false }),
 				   LOC (@1, @11)));
 		}
@@ -3315,7 +3400,7 @@ unary_expression
 		}
 	| VALUEOF '(' type_name ')'
 		{
-		  let t = type_name_to_type ($3, SLOC (@3));
+		  let t = type_name_to_type (pstate, $3, SLOC (@3));
 		  $$ = ^$(valueof_exp (t, LOC (@1, @4)));
 		}
 	| ASM_TOK asm_expr
@@ -3512,7 +3597,7 @@ field_expression
 	/* not checking sign here...*/
 	| INTEGER_CONSTANT
 		{
-		  let i = cnst2uint (SLOC (@1), $1);
+		  let i = cnst2uint (pstate, SLOC (@1), $1);
 		  let &FieldName (f) = tuple_field_designator (i);
 		  $$ = ^$(new List (new StructField (f), NULL));
 		}
@@ -3523,7 +3608,7 @@ field_expression
 	/* not checking sign here...*/
 	| field_expression '.' INTEGER_CONSTANT
 		{
-		  let i = cnst2uint (SLOC (@3), $3);
+		  let i = cnst2uint (pstate, SLOC (@3), $3);
 		  let &FieldName (f) = tuple_field_designator (i);
 		  $$ = ^$(new List (new StructField (f), $1));
 		}
@@ -3625,7 +3710,7 @@ constant
 	| FLOATING_CONSTANT
 		{
 		  let f = $1;
-		  int l = strlen (f);
+		  size_t l = strlen (f);
 		  int i = 1; // indicates double
 		  if (l > 0)
 		    {
@@ -3690,109 +3775,6 @@ right_angle
 		  yylex_buf->lex_curr_pos -= 1;
 		}
 
-//grammar for parsing a constraint graph
-all_constraints
-	: all_constraint
-		{
-		  $$ = ^$(new List ($1, NULL));
-		}
-	| all_constraint all_constraints
-		{
-		  $$ = ^$(new List ($1, $2));
-		}
-
-all_constraint
-	: TYPE_VAR STRING ',' STRING '(' constraint_list_opt ')'
-		{
-		  $$ = ^$(new $(assign_cvar_pos ($2, strcmp ($4, "true") == 0,
-						 typevar2cvar ($1)), $6));
-		}
-
-
-constraint_list_opt
-	:
-		{
-		  $$ = ^$(NULL);
-		}
-	| constraint_list
-		{
-		  $$ = ^$($1);
-		}
-
-
-constraint_list
-	: constraint
-		{
-		  $$ = ^$(new List ($1, NULL));
-		}
-	| constraint ';' constraint_list
-		{
-		  $$ = ^$(new List ($1, $3));
-		}
-
-
-tvar_or_string
-	: TYPE_VAR
-		{
-		  $$ = ^$(typevar2cvar ($1));
-		}
-	| STRING
-		{
-		  $$ = ^$(str2type (SLOC (@1), $1));
-		}
-
-
-constraint
-	: STRING '!' '(' constraint ')'
-		{
-		  $$ = ^$(BansheeIf::add_location ($1, BansheeIf::check_constraint ($4)));
-		}
-	| STRING '^' '(' c_op ',' tvar_or_string ',' tvar_or_string ')'
-		{
-		  $$ = ^$(BansheeIf::add_location ($1, comparison_constraint ($4, $6, $8)));
-		}
-	| STRING '?' '(' tvar_or_string ',' tvar_or_string ')'
-		{
-		  $$ = ^$(BansheeIf::add_location ($1, BansheeIf::cond_equality_constraint ($4, $6)));
-		}
-	| STRING '=' '(' tvar_or_string ',' tvar_or_string ')'
-		{
-		  $$ = ^$(BansheeIf::add_location ($1, BansheeIf::equality_constraint ($4, $6)));
-		}
-	| STRING '<' '(' tvar_or_string ',' tvar_or_string ')'
-		{
-		  $$ = ^$(BansheeIf::add_location ($1, BansheeIf::inclusion_constraint ($4, $6)));
-		}
-	| STRING '>' '(' constraint ',' constraint ')'
-		{
-		  $$ = ^$(BansheeIf::add_location ($1, BansheeIf::implication_constraint ($4, $6)));
-		}
-	| STRING '+' '(' c_op ',' constraint ',' constraint ')'
-		{
-		  $$ = ^$(BansheeIf::add_location ($1, composite_constraint ($4, $6, $8)));
-		}
-
-c_op
-	: 'A'
-		{
-		  $$ = ^$(C_AND_OP);
-		}
-	| 'V'
-		{
-		  $$ = ^$(C_OR_OP);
-		}
-	| '!'
-		{
-		  $$ = ^$(C_NOT_OP);
-		}
-	| '='
-		{
-		  $$ = ^$(C_EQ_OP);
-		}
-	| '<'
-		{
-		  $$ = ^$(C_INCL_OP);
-		}
 %%
 
 #include "cyclone/library/compiler/parse_tab_footer.inc"

@@ -82,8 +82,9 @@ namespace CycTest {
 	      printf("\n\tFAILED %s:%d %s(%s)\n", file, line, aTest->name, cond);
 	    defaultFramework->testFailureCount++;
 	    continue;
-	  default:
-	    printf("\n\tFAILED %s: Unknown exception\n", aTest->name);
+	  case e:
+	    printf("\n\tFAILED %s: %s from %s:%d\n", aTest->name, Core::get_exn_name(e),
+		   Core::get_exn_filename(), Core::get_exn_lineno());
 	    defaultFramework->testErrorCount++;
 	    continue;
 	  }
@@ -115,8 +116,8 @@ namespace CycTest {
     int retc =
       defaultFramework->testFailureCount != 0 ||
       defaultFramework->suiteFailureCount != 0 ||
-      defaultFramework->testFailureCount != 0 ||
-      defaultFramework->suiteFailureCount != 0;
+      defaultFramework->testErrorCount != 0 ||
+      defaultFramework->suiteErrorCount != 0;
 
     /* and now we can print out some simple stats */
     if (print_level == 2) {

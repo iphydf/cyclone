@@ -1,0 +1,172 @@
+// Errors that the parser reports in its actions, and the errors of the lexer.
+namespace Ns {
+  int member;
+}
+
+extern "D" {  // expect-error {{expecting "C" or "C include"}}
+  int extern_bad_string;
+}
+
+extern "C" {  // expect-error {{expecting "C include"}}
+  int extern_c_export;
+} export { extern_c_export }
+
+extern "C include" {  // expect-error {{hide list can only be used with export { * }, or no export block}}
+  int exported;
+  int hidden;
+} export { exported } cyclone_hide { hidden }
+
+extern "C" {
+  int extern_c_qualified() {
+    return Ns::member;  // expect-error {{qualified identifiers not allowed in C code}}
+  }
+}
+
+extern "D" int storage_bad_string;  // expect-error {{only extern or extern "C" is allowed}}
+
+void region_open() {
+  region r = opn(3);  // expect-error {{expecting `open'}}
+}
+
+void param_type_params(int x<`a>);  // expect-error {{parameter with bad type params}}
+
+void param_namespace(int Ns::x);  // expect-error {{parameter cannot be qualified with a namespace}}
+
+void subset_type_params(@subset(int x<`a> | x > 0) y);  // expect-error {{parameter with bad type params}}
+
+void subset_namespace(@subset(int Ns::x | x > 0) y);  // expect-error {{parameter cannot be qualified with a namespace}}
+
+void vararg_inject(int x, ...injekt int y);  // expect-error {{missing type in function declaration}}
+
+struct FieldTypeParams {
+  int x<`a>;  // expect-error {{bad type params in struct field}}
+};
+
+struct FieldNamespace {
+  int Ns::x;  // expect-error {{struct or union field cannot be qualified with a namespace}}
+};
+
+void aqual_bound(int *\Q x);  // expect-error {{bad aqual bound \Q}}
+
+typedef int storage_typedef() {  // expect-error {{bad storage class on function}}
+  return 0;
+}
+
+int param_no_name(int) {  // expect-error {{missing argument variable in function prototype}}
+  return 0;
+}
+
+int char two_types;  // expect-error {{at most one type may appear within a type specifier}}
+
+signed unsigned two_signs;  // expect-error {{sign specifier may appear only once within a type specifier}}
+
+short long two_sizes;  // expect-error {{sign specifier may appear only once within a type specifier}}
+
+struct Plain {
+  int x;
+  int y;
+};
+
+signed struct Plain sign_on_struct;  // expect-error {{sign specification on non-integral type}}
+signed float sign_on_float;  // expect-error {{sign specification on non-integral type}}
+
+long struct Plain size_on_struct;  // expect-error {{size qualifier on non-integral type}}
+
+int;  // expect-error {{missing declarator}}
+
+typedef int typedef_init = 3;  // expect-error {{initializer in typedef declaration}}
+
+__attribute__((packed)) enum EnumAtts { EnumAtts1 };  // expect-error {{attributes on enum not supported}}
+
+__attribute__((packed)) datatype DatatypeAtts { DatatypeAtts1 };  // expect-error {{attributes on datatypes not supported}}
+
+__attribute__((packed)) struct StructForwardAtts;  // expect-error {{bad attributes on type declaration}}
+
+__attribute__((packed)) datatype DatatypeForwardAtts;  // expect-error {{bad attributes on datatype}}
+
+__attribute__((packed)) enum EnumForwardAtts;  // expect-error {{bad attributes on enum}}
+
+__attribute__((packed)) enum { AnonEnumAtts1 };  // expect-error {{bad attributes on enum}}
+
+int offsetof_long = offsetof(struct Plain, 1L);  // expect-error {{expected integer constant but found 1L}}
+
+int offsetof_large = offsetof($(int, int), 4294967297);  // expect-error {{integer constant too large}}
+
+int pattern_as(int x) {
+  switch (x) {
+  case y sa 3:  // expect-error {{expecting `as'}}
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+int pattern_reference_as(int *p) {
+  switch (p) {
+  case *q sa _:  // expect-error {{expecting `as'}}
+    return 1;
+  }
+}
+
+void pattern_alias(int *`U p) {
+  let alis<`r> int *`r q = p;  // expect-error {{expecting `alias'}}
+}
+
+typedef int alias_t;
+
+void pattern_alias_typedef(int *`U p) {
+  let alias_t<`r> int *`r q = p;  // expect-error {{expecting `alias'}}
+}
+
+int pattern_in_expression(int x) {
+  switch (x) {
+  case _ + 1:  // expect-error {{cannot mix patterns and expressions in case}}
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+int int_too_large = 99999999999999999999999;  // expect-error {{integer constant too large}}
+
+const char ?string_hex_too_large = "\xfffffffffffffffffffff";  // expect-error {{integer constant too large}}
+
+int wide_char_escape = L'\q';  // expect-error {{bad character following backslash in wide character}}
+
+const char ?string_escape = "a\qb";  // expect-error {{bad character following backslash in string}}
+
+const char ?wide_string_escape = L"a\qb";  // expect-error {{bad character following backslash in string}}
+
+int pattern_long_long(int x) {
+  switch (x) {
+  case 1LL:  // expect-error {{long long's in patterns not yet implemented}}
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+int pattern_wide_char(int x) {
+  switch (x) {
+  case L'a':  // expect-error {{bad constant in case}}
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+int octal_with_8 = 08;  // expect-error {{invalid digit in octal constant}}
+
+void effect_constraint(int *`r x : foo(`r));  // expect-error {{foo is not a valid effect constraint}}
+
+int after_error_in_block() {
+  return 3 + ;  // expect-error {{missing EXPRESSION or extra operator}}
+}
+
+int after_error_in_struct_ok;
+struct ErrorInStruct { int x; int + ; };  // expect-error {{missing ';'}}
+
+int using_unknown;
+using NoSuchNamespace;  // expect-error {{namespace NoSuchNamespace not found}}
+
+int still_reported = ;  // expect-error {{expecting EXPRESSION}}

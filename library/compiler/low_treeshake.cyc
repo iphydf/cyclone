@@ -101,8 +101,8 @@ static bool build_tables_visit_f1(env_t env, exp_t e) {
     case &Var_e(&Funname_b(&Fndecl{.name = qv, ...})):
       fallthru(qv);
     case &Var_e(&Unresolved_b(qv)):
-      if (!Hashtable::lookup_opt(env->funs_defined, qv) &&
-          !Hashtable::lookup_opt(env->global_keepers, qv))
+      if (!Hashtable::member(env->funs_defined, qv) &&
+          !Hashtable::member(env->global_keepers, qv))
         Hashtable::insert(env->global_keepers, qv, true);
       return false;
     case &Enum_e(ed, _):
@@ -209,7 +209,7 @@ static List::list_t<decl_t, `H> trim_decls(env_t env, List::list_t<decl_t, `H> t
     switch (tds->hd->r) {
       case &Var_d(vd):
         keep = (vd->sc != Extern && vd->is_proto != true) ||
-               Hashtable::lookup_opt(env->global_keepers, vd->name);
+               Hashtable::member(env->global_keepers, vd->name);
         break;
       case &Aggr_d(ad):
         keep = Set::member(env->aggr_keepers, ad->name);

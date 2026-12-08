@@ -22,8 +22,7 @@ __noinference__ {
 /***** <sys/type.h> *****/
 #if !defined(_size_t_def_) && !defined(__DEFINED_size_t)
 #define _size_t_def_
-  // Careful with this one, it might be arch specific
-  typedef unsigned long size_t;  // correct on powerpc at least
+  typedef __size_t size_t;
 #endif
 
 /***** <fcntl.h> *****/
@@ -271,10 +270,10 @@ extern void file_close(FILE @);
 //
 //
 // these two provided in c stubs
-extern int file_string_read(FILE @, char ?dest, int dest_offset,
-                            int max_count);
-extern int file_string_write(FILE @, const char ?src, int src_offset,
-                             int max_count);
+extern int file_string_read(FILE @, char ?dest, size_t dest_offset,
+                            size_t max_count);
+extern int file_string_write(FILE @, const char ?src, size_t src_offset,
+                             size_t max_count);
 
 /***** <ctype.h> *****/
 extern "C" int isalnum(int);

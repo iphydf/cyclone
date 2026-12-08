@@ -38,7 +38,7 @@ void TC(unsigned ?R, int n)
   unsigned ?cword;
   unsigned ?rowi;
 
-  rowsize = WORDSIZE(n) * sizeof(unsigned);
+  rowsize = WORDSIZE(n) * (int)sizeof(unsigned);
   //cyclone doesn't allow casting between different pointers
   /*
   relend = (unsigned *) ((char *) R + (n * rowsize));
@@ -107,7 +107,7 @@ void RTC(unsigned ?R, int n)
 
   TC(R, n);
 
-  rowsize = WORDSIZE(n) * sizeof(unsigned);
+  rowsize = WORDSIZE(n) * (int)sizeof(unsigned);
   /*
   relend = (unsigned *) ((char *) R + n*rowsize);
   */

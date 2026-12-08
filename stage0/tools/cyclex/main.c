@@ -11,14 +11,14 @@ extern struct Cyc___cycFILE*Cyc_file_open(struct _fat_ptr,struct _fat_ptr);
 # 33 "./cyclone/library/std/filename.h"
 extern struct _fat_ptr Cyc_Filename_chop_extension(struct _fat_ptr);
 # 45
-extern intptr_t Cyc_Filename_check_suffix(struct _fat_ptr,struct _fat_ptr);struct Cyc___cycFILE;
-# 53 "./cyclone/library/std/cycboot.h"
+extern _Bool Cyc_Filename_check_suffix(struct _fat_ptr,struct _fat_ptr);struct Cyc___cycFILE;
+# 52 "./cyclone/library/std/cycboot.h"
 extern struct Cyc___cycFILE*Cyc_stderr;
-# 100
+# 99
 extern int Cyc_fprintf(struct Cyc___cycFILE*,struct _fat_ptr,struct _fat_ptr);
-# 167
+# 166
 extern int remove(const char*);
-# 269
+# 268
 extern struct Cyc___cycFILE*Cyc_file_open(struct _fat_ptr,struct _fat_ptr);struct Cyc_List_List{void*hd;struct Cyc_List_List*tl;};
 # 64 "./cyclone/library/std/string.h"
 extern struct _fat_ptr Cyc_strconcat(struct _fat_ptr,struct _fat_ptr);struct Cyc_Syntax_Location{int start_pos;int end_pos;int start_line;int start_col;};struct Cyc_Syntax_Lexer_definition{struct Cyc_Syntax_Location*header;struct Cyc_List_List*entrypoints;struct Cyc_Syntax_Location*trailer;};
@@ -44,14 +44,14 @@ _check_null(def);_TE= _TD->header;_TF= tables;_T10= entries;_T11= def;_T12= _T11
 # 48
 Cyc_Output_output_lexdef(_T6,_T9,_TC,_TE,_TF,_T10,_T12);}}_pop_handler();}}
 # 16
-int Cyc_main(int argc,struct _fat_ptr argv){struct Cyc___cycFILE*_T0;struct _fat_ptr _T1;struct _fat_ptr _T2;struct _fat_ptr _T3;unsigned char*_T4;struct _fat_ptr*_T5;struct _fat_ptr _T6;unsigned char*_T7;struct _fat_ptr*_T8;struct _fat_ptr _T9;struct _fat_ptr _TA;intptr_t _TB;struct _fat_ptr _TC;struct _fat_ptr _TD;struct _fat_ptr _TE;struct _fat_ptr _TF;void(*_T10)(void*env_void);struct _try_envA*_T11;int _T12;void*_T13;struct Cyc___cycFILE*_T14;struct _fat_ptr _T15;struct _fat_ptr _T16;struct _fat_ptr _T17;unsigned char*_T18;unsigned char*_T19;const char*_T1A;void(*_T1B)(void*env_void);struct _try_env24*_T1C;int _T1D;void*_T1E;char**_T1F;char*_T20;char*_T21;struct Cyc_String_pa_PrintArg_struct _T22;struct Cyc_Int_pa_PrintArg_struct _T23;struct Cyc___cycFILE*_T24;struct _fat_ptr _T25;struct _fat_ptr _T26;char**_T27;char*_T28;char*_T29;struct Cyc_String_pa_PrintArg_struct _T2A;struct Cyc_Int_pa_PrintArg_struct _T2B;struct Cyc_Int_pa_PrintArg_struct _T2C;struct Cyc_String_pa_PrintArg_struct _T2D;struct Cyc___cycFILE*_T2E;struct _fat_ptr _T2F;struct _fat_ptr _T30;char**_T31;char*_T32;char*_T33;struct Cyc_String_pa_PrintArg_struct _T34;struct Cyc___cycFILE*_T35;struct _fat_ptr _T36;struct _fat_ptr _T37;
+int Cyc_main(int argc,struct _fat_ptr argv){struct Cyc___cycFILE*_T0;struct _fat_ptr _T1;struct _fat_ptr _T2;struct _fat_ptr _T3;unsigned char*_T4;struct _fat_ptr*_T5;struct _fat_ptr _T6;unsigned char*_T7;struct _fat_ptr*_T8;struct _fat_ptr _T9;struct _fat_ptr _TA;_Bool _TB;struct _fat_ptr _TC;struct _fat_ptr _TD;struct _fat_ptr _TE;struct _fat_ptr _TF;void(*_T10)(void*env_void);struct _try_envA*_T11;int _T12;void*_T13;struct Cyc___cycFILE*_T14;struct _fat_ptr _T15;struct _fat_ptr _T16;struct _fat_ptr _T17;unsigned char*_T18;unsigned char*_T19;const char*_T1A;void(*_T1B)(void*env_void);struct _try_env24*_T1C;int _T1D;void*_T1E;char**_T1F;char*_T20;char*_T21;struct Cyc_String_pa_PrintArg_struct _T22;struct Cyc_Int_pa_PrintArg_struct _T23;struct Cyc___cycFILE*_T24;struct _fat_ptr _T25;struct _fat_ptr _T26;char**_T27;char*_T28;char*_T29;struct Cyc_String_pa_PrintArg_struct _T2A;struct Cyc_Int_pa_PrintArg_struct _T2B;struct Cyc_Int_pa_PrintArg_struct _T2C;struct Cyc_String_pa_PrintArg_struct _T2D;struct Cyc___cycFILE*_T2E;struct _fat_ptr _T2F;struct _fat_ptr _T30;char**_T31;char*_T32;char*_T33;struct Cyc_String_pa_PrintArg_struct _T34;struct Cyc___cycFILE*_T35;struct _fat_ptr _T36;struct _fat_ptr _T37;
 if(argc < 2)goto _TL2;else{goto _TL3;}_TL3: if(argc > 3)goto _TL2;else{goto _TL0;}
 _TL2: _T0= Cyc_stderr;_T1= _tag_fat("Usage: cyclex <input file> [<output file>]",sizeof(char),43U);_T2= _tag_fat(0U,sizeof(void*),0);Cyc_fprintf(_T0,_T1,_T2);
-return 1;_TL0: _T3= argv;_T4= _check_fat_subscript(_T3,sizeof(struct _fat_ptr),1);_T5= (struct _fat_ptr*)_T4;{
+return 1;_TL0: _T3= argv;_T4= _check_fat_subscript(_T3,sizeof(struct _fat_ptr),1U);_T5= (struct _fat_ptr*)_T4;{
 # 21
 struct _fat_ptr source_name=*_T5;
 struct _fat_ptr dest_name;
-if(argc!=3)goto _TL4;_T6= argv;_T7= _check_fat_subscript(_T6,sizeof(struct _fat_ptr),2);_T8= (struct _fat_ptr*)_T7;
+if(argc!=3)goto _TL4;_T6= argv;_T7= _check_fat_subscript(_T6,sizeof(struct _fat_ptr),2U);_T8= (struct _fat_ptr*)_T7;
 dest_name= *_T8;goto _TL5;
 _TL4: _T9= source_name;_TA= _tag_fat(".cyl",sizeof(char),5U);_TB= Cyc_Filename_check_suffix(_T9,_TA);if(!_TB)goto _TL6;_TC= 
 Cyc_Filename_chop_extension(source_name);_TD= 

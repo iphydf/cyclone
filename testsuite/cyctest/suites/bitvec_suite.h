@@ -18,7 +18,7 @@ void bitvec_test() {
   CT_ASSERT(Bitvec::get(b1,4));
   CT_ASSERT(!Bitvec::get(b1,2));
   let l1 = Bitvec::to_sorted_list(b1,24);
-  CT_ASSERT(0==test_list_cmp(int_cmp,l1,
+  CT_ASSERT(0==test_list_cmp(Core::intcmp,l1,
 			  new List(3,new List(4,NULL))));
   bitvec_t b2 = Bitvec::new_full(24);
   bitvec_t b3 = Bitvec::new_empty(24);
@@ -33,7 +33,9 @@ void bitvec_test() {
   Bitvec::clear(b1,3);
   Bitvec::clear(b1,4);
   CT_ASSERT(Bitvec::compare_two(b1,b4));
-  
+  bitvec_t b5 = Bitvec::new_empty(100);
+  Bitvec::set(b5,99);
+  CT_ASSERT(Bitvec::get(Bitvec::new_copy(b5),99));
 }
 CT_SUITE_INIT
 CT_ADD_TEST(bitvec_test)

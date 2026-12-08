@@ -273,8 +273,8 @@ static int _IO_padn(int (@ioputc)(int,`a), `a ioputc_env, char c, int howmany)
 }
 
 /* like strchr but works only up to max characters */
-static const char ?`r my_memchr(const char ?`r s, char c, int n) {
-  int sz = numelts(s);
+static const char ?`r my_memchr(const char ?`r s, char c, size_t n) {
+  size_t sz = numelts(s);
   n = (n < sz) ? n : sz;
   for (; n != 0; n--, s++) {
     if (*s == c) return s;
@@ -282,8 +282,8 @@ static const char ?`r my_memchr(const char ?`r s, char c, int n) {
   return NULL;
 }
 
-static const char ? @nozeroterm`r my_nzmemchr(const char? @nozeroterm`r s, char c, int n) {
-  int sz = numelts(s);
+static const char ? @nozeroterm`r my_nzmemchr(const char? @nozeroterm`r s, char c, size_t n) {
+  size_t sz = numelts(s);
   n = (n < sz) ? n : sz;
   for (; n != 0; n--, s++) {
     if (*s == c) return s;
@@ -292,8 +292,8 @@ static const char ? @nozeroterm`r my_nzmemchr(const char? @nozeroterm`r s, char 
 }
 
 static inline const size_t my_strlen(const char ? @nozeroterm s) {
-  unsigned sz = numelts(s);
-  unsigned i = 0;
+  size_t sz = numelts(s);
+  size_t i = 0;
   while (i < sz && s[i] != 0) i++;
   return i;
 }
@@ -376,12 +376,12 @@ int _IO_vfprintf (int (@ioputc)(int,`a), `a ioputc_env,
 		//for (fmark = fmt; (ch = *fmt) != '\0' && ch != '%'; fmt++)
 		//	/* void */;
                 fmark = fmt;
-                unsigned fmt_sz = numelts(fmt);
+                size_t fmt_sz = numelts(fmt);
                 for (n = 0; n < fmt_sz && (ch = fmt[n])!='\0' && ch!='%'; n++)
                   /* void */;
                 fmt = fmt+n;
 
-		if ((n = fmt - fmark) != 0) {
+		if ((n = (int)(fmt - fmark)) != 0) {
 			PRINT(fmark, n);
 			ret += n;
 		}
@@ -466,6 +466,9 @@ reswitch:	which_cp = 0;
 			goto rflag;
 		case 'h':
 			flags |= SHORTINT;
+			goto rflag;
+		case 'z': /* size_t, passed as a long long */
+			flags |= LLONGINT;
 			goto rflag;
 		case 'l':
 			if (flags & LONGINT) {
@@ -559,13 +562,13 @@ reswitch:	which_cp = 0;
                         if (prec >= 0) {
                           const char ? @nozeroterm p = my_nzmemchr(cp3,0,prec);
                           if (p != NULL) {
-                            size = p - cp3;
+                            size = (int)(p - cp3);
                             if (size > prec)
                               size = prec;
                           } else
                             size = prec;
                         } else
-                          size = my_strlen(cp3);
+                          size = (int)my_strlen(cp3);
 			sign = '\0';
 			break;
 		case 'U':
@@ -631,7 +634,7 @@ number:			if ((dprec = prec) >= 0)
 					else /* ch == 'x' || ch == 'p' */
 					    xdigs = "0123456789abcdef";
 					do {
-						*--cp = xdigs[_ulong & 15];
+						*--cp = xdigs[(int)(_ulong & 15)];
 						_ulong >>= 4;
 					} while (_ulong);
 					break;
@@ -640,7 +643,7 @@ number:			if ((dprec = prec) >= 0)
 					goto skipsize;
 				}
 			}
-			size = ((char ?)buf) + BUF - cp;
+			size = (int)(((char ?)buf) + BUF - cp);
 		skipsize:
 			break;
 		default:	/* "%?" prints ?, unless ? is NUL */
@@ -988,7 +991,7 @@ eformat:	if (expcnt) {
                 break;
         default: throw new Impossible("__cvt_double");
 	}
-	return (t - startp);
+	return (int)(t - startp);
 }
 
 
@@ -1065,7 +1068,7 @@ int sprintf(char ? @nozeroterm s, const char ? fmt, ... inject parg_t ap)
   return vsnprintf(s, numelts(s), fmt, ap);
 }
 
-static int putc_void(int c, intptr_t dummy) {
+static int putc_void(int c, int dummy) {
   return 1;
 }
 

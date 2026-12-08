@@ -21,12 +21,13 @@
 #include "absynpp.h"
 #include "assndef.h"
 #include "attributes.h"
-#include "bansheeif.h"
+#include "bounds.h"
 #include "evexp.h"
 #include "kinds.h"
 #include "pratt_prover.h"
 #include "tcutil.h"
 #include "unify.h"
+#include "session.h"
 #include "warn.h"
 using Absyn;
 using Core;
@@ -36,82 +37,72 @@ namespace Unify;
 datatype exn{Unify};
 datacon(exn, Unify);
 
-// Variables set to indicate where a failure occurs
-static $(type_opt_t, type_opt_t) ts_failure = $(NULL, NULL);
-static $(bool, bool) tqs_const              = $(false, false);  // optional for ts_failure
-static const char *failure_reason           = NULL;             // why the unification failed
-
-static void fail_because(const char *`H reason) __attribute__((noreturn)) {
-  failure_reason = reason;
+static void fail_because(Session::session_t sess, const char *`H reason) __attribute__((noreturn)) {
+  sess->unify_reason = reason;
   throw &Unify_val;
 }
 
 // print out an explanation about where and why a type error
 // occurred -- this augments the high-level information with
 // low-level specific details.
-void explain_failure() {
-  if (Warn::num_errors >= Warn::max_errors)
-    return;
-  fflush(stderr);
-
+void explain_failure(Session::session_t sess) {
   // for qualifier mismatches, there's no need to print out the types
-  if (strcmp("qualifiers don't match", failure_reason) == 0) {
-    fprintf(stderr, "  (%s)\n", failure_reason);
+  if (strcmp("qualifiers don't match", sess->unify_reason) == 0) {
+    Warn::note(sess->diag, aprintf("  (%s)\n", sess->unify_reason));
     return;
   }
   // for effects, we need to tell the pretty printer to print them out
-  if (strcmp("function effects do not match", failure_reason) == 0) {
-    let p               = Absynpp::tc_params_r;
-    p.print_all_effects = true;
-    Absynpp::set_params(&p);
-  }
-  let $(t1f, t2f) = ts_failure;
-  string_t s1     = t1f ? Absynpp::typ2string(t1f) : "<?>";
-  string_t s2     = t2f ? Absynpp::typ2string(t2f) : "<?>";
+  let params = Absynpp::tc_params_r;
+  if (strcmp("function effects do not match", sess->unify_reason) == 0)
+    params.print_all_effects = true;
+  let $(t1f, t2f) = sess->unify_types;
+  string_t s1     = t1f ? Absynpp::typ2string_with(&params, t1f) : "<?>";
+  string_t s2     = t2f ? Absynpp::typ2string_with(&params, t2f) : "<?>";
   int pos         = 2;
-  fprintf(stderr, "  %s", s1);
+  string_t text   = aprintf("  %s", s1);
   pos += numelts(s1);
   if (pos + 5 >= 80) {
-    fprintf(stderr, "\n\t");
-    pos = 8;
+    text = strconcat(text, "\n\t");
+    pos  = 8;
   } else {
-    fprintf(stderr, " ");
+    text = strconcat(text, " ");
     pos++;
   }
-  fprintf(stderr, "and ");
+  text = strconcat(text, "and ");
   pos += 4;
   if (pos + numelts(s2) >= 80) {
-    fprintf(stderr, "\n\t");
-    pos = 8;
+    text = strconcat(text, "\n\t");
+    pos  = 8;
   }
-  fprintf(stderr, "%s ", s2);
+  text = aprintf("%s%s ", text, s2);
   pos += numelts(s2) + 1;
   if (pos + 17 >= 80) {
-    fprintf(stderr, "\n\t");
-    pos = 8;
+    text = strconcat(text, "\n\t");
+    pos  = 8;
   }
-  fprintf(stderr, "are not compatible. ");
+  text = strconcat(text, "are not compatible. ");
   pos += 17;
-  if (failure_reason != NULL) {
-    if (pos + strlen(failure_reason) >= 80)
-      fprintf(stderr, "\n\t");
-    fprintf(stderr, "(%s)", failure_reason);
+  if (sess->unify_reason != NULL) {
+    if (pos + strlen(sess->unify_reason) >= 80)
+      text = strconcat(text, "\n\t");
+    text = aprintf("%s(%s)", text, sess->unify_reason);
   }
-  fprintf(stderr, "\n");
-  fflush(stderr);
+  Warn::note(sess->diag, strconcat(text, "\n"));
 }
 
 // e1 and e2 represent requires/ensures clauses and we're to check
 // logical equivalence.
-static bool check_logical_equivalence(list_t<AssnDef::term_t> terms,
+static bool check_logical_equivalence(Session::session_t sess, list_t<AssnDef::term_t> terms,
                                       AssnDef::existassnfn_opt_t eaf1opt,
                                       AssnDef::existassnfn_opt_t eaf2opt) {
   let a1 = (eaf1opt == NULL) ? (AssnDef::assn_t)&AssnDef::true_assn
-                             : AssnDef::existassnfn2assn(eaf1opt, terms);
+                             : AssnDef::existassnfn2assn(sess, eaf1opt, terms);
   let a2 = (eaf2opt == NULL) ? (AssnDef::assn_t)&AssnDef::true_assn
-                             : AssnDef::existassnfn2assn(eaf2opt, terms);
-  return ((AssnDef::simple_prove(a1, a2) || PrattProver::constraint_prove(a1, a2)) &&
-          (AssnDef::simple_prove(a2, a1) || PrattProver::constraint_prove(a2, a1)));
+                             : AssnDef::existassnfn2assn(sess, eaf2opt, terms);
+  return ((AssnDef::simple_prove(sess, a1, a2) ||
+           PrattProver::constraint_prove(sess, a1, a2)) &&
+          (AssnDef::simple_prove(sess, a2, a1) ||
+           PrattProver::constraint_prove(sess, a2, a1)));
 }
 
 bool unify_kindbound(kindbound_t kb1, kindbound_t kb2) {
@@ -141,16 +132,16 @@ bool unify_kindbound(kindbound_t kb1, kindbound_t kb2) {
 
 // see if evar occurs within t and also check that every free type
 // variable in t occurs within the list env.
-void occurs(type_t evar, region_t<`r> r, list_t<tvar_t,`r> env, type_t t) {
+void occurs(Session::session_t sess, type_t evar, region_t<`r> r, list_t<tvar_t,`r> env, type_t t) {
   t = compress(t);
   switch (t) {
     case &VarType(tv):
       if (!List::mem(Tcutil::fast_tvar_cmp, env, tv))
-        fail_because("type variable would escape scope");
+        fail_because(sess, "type variable would escape scope");
       break;
     case &Evar(_, rg, _, *sopt):
       if (t == evar)
-        fail_because("occurs check");
+        fail_because(sess, "occurs check");
       if (rg != NULL)
         Warn::impos2("occurs check: constrained Evar in compressed type");
       // check to see if sopt is a subset of env
@@ -168,45 +159,45 @@ void occurs(type_t evar, region_t<`r> r, list_t<tvar_t,`r> env, type_t t) {
       }
       break;
     case &PointerType(pinfo):
-      occurs(evar, r, env, pinfo.elt_type);
-      occurs(evar, r, env, pinfo.ptr_atts.eff);
-      occurs(evar, r, env, pinfo.ptr_atts.nullable);
-      occurs(evar, r, env, pinfo.ptr_atts.bounds);
-      occurs(evar, r, env, pinfo.ptr_atts.zero_term);
-      occurs(evar, r, env, pinfo.ptr_atts.autoreleased);
+      occurs(sess, evar, r, env, pinfo.elt_type);
+      occurs(sess, evar, r, env, pinfo.ptr_atts.eff);
+      occurs(sess, evar, r, env, pinfo.ptr_atts.nullable);
+      occurs(sess, evar, r, env, pinfo.ptr_atts.bounds);
+      occurs(sess, evar, r, env, pinfo.ptr_atts.zero_term);
+      occurs(sess, evar, r, env, pinfo.ptr_atts.autoreleased);
       break;
       // FIX: shouldn't we check for occurrence within the bound?
     case &ArrayType(ArrayInfo{t2, _, _, zt, _}):
-      occurs(evar, r, env, t2);
-      occurs(evar, r, env, zt);
+      occurs(sess, evar, r, env, t2);
+      occurs(sess, evar, r, env, zt);
       break;
     // FIX: shouldn't we check for occurrence within requires and ensures
     // clauses?
     case &FnType(FnInfo{tvs, eff, rt_tq, rt, args, _, cyc_varargs, rgn_po, ...}):
       env = List::rappend(r, tvs, env);
       if (eff != NULL)
-        occurs(evar, r, env, eff);
-      occurs(evar, r, env, rt);
+        occurs(sess, evar, r, env, eff);
+      occurs(sess, evar, r, env, rt);
       for (; args != NULL; args = args->tl)
-        occurs(evar, r, env, (*args->hd)[2]);
+        occurs(sess, evar, r, env, (*args->hd)[2]);
       if (cyc_varargs != NULL)
-        occurs(evar, r, env, cyc_varargs->type);
+        occurs(sess, evar, r, env, cyc_varargs->type);
       for (; rgn_po != NULL; rgn_po = rgn_po->tl) {
         let &$(r1, r2) = rgn_po->hd;
-        occurs(evar, r, env, r1);
-        occurs(evar, r, env, r2);
+        occurs(sess, evar, r, env, r1);
+        occurs(sess, evar, r, env, r2);
       }
       break;
     case &AnonAggrType(_, _, fs):
       // FIX: shouldn't we check for occurrence within the requires clauses?
       for (; fs != NULL; fs = fs->tl)
-        occurs(evar, r, env, fs->hd->type);
+        occurs(sess, evar, r, env, fs->hd->type);
       break;
     case &TypedefType(_, ts, _, _):
       fallthru(ts);
     case &AppType(_, ts):
       for (; ts != NULL; ts = ts->tl)
-        occurs(evar, r, env, ts->hd);
+        occurs(sess, evar, r, env, ts->hd);
       break;
       // FIX: should check within expression of ValueofType(e)
       // FIX: should check within expression of TypeofType(e)
@@ -215,41 +206,43 @@ void occurs(type_t evar, region_t<`r> r, list_t<tvar_t,`r> env, type_t t) {
   }
 }
 
-static void unify_it(type_t t1, type_t t2, bool(@f)(`env, Absyn::type_t, Absyn::type_t),
+static void unify_it(Session::session_t sess, type_t t1, type_t t2,
+                     bool(@f)(`env, Absyn::type_t, Absyn::type_t),
 		     `env);
 
-static bool cvar_default(intptr_t a, type_t t1, type_t t2) { return false; }
+static bool cvar_default(int a, type_t t1, type_t t2) { return false; }
 // unify types t1 and t2, returning true iff the unification succeeds
-bool unify(type_t t1, type_t t2) {
+bool unify(Session::session_t sess, type_t t1, type_t t2) {
   try {
-    unify_it(t1, t2, cvar_default, 0);
+    unify_it(sess, t1, t2, cvar_default, 0);
     return true;
   } catch {
     case &Unify:
 #ifdef DEBUG
       fprintf(stderr, "Unification of <%s,%s> failed because %s\n", Absynpp::typ2string(t1),
-              Absynpp::typ2string(t2), failure_reason);
+              Absynpp::typ2string(t2), sess->unify_reason);
 #endif
       return false;
   }
 }
 
-bool unify_c(type_t t1, type_t t2, bool(@f)(`env, Absyn::type_t, Absyn::type_t),
+bool unify_c(Session::session_t sess, type_t t1, type_t t2,
+             bool(@f)(`env, Absyn::type_t, Absyn::type_t),
 	     `env e) {
   try {
-    unify_it(t1, t2, f, e);
+    unify_it(sess, t1, t2, f, e);
     return true;
   } catch {
     case &Unify:
 #ifdef DEBUG
       fprintf(stderr, "Unification of <%s,%s> failed because %s\n", Absynpp::typ2string(t1),
-              Absynpp::typ2string(t2), failure_reason);
+              Absynpp::typ2string(t2), sess->unify_reason);
 #endif
       return false;
   }
 }
 
-using BansheeIf {
+using Bounds {
   static bool unify_cvar(list_t<constraint_t,`H> * env, type_t t1, type_t t2) {
     if (Tcutil::is_cvar_type(t1) || Tcutil::is_cvar_type(t2)) {
       _ cv1 = Tcutil::ptrbnd_cvar_equivalent(t1);
@@ -262,27 +255,27 @@ using BansheeIf {
     return false;
   }
 
-  bool unify_and_constrain(seg_t loc, type_t t1, type_t t2) {
+  bool unify_and_constrain(Session::session_t sess, seg_t loc, type_t t1, type_t t2) {
     list_t<constraint_t,`H> constraints = NULL;
-    if (unify_c(t1, t2, unify_cvar, &constraints)) {
-      return List::forall_c(add_constraint, loc, constraints);
+    if (unify_c(sess, t1, t2, unify_cvar, &constraints)) {
+      return Bounds::add_constraints(sess, loc, constraints);
     }
     return false;
   }
 }
 
 // unify two lists of types
-static void unify_list(list_t<type_t> t1, list_t<type_t> t2,
+static void unify_list(Session::session_t sess, list_t<type_t> t1, list_t<type_t> t2,
                        bool(@f)(`env, Absyn::type_t, Absyn::type_t),
 		       `env e) {
   for (; t1 != NULL && t2 != NULL; t1 = t1->tl, t2 = t2->tl)
-    unify_it(t1->hd, t2->hd, f, e);
+    unify_it(sess, t1->hd, t2->hd, f, e);
   if (t1 != NULL || t2 != NULL)
     throw &Unify_val;
 }
 
 // unify two type qualifiers -- throws Unify unless they are the same
-static void unify_tqual(tqual_t tq1, type_t t1, tqual_t tq2, type_t t2) {
+static void unify_tqual(Session::session_t sess, tqual_t tq1, type_t t1, tqual_t tq2, type_t t2) {
   if (tq1.print_const && !tq1.real_const)
     Warn::impos2("tq1 real_const not set.");
   if (tq2.print_const && !tq2.real_const)
@@ -290,13 +283,10 @@ static void unify_tqual(tqual_t tq1, type_t t1, tqual_t tq2, type_t t2) {
 
   if ((tq1.real_const != tq2.real_const) || (tq1.q_volatile != tq2.q_volatile) ||
       (tq1.q_restrict != tq2.q_restrict)) {
-    ts_failure     = $(t1, t2);
-    tqs_const      = $(tq1.real_const, tq2.real_const);
-    failure_reason = "qualifiers don't match";
+    sess->unify_types  = $(t1, t2);
+    sess->unify_reason = "qualifiers don't match";
     throw &Unify_val;
   }
-  // clear these flags for error reporting purpose
-  tqs_const = $(false, false);
 }
 
 // "unify" two effects
@@ -310,29 +300,32 @@ static void unify_tqual(tqual_t tq1, type_t t1, tqual_t tq2, type_t t2) {
 // What we should really do:  generate some set equalities and hold
 // on to them.  Then try to simplify and solve them later on after
 // things have become more constrained.
-static bool unify_effect(type_t e1, type_t e2) {
-  e1 = Tcutil::normalize_effect(e1);
-  e2 = Tcutil::normalize_effect(e2);
-  if (Tcutil::subset_effect(false, e1, e2) && Tcutil::subset_effect(false, e2, e1))
+static bool unify_effect(Session::session_t sess, type_t e1, type_t e2) {
+  e1 = Tcutil::normalize_effect(sess, e1);
+  e2 = Tcutil::normalize_effect(sess, e2);
+  if (Tcutil::subset_effect(sess, false, e1, e2) &&
+      Tcutil::subset_effect(sess, false, e2, e1))
     return true;
-  if (Tcutil::subset_effect(true, e1, e2) && Tcutil::subset_effect(true, e2, e1))
+  if (Tcutil::subset_effect(sess, true, e1, e2) &&
+      Tcutil::subset_effect(sess, true, e2, e1))
     return true;
   return false;
 }
 
-static bool unify_const_exp_opt(exp_opt_t e1, exp_opt_t e2) {
+static bool unify_const_exp_opt(Session::session_t sess, exp_opt_t e1, exp_opt_t e2) {
   if (e1 == NULL && e2 == NULL)
     return true;
   if (e1 == NULL || e2 == NULL)
     return false;
-  return Evexp::same_uint_const_exp(e1, e2);
+  return Evexp::same_uint_const_exp(sess, e1, e2);
 }
 
 // the real work of unification
-static void unify_it(type_t t1, type_t t2, bool(@cvaruf)(`env, Absyn::type_t, Absyn::type_t),
+static void unify_it(Session::session_t sess, type_t t1, type_t t2,
+                     bool(@cvaruf)(`env, Absyn::type_t, Absyn::type_t),
 		     `env env) {
-  ts_failure     = $(t1, t2);
-  failure_reason = NULL;
+  sess->unify_types  = $(t1, t2);
+  sess->unify_reason = NULL;
   t1             = compress(t1);
   t2             = compress(t2);
   if (t1 == t2)
@@ -344,7 +337,7 @@ static void unify_it(type_t t1, type_t t2, bool(@cvaruf)(`env, Absyn::type_t, Ab
       else if (Kinds::kind_leq((*kind2opt)->v, (*kind1opt)->v))
         *kind1opt = *kind2opt;
       else
-        fail_because("kinds are incompatible");
+        fail_because(sess, "kinds are incompatible");
       *t2r = t1;
       // list intersection, trying to avoid allocation
       let s1 = (*s1opt)->v;
@@ -377,45 +370,56 @@ static void unify_it(type_t t1, type_t t2, bool(@cvaruf)(`env, Absyn::type_t, Ab
     case $(_, &Evar(kind1, *ref1_ref, _, s1opt)):
       // check that the evar doesn't occur in t2 and that any free variables
       // of t2 are contained in s1.
-      occurs(t1, heap_region, s1opt->v, t2);
-      let kind2 = Tcutil::type_kind(t2);
+      occurs(sess, t1, heap_region, s1opt->v, t2);
+      let kind2 = Tcutil::type_kind(sess, t2);
       // we can constrain the Evar to be equal to t2 only when the kind of
       // the evar is greater than or equal to the kind of t2
       if (Kinds::kind_leq(kind2, kind1->v)) {
         *ref1_ref = t2;
         return;
       }
+      // A boxed type variable can stand for a word kind one: generic code
+      // stores every value of a type variable in a word.
+      if (kind1->v->kind == WordKind && kind2->kind == BoxKind) {
+        switch (t2) {
+          case &VarType(_):
+            *ref1_ref = t2;
+            return;
+          default:
+            break;
+        }
+      }
       // this is a special hack to deal with the fact that a boxed evar
       // can't unify with a pointer type where we don't know whether or
       // not it's a ? pointer vs. a * or @ pointer.
       switch (t2) {
-        case &PointerType(pinfo) && kind1->v->kind == BoxKind:
+        case &PointerType(pinfo) && (kind1->v->kind == BoxKind || kind1->v->kind == WordKind):
           let c = compress(pinfo.ptr_atts.bounds);
           switch (c) {
             case &Cvar(...):  // we must constraint this to a boxed kind
-              BansheeIf::add_constraint(0, BansheeIf::equality_constraint(c, thinconst()));
+              Bounds::add_constraint(sess, 0, Bounds::equality_constraint(c, thinconst()));
               fallthru;
             case &Evar(...):
-              if (!unify_c(c, bounds_one(), cvaruf, env))
+              if (!unify_c(sess, c, bounds_one(), cvaruf, env))
                 fallthru;
               *ref1_ref = t2;
               return;
             default:
-              ts_failure = $(t1, t2);
-              fail_because("kinds are incompatible");
+              sess->unify_types = $(t1, t2);
+              fail_because(sess, "kinds are incompatible");
           }
         default:
-          ts_failure = $(t1, t2);
-          fail_because("kinds are incompatible");
+          sess->unify_types = $(t1, t2);
+          fail_because(sess, "kinds are incompatible");
       }
 
     case $(&Evar(...), _):  // t2 is an evar, t1 is not, so swap
-      unify_it(t2, t1, cvaruf, env);
+      unify_it(sess, t2, t1, cvaruf, env);
       return;
     case $(&Cvar(...), _):
     case $(_, &Cvar(...)):
       if (!cvaruf(env, t2, t1)) {
-        fail_because("constraint variables could not be unified");
+        fail_because(sess, "constraint variables could not be unified");
       }
       break;
       /*   case $(&AppType(&AccessCon,_), _): */
@@ -424,27 +428,27 @@ static void unify_it(type_t t1, type_t t2, bool(@cvaruf)(`env, Absyn::type_t, Ab
     case $(_, &AppType(&JoinCon, _)):
     case $(&AppType(&RgnsCon, _), _):
     case $(_, &AppType(&RgnsCon, _)):
-      if (!unify_effect(t1, t2))
-        fail_because("effects don't unify");
+      if (!unify_effect(sess, t1, t2))
+        fail_because(sess, "effects don't unify");
       return;
 
     case $(&AppType(&AqualConstCon(aqv1), _), &AppType(&AqualConstCon(aqv2), _)):  // case 1
       if (aqv1 != aqv2) {
-        ts_failure = $(t1, t2);
-        fail_because("(different alias qualifiers)");
+        sess->unify_types = $(t1, t2);
+        fail_because(sess, "(different alias qualifiers)");
       }
       break;
     case $(&AppType(&AqualVarCon, &List{&VarType(...), _}),
            &AppType(&AqualConstCon(_), _)):  // case 2
     case $(&AppType(&AqualConstCon(_), _), &AppType(&AqualVarCon, &List{&VarType(...), _})):  // 2'
-      fail_because("(abstracted type variable doesn't unify with constant)");
+      fail_because(sess, "(abstracted type variable doesn't unify with constant)");
     case $(&AppType(&AqualConstCon(_), _), &AppType(&AqualVarCon, &List{&Evar(...), _})):  // 3'
-      unify_it(t2, t1, cvaruf, env);
+      unify_it(sess, t2, t1, cvaruf, env);
       break;
     case $(&AppType(&AqualVarCon, &List{&Evar(k, *ref, ...), bnd}),
            &AppType(&AqualConstCon(aqv), _)):  // case 3
       if (!Kinds::kind_eq(k->v, &Kinds::aqk))
-        fail_because("(incompatible kind)");
+        fail_because(sess, "(incompatible kind)");
       *ref = t1;  // bounds check done externally in the case of fncall_e, or
                   // aggregate_e
       break;
@@ -452,29 +456,29 @@ static void unify_it(type_t t1, type_t t2, bool(@cvaruf)(`env, Absyn::type_t, Ab
            &AppType(&AqualVarCon, &List{&VarType(tv1), _})):  // case 4
       if (tv2->identity != tv1->identity)  // this is the case of existential pattern matching,
                                            // function return, ...
-        fail_because("(variable types are not the same)");
+        fail_because(sess, "(variable types are not the same)");
       break;
     case $(&AppType(&AqualVarCon, &List{&AppType(&AqualsCon, &List{tv2, _}), _}),
            &AppType(&AqualVarCon, &List{&AppType(&AqualsCon, &List{tv1, _}), _})):  // case 4'
       if (Tcutil::typecmp(tv2, tv1))
-        fail_because("(aquals(`a) variables are not the same)");
+        fail_because(sess, "(aquals(`a) variables are not the same)");
       break;
     case $(&AppType(&AqualVarCon, &List{&VarType(...), _}),
            &AppType(&AqualVarCon, &List{&Evar(...), _})):  // 5'
-      unify_it(t2, t1, cvaruf, env);
+      unify_it(sess, t2, t1, cvaruf, env);
       break;
     case $(&AppType(&AqualVarCon, &List{&Evar(k, *ref, _, s2_opt), _}),
            &AppType(&AqualVarCon, &List{&VarType(tv), bnd})):  // case 5
       // check that tv is legal in the evar's environment
-      occurs(t1, heap_region, s2_opt->v, t2);
+      occurs(sess, t1, heap_region, s2_opt->v, t2);
       // check that kinds are compatible
-      if (!Kinds::kind_eq(k->v, Tcutil::type_kind(t1)))
-        fail_because("(incompatible kinds");
+      if (!Kinds::kind_eq(k->v, Tcutil::type_kind(sess, t1)))
+        fail_because(sess, "(incompatible kinds");
       *ref = t1;  // bounds checking for fncall_e, aggregate_e done externally
       break;
     case $(&AppType(&AqualVarCon, &List{ev2 as & Evar(...), _}),
            &AppType(&AqualVarCon, &List{ev1 as & Evar(...), _})):  // case 6
-      unify_it(ev1, ev2, cvaruf, env);
+      unify_it(sess, ev1, ev2, cvaruf, env);
       /*     if(id1 != id2) {      //need to check s2opt and s1opt */
       /*       if(!Kinds::kind_eq(k2->v, k1->v)) //force kinds to be the *same*
        */
@@ -484,63 +488,63 @@ static void unify_it(type_t t1, type_t t2, bool(@cvaruf)(`env, Absyn::type_t, Ab
       break;
     case $(&AppType(c1, ts1), &AppType(c2, ts2)):
       if (Tcutil::tycon_cmp(c1, c2) != 0)
-        fail_because("different type constructors");
-      unify_list(ts1, ts2, cvaruf, env);
+        fail_because(sess, "different type constructors");
+      unify_list(sess, ts1, ts2, cvaruf, env);
       return;
 
     case $(&VarType(tv2), &VarType(tv1)):
       // identities should be resolved
       if (tv2->identity != tv1->identity)
-        fail_because("variable types are not the same");
+        fail_because(sess, "variable types are not the same");
       return;
 
     case $(&PointerType(PtrInfo(t2a, tqual2a, PtrAtts(rgn2, null2a, b2, zt2, _, rel2, aq2))),
            &PointerType(PtrInfo(t1a, tqual1a, PtrAtts(rgn1, null1a, b1, zt1, _, rel1, aq1)))):
-      unify_it(t1a, t2a, cvaruf, env);
-      unify_it(rgn2, rgn1, cvaruf,
+      unify_it(sess, t1a, t2a, cvaruf, env);
+      unify_it(sess, rgn2, rgn1, cvaruf,
                env);  // the whole reason regions are "types"
-      let orig_failure = failure_reason;
-      unify_it(aq2, aq1, cvaruf, env);
+      let orig_failure = sess->unify_reason;
+      unify_it(sess, aq2, aq1, cvaruf, env);
 
-      if (!unify_c(zt1, zt2, cvaruf, env)) {
-        ts_failure = $(t1, t2);
-        fail_because("not both zero terminated");
+      if (!unify_c(sess, zt1, zt2, cvaruf, env)) {
+        sess->unify_types = $(t1, t2);
+        fail_because(sess, "not both zero terminated");
       }
-      if (!unify_c(rel1, rel2, cvaruf, env)) {
-        ts_failure = $(t1, t2);
-        fail_because("not both autoreleased");
+      if (!unify_c(sess, rel1, rel2, cvaruf, env)) {
+        sess->unify_types = $(t1, t2);
+        fail_because(sess, "not both autoreleased");
       }
-      unify_tqual(tqual1a, t1a, tqual2a, t2a);
-      if (!unify_c(b1, b2, cvaruf, env)) {
-        ts_failure = $(t1, t2);
-        fail_because("different pointer bounds");
+      unify_tqual(sess, tqual1a, t1a, tqual2a, t2a);
+      if (!unify_c(sess, b1, b2, cvaruf, env)) {
+        sess->unify_types = $(t1, t2);
+        fail_because(sess, "different pointer bounds");
       }
       // Don't force the nullable's to be the same when the bounds are dyn.
       switch (compress(b1)) {
         case &AppType(&FatCon, _):
-          failure_reason = orig_failure;
+          sess->unify_reason = orig_failure;
           return;
         default:
-          if (!unify_c(null1a, null2a, cvaruf, env)) {
-            ts_failure = $(t1, t2);
-            fail_because("one pointer may be NULL while the other cannot");
+          if (!unify_c(sess, null1a, null2a, cvaruf, env)) {
+            sess->unify_types = $(t1, t2);
+            fail_because(sess, "one pointer may be NULL while the other cannot");
           }
           return;
       }
 
     case $(&ValueofType(e1), &ValueofType(e2)):
-      if (!Evexp::same_uint_const_exp(e1, e2))
-        fail_because("cannot prove expressions are the same");
+      if (!Evexp::same_uint_const_exp(sess, e1, e2))
+        fail_because(sess, "cannot prove expressions are the same");
       return;
 
     case $(&ArrayType(ArrayInfo{t2a, tq2a, e1, zt1, _}),
            &ArrayType(ArrayInfo{t1a, tq1a, e2, zt2, _})):
-      unify_it(t1a, t2a, cvaruf, env);
-      unify_tqual(tq1a, t1a, tq2a, t2a);
-      failure_reason = "not both zero terminated";
-      unify_it(zt1, zt2, cvaruf, env);
-      if (!unify_const_exp_opt(e1, e2))
-        fail_because("different array sizes");
+      unify_it(sess, t1a, t2a, cvaruf, env);
+      unify_tqual(sess, tq1a, t1a, tq2a, t2a);
+      sess->unify_reason = "not both zero terminated";
+      unify_it(sess, zt1, zt2, cvaruf, env);
+      if (!unify_const_exp_opt(sess, e1, e2))
+        fail_because(sess, "different array sizes");
       return;
 
     case $(&FnType(FnInfo{tvs2,       eff2,         rt_tq2,        rt2,     args2,
@@ -555,11 +559,11 @@ static void unify_it(type_t t1, type_t t2, bool(@cvaruf)(`env, Absyn::type_t, Ab
       list_t<$(tvar_t, type_t) @`rgn,`rgn> inst = NULL;
       while (tvs1 != NULL) {
         if (tvs2 == NULL)
-          fail_because("second function type has too few type variables");
+          fail_because(sess, "second function type has too few type variables");
         let kb1 = tvs1->hd->kind;
         let kb2 = tvs2->hd->kind;
         if (!unify_kindbound(kb1, kb2))
-          fail_because((const char *)aprintf(
+          fail_because(sess, (const char *)aprintf(
               "type var %s has different kinds %s and %s", Absynpp::tvar2string(tvs1->hd),
               Kinds::kind2string(Kinds::tvar_kind(tvs1->hd, &Kinds::bk)),
               Kinds::kind2string(Kinds::tvar_kind(tvs2->hd, &Kinds::bk))));
@@ -568,47 +572,45 @@ static void unify_it(type_t t1, type_t t2, bool(@cvaruf)(`env, Absyn::type_t, Ab
         tvs2 = tvs2->tl;
       }
       if (tvs2 != NULL)
-        fail_because("second function type has too many type variables");
+        fail_because(sess, "second function type has too many type variables");
       if (inst != NULL) {
         let newftype1 = new FnType(FnInfo{
             NULL,       eff1,   rt_tq1,       rt1,           args1,   c_vararg1,  cyc_vararg1,
             qb1,        atts1,  chk1,         chk_relns1,    req1,    req_relns1, ens1,
             ens_relns1, thrws1, thrws_relns1, return_value1, argvds1, effc1});
-        let newftype2 = Tcutil::rsubstitute(
+        let newftype2 = Tcutil::rsubstitute(sess,
             rgn, inst,
             new FnType(FnInfo{NULL,       eff2,         rt_tq2,        rt2,     args2,
                               c_vararg2,  cyc_vararg2,  qb2,           atts2,   chk2,
                               chk_relns2, req2,         req_relns2,    ens2,    ens_relns2,
                               thrws2,     thrws_relns2, return_value2, argvds2, effc2}));
-        unify_it(newftype1, newftype2, cvaruf, env);
+        unify_it(sess, newftype1, newftype2, cvaruf, env);
         return;
       }
     }
-      unify_it(rt1, rt2, cvaruf, env);
-      unify_tqual(rt_tq1, rt1, rt_tq2, rt2);
-      for (; args1 != NULL && args2 != NULL; args1 = args1->tl, args2 = args2->tl) {
-        let $(_, tqa, ta) = *args1->hd;
-        let $(_, tqb, tb) = *args2->hd;
-        unify_it(ta, tb, cvaruf, env);
-        unify_tqual(tqa, ta, tqb, tb);
-      }
-      ts_failure = $(t1, t2);
+      unify_it(sess, rt1, rt2, cvaruf, env);
+      unify_tqual(sess, rt_tq1, rt1, rt_tq2, rt2);
+      // A qualifier on a parameter itself isn't part of the type of the
+      // function.
+      for (; args1 != NULL && args2 != NULL; args1 = args1->tl, args2 = args2->tl)
+        unify_it(sess, (*args1->hd)[2], (*args2->hd)[2], cvaruf, env);
+      sess->unify_types = $(t1, t2);
       if (args1 != NULL || args2 != NULL)
-        fail_because("function types have different number of arguments");
+        fail_because(sess, "function types have different number of arguments");
       if (c_vararg1 != c_vararg2)
-        fail_because("only one function type takes C varargs");
+        fail_because(sess, "only one function type takes C varargs");
       // unify any cyclone varargs
       switch ($(cyc_vararg1, cyc_vararg2)) {
         case $(NULL, NULL):
           break;
         case $(NULL, _):
         case $(_, NULL):
-          fail_because("only one function type takes varargs");
+          fail_because(sess, "only one function type takes varargs");
         case $(&VarargInfo{n1, tq1, tp1, i1}, &VarargInfo{n2, tq2, tp2, i2}):
-          unify_it(tp1, tp2, cvaruf, env);
-          unify_tqual(tq1, tp1, tq2, tp2);
+          unify_it(sess, tp1, tp2, cvaruf, env);
+          unify_tqual(sess, tq1, tp1, tq2, tp2);
           if (i1 != i2)
-            fail_because("only one function type injects varargs");
+            fail_because(sess, "only one function type injects varargs");
       }
       // It's important to unify the effects and po after the arguments and
       // result so that the effects are pinned down as much as possible.
@@ -618,82 +620,83 @@ static void unify_it(type_t t1, type_t t2, bool(@cvaruf)(`env, Absyn::type_t, Ab
       else if (eff1 == NULL || eff2 == NULL)
         bad_effect = true;
       else
-        bad_effect = !unify_effect(eff1, eff2);
-      ts_failure = $(t1, t2);
+        bad_effect = !unify_effect(sess, eff1, eff2);
+      sess->unify_types = $(t1, t2);
       if (bad_effect)
-        fail_because((const char *)aprintf("function effects (%s,%s) do not match",
+        fail_because(sess, (const char *)aprintf("function effects (%s,%s) do not match",
                                            eff1 ? Absynpp::typ2string(eff1) : (string_t) "-",
                                            eff2 ? Absynpp::typ2string(eff2) : (string_t) "-"));
       if (!Atts::equiv_fn_atts(atts2, atts1))
-        fail_because("function types have different attributes");
+        fail_because(sess, "function types have different attributes");
       // replace this with effect constraint comparison
-      if (Tcutil::cmp_effect_constraints(effc1, effc2))
-        fail_because("function types have different effect constraints");
+      if (Tcutil::cmp_effect_constraints(sess, effc1, effc2))
+        fail_because(sess, "function types have different effect constraints");
       /*     if (!Tcutil::same_rgn_po(rpo2,rpo1)) */
       /*       fail_because("function types have different region lifetime
        * orderings"); */
       let terms = NULL;
       for (let vds = argvds1; vds != NULL; vds = vds->tl)
-        terms = new List{AssnDef::fresh_var((vds->hd == NULL ? NULL : vds->hd),
+        terms = new List{AssnDef::fresh_var(sess, (vds->hd == NULL ? NULL : vds->hd),
                                             (vds->hd == NULL) ? NULL : vds->hd->type),
                          terms};
       terms = imp_rev(terms);
       // add in pre_memory term
-      terms = new List{AssnDef::fresh_var(NULL, NULL), terms};
+      terms = new List{AssnDef::fresh_var(sess, NULL, NULL), terms};
       // FIX:  @checks clauses must really, really be equivalent in
       // terms of the memory they produce, not just the assertion...
       // perhaps the thing to do is have not only a chk_relns but
       // also chk_term (representing the output memory).
-      if (!check_logical_equivalence(terms, chk_relns1, chk_relns2))
-        fail_because("@check clauses not equivalent");
-      if (!check_logical_equivalence(terms, req_relns1, req_relns2))
-        fail_because("@requires clauses not equivalent");
+      if (!check_logical_equivalence(sess, terms, chk_relns1, chk_relns2))
+        fail_because(sess, "@check clauses not equivalent");
+      if (!check_logical_equivalence(sess, terms, req_relns1, req_relns2))
+        fail_because(sess, "@requires clauses not equivalent");
       // add in new_memory term
-      terms = new List{AssnDef::fresh_var(NULL, NULL), terms};
-      if (!check_logical_equivalence(new List{AssnDef::fresh_var(NULL, NULL), terms}, ens_relns1,
-                                     ens_relns2))
-        fail_because("@ensures clauses not equivalent");
-      if (!check_logical_equivalence(terms, thrws_relns1, thrws_relns2))
-        fail_because("@throws clauses not equivalent");
+      terms = new List{AssnDef::fresh_var(sess, NULL, NULL), terms};
+      if (!check_logical_equivalence(sess,
+              new List{AssnDef::fresh_var(sess, NULL, NULL), terms}, ens_relns1,
+              ens_relns2))
+        fail_because(sess, "@ensures clauses not equivalent");
+      if (!check_logical_equivalence(sess, terms, thrws_relns1, thrws_relns2))
+        fail_because(sess, "@throws clauses not equivalent");
       return;
 
     case $(&AnonAggrType(k2, tup2, fs2), &AnonAggrType(k1, tup1, fs1)):
       if (k1 != k2)
-        fail_because("struct and union type");
+        fail_because(sess, "struct and union type");
       for (; fs1 != NULL && fs2 != NULL; fs1 = fs1->tl, fs2 = fs2->tl) {
         let f1 = fs1->hd;
         let f2 = fs2->hd;
         if (strptrcmp(f1->name, f2->name) != 0)
-          fail_because("different member names");
-        unify_it(f1->type, f2->type, cvaruf, env);
-        unify_tqual(f1->tq, f1->type, f2->tq, f2->type);
-        ts_failure = $(t1, t2);
+          fail_because(sess, "different member names");
+        unify_it(sess, f1->type, f2->type, cvaruf, env);
+        unify_tqual(sess, f1->tq, f1->type, f2->tq, f2->type);
+        sess->unify_types = $(t1, t2);
         if (!Atts::same_atts(f1->attributes, f2->attributes))
-          fail_because("different attributes on member");
-        if (!unify_const_exp_opt(f1->width, f2->width))
-          fail_because("different bitfield widths on member");
-        if (!unify_const_exp_opt(f1->requires_clause, f2->requires_clause))
-          fail_because("different @requires clauses on member");
+          fail_because(sess, "different attributes on member");
+        if (!unify_const_exp_opt(sess, f1->width, f2->width))
+          fail_because(sess, "different bitfield widths on member");
+        if (!unify_const_exp_opt(sess, f1->requires_clause, f2->requires_clause))
+          fail_because(sess, "different @requires clauses on member");
       }
       if (fs1 != NULL || fs2 != NULL)
-        fail_because("different number of members");
+        fail_because(sess, "different number of members");
       return;
 
     case $(&TypedefType(_, ts1, td1, _), &TypedefType(_, ts2, td2, _)):
       if (td1 != td2)
-        fail_because("different abstract typedefs");
-      failure_reason = "type parameters to typedef differ";
-      unify_list(ts1, ts2, cvaruf, env);
+        fail_because(sess, "different abstract typedefs");
+      sess->unify_reason = "type parameters to typedef differ";
+      unify_list(sess, ts1, ts2, cvaruf, env);
       return;
 
     case $(&SubsetType(vd1, _, a1), &SubsetType(vd2, _, a2)):
-      if (!unify(vd1->type, vd2->type))
-        fail_because("@subset types have distinct base types");
-      let t = AssnDef::fresh_var(vd1, vd1->type);
-      if (!check_logical_equivalence(new List{t, NULL}, a1, a2))
-        fail_because("@subset predicates are not equivalent");
+      if (!unify(sess, vd1->type, vd2->type))
+        fail_because(sess, "@subset types have distinct base types");
+      let t = AssnDef::fresh_var(sess, vd1, vd1->type);
+      if (!check_logical_equivalence(sess, new List{t, NULL}, a1, a2))
+        fail_because(sess, "@subset predicates are not equivalent");
       return;
     default:
-      throw &Unify_val;  // caller in charge failure_reason
+      throw &Unify_val;  // caller in charge sess->unify_reason
   }
 }

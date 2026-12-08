@@ -37,44 +37,10 @@ namespace Flags {
 
   extern bool no_reaps;
 
-  extern bool override_fat;
   extern bool interproc;
-  extern bool resolve;
-  extern bool no_merge;
   // if true, the parser ignores the "register" scope, simply translating
   // it as public (the default)
   extern bool no_register;
-
-  // true for printing a warning when a declaration shadows an outer binding
-  extern bool warn_override;
-
-  // true for getting more warnings from the type-checker:
-  // * read-only union fields (becasuse untagged and not-bits-only)
-  // * assignments in tests (often means = should be ==)
-  // * unnecessary (and meaningless) dereferences of function pointers
-  extern bool tc_aggressive_warn;
-
-  // true for printing a warning when an alias coercion is implicitly
-  // introduced (when coercing a function argument)
-  extern bool warn_alias_coerce;
-
-  // true for printing a warning when a region-outlives relationship
-  // is used for implicitly coercing an expression
-  extern bool warn_region_coerce;
-
-  // true for printing when we lose a unique pointer
-  extern bool warn_lose_unique;
-
-  // true for printing a warning when a bounds-check (for a subscript)
-  // is inserted into the generated C code
-  extern bool warn_bounds_checks;
-
-  // true for printing a warning when a null-check (for a dereference)
-  // is inserted into the generated C code
-  extern bool warn_all_null_deref;
-
-  // true for printing a warning whenever a (dynamic) assert might fail
-  extern bool warn_assert;
 
   // true for do not expand typedefs to their definitions when generating
   // C code
@@ -146,9 +112,6 @@ namespace Flags {
   // controls how big terms can grow before we abstract them into a variable
   // within the prover.
   extern unsigned int max_vc_term_size;
-
-  // sets every flag with warn in its name
-  void set_all_warnings();
 
   // when set to true, does a better job in vcgen for calculating
   // loop invariants.

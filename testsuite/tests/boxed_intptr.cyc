@@ -25,8 +25,8 @@ void test_tuples() {
 
 void test_pointers() {
   intptr_t a[2] = {9, 10};
-  CT_ASSERT(get(&a[1]) == 10);
-  set(&a[0], 11);
+  CT_ASSERT(get((intptr_t @)&a[1]) == 10);
+  set((intptr_t @)&a[0], 11);
   CT_ASSERT(a[0] == 11 && a[1] == 10);
 }
 

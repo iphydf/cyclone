@@ -24,7 +24,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <time.h>  // for clock()
 
 #include "bget.h"
@@ -61,24 +60,34 @@ static size_t region_get_free_bytes(struct _RegionHandle *);
 static size_t region_get_total_bytes(struct _RegionHandle *);
 void _free_region(struct _RegionHandle *);
 
+// The size of n elements of t bytes, or Bad_alloc if that's too big. A size
+// that wraps around would give a small block to a caller that thinks it has
+// room for n elements.
+static size_t calloc_size(size_t n, size_t t) {
+  size_t s;
+  if (__builtin_mul_overflow(n, t, &s) || s >= MAX_ALLOC_SIZE)
+    _throw_badalloc();
+  return s;
+}
+
 // FIX: I'm putting GC_calloc and GC_calloc_atomic in here as just
 // calls to GC_malloc and GC_malloc_atomic respectively.  This will
 // *not* work for the nogc option.
-void *GC_calloc(size_t n, size_t t) { return (void *)GC_malloc(n * t); }
+void *GC_calloc(size_t n, size_t t) { return (void *)GC_malloc(calloc_size(n, t)); }
 
 void *GC_realloc_hint(void *x, size_t old_size, size_t new_size) {
   return (void *)GC_realloc(x, new_size);
 }
 
 void *GC_calloc_atomic(size_t n, size_t t) {
-  size_t p = n * t;
+  size_t p = calloc_size(n, t);
   // the collector does not zero things when you call malloc atomic...
   void *res = GC_malloc_atomic(p);
   if (res == NULL) {
     errprintf("GC_calloc_atomic failure");
     _throw_badalloc();
   }
-  bzero(res, p);
+  memset(res, 0, p);
   return res;
 }
 
@@ -109,10 +118,10 @@ void *_bounded_GC_malloc_atomic(size_t n, const char *file, int lineno) {
   return res;
 }
 void *_bounded_GC_calloc(size_t n, size_t s, const char *file, int lineno) {
-  size_t p = n * s;
+  size_t p;
   void *res = NULL;
-  if (p >= MAX_ALLOC_SIZE) {
-    errprintf("calloc size ( = %zu ) is too big or negative\n", p);
+  if (__builtin_mul_overflow(n, s, &p) || p >= MAX_ALLOC_SIZE) {
+    errprintf("calloc size ( = %zu * %zu ) is too big or negative\n", n, s);
     _throw_badalloc_fn(file, lineno);
   } else {
     res = GC_calloc(n, s);
@@ -123,10 +132,10 @@ void *_bounded_GC_calloc(size_t n, size_t s, const char *file, int lineno) {
   return res;
 }
 void *_bounded_GC_calloc_atomic(size_t n, size_t s, const char *file, int lineno) {
-  size_t p = n * s;
+  size_t p;
   void *res = NULL;
-  if (p >= MAX_ALLOC_SIZE) {
-    errprintf("calloc size ( = %zu ) is too big or negative\n", p);
+  if (__builtin_mul_overflow(n, s, &p) || p >= MAX_ALLOC_SIZE) {
+    errprintf("calloc size ( = %zu * %zu ) is too big or negative\n", n, s);
     _throw_badalloc_fn(file, lineno);
   } else {
     res = GC_calloc(n, s);
@@ -374,11 +383,11 @@ static void *region_vmalloc_impl(struct _RegionHandle *r, size_t s) {
 // allocate s bytes within region r
 static void *region_calloc_impl(struct _RegionHandle *r, _AliasQualHandle_t aq, size_t n,
                                 size_t t) {
-  size_t s = n * t;
+  size_t s = calloc_size(n, t);
   if (r == CYC_CORE_HEAP_REGION) {
     if (aq == CYC_CORE_REFCNT_AQUAL) {
       // allocate in the heap + 1 word for the refcount
-      refcnt_t *result = _bounded_GC_calloc(n * t + sizeof(refcnt_t), 1, __FILE__, __LINE__);
+      refcnt_t *result = _bounded_GC_calloc(s + sizeof(refcnt_t), 1, __FILE__, __LINE__);
       if (!result)
         _throw_badalloc();
       result->count = 1;
@@ -630,7 +639,7 @@ static void *reap_vmalloc_impl(struct _RegionHandle *r, size_t s) {
 
 // allocate s bytes within region r
 static void *reap_calloc_impl(struct _RegionHandle *r, _AliasQualHandle_t aq, size_t n, size_t t) {
-  return reap_malloc_impl(r, aq, (n * t));
+  return reap_malloc_impl(r, aq, calloc_size(n, t));
 }
 static void *reap_aqual_malloc_impl(_AliasQualHandle_t aq, size_t s) {
   return reap_malloc_impl(CYC_CORE_HEAP_REGION, aq, s);

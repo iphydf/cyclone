@@ -54,11 +54,11 @@ int foo2(int x, int y) {
   case $(0,y) && y == 0: return 0;
   default: break;
   }
-  y = sizeof(int);
+  y = (int)sizeof(int);
   // y = sizeof(int[]);
   // y = sizeof(int[sizeof(3)]);
-  y = sizeof(int?);
-  y = sizeof(int@);
+  y = (int)sizeof(int?);
+  y = (int)sizeof(int@);
   return y;
 }
 

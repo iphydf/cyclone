@@ -1,0 +1,147 @@
+// Errors in declarations and their types.
+#include <stdio.h>
+
+datatype exn { Thrown };
+int no_throw(int x) __attribute__((nothrow)) { throw new Thrown; }  // expect-error {{Function no_throw has attribute no_throw but may throw an exception}}
+
+struct Reused { int x; };
+union Reused { int x; int y; };  // expect-error {{cannot reuse struct names for unions and vice-versa}}
+extern union Reused *reused_as_union;  // expect-error {{expecting struct Reused instead of union Reused}}
+
+union Reused_union { int x; };
+struct Reused_union { int x; int y; };  // expect-error {{cannot reuse struct names for unions and vice-versa}}
+extern struct Reused_union *reused_as_struct;  // expect-error {{expecting union Reused_union instead of struct Reused_union}}
+
+union Never<`tag::I> {
+  int a @requires(valueof(`tag) == 1 && valueof(`tag) == 2);  // expect-error {{@requires clause may be unsatisfiable}}
+  int b @requires(valueof(`tag) == 3);
+};
+
+union Some_require<`tag::I> {
+  int a @requires(valueof(`tag) == 1);
+  int b;  // expect-error@-2 {{if one field has a @requires clause, they all must}}
+};
+
+int main(int argc, char ??argv) @checks(argc > 0) @requires(argc > 0) { return 0; }  // expect-error {{main declared with a @check clause}} expect-error {{main declared with a @requires clause}}
+
+int no_capability(int *`r p; {}) {
+  return *p;  // expect-error {{Expression accesses unavailable region `r}}
+}
+
+void needs_region(int *`r p; {`r});
+void call_no_capability(int *`r p; {}) {
+  needs_region(p);  // expect-error {{Capability `GE1+`call_no_capability+`C+`H does not cover function's effect `H+`r}}
+}
+
+void subset(int *`r p, int *`q q : `r <= `q);
+void call_subset(int *`r p, int *`q q) {
+  subset(p, q);  // expect-error {{the effect constraints are not satisfied here}}
+}
+
+void single(int *`r p : single(`r));
+void (*single_pointer)(int *`H) = single;  // expect-error {{the effect constraints are not satisfied here}}
+
+struct Pair { int x; int y; };
+union Either { int x; int y; };
+
+void too_many() {
+  struct Pair s = Pair{1, 2, 3};  // expect-error {{too many arguments to struct}}
+}
+
+void two_designators() {
+  struct Pair s = Pair{.x.y = 1, 2};  // expect-error {{multiple designators are not yet supported}} expect-error {{too few arguments to struct}}
+}
+
+void array_designator() {
+  struct Pair s = Pair{[0] = 1, 2};  // expect-error {{array designator used in argument to struct}} expect-error {{too few arguments to struct}}
+}
+
+void bad_designator() {
+  struct Pair s = Pair{.z = 1, 2};  // expect-error {{bad field designator z}} expect-error {{too few arguments to struct}}
+}
+
+void too_few() {
+  struct Pair s = Pair{1};  // expect-error {{too few arguments to struct}}
+}
+
+void two_members() {
+  union Either s = Either{1, 2};  // expect-error {{union expression should have one member}}
+}
+
+void not_lvalue(int x) {
+  int *p = &(x + 1);  // expect-error {{unary & applied to non-lvalue}}
+}
+
+void same_qual(int *@aqual(`q) `r a, int *@aqual(`q) `r2 b);
+void alias_restricted(int @{2}@aqual(UNIQUE) `H a, int *b) {
+  same_qual(a, b);  // expect-error {{Automatic alias coercion of restricted pointers not supported}} expect-error {{alias qualifier bounds violated: UNIQUE <> ALIASABLE}} expect-error {{actual argument has type int *`GE1 but formal has type int *@aqual(UNIQUE)`GE1}}
+}
+
+struct Box<`a> { `a x; };
+extern struct Box hidden;  // expect-error {{hidden type variable `EA1 isn't abstracted in type struct Box<`EA1>}} expect-error {{type struct Box<`EA1> has kind A but as used here needs kind M}}
+
+extern struct Box<int, int> *two_arguments;  // expect-error {{too many type arguments for Box}}
+
+union Untagged;
+extern @tagged union Untagged *tagged;  // expect-error {{@tagged qualfiers don't agree on union Untagged}}
+
+extern struct Undeclared<int> *undeclared;  // expect-error {{declare parameterized type Undeclared before using}}
+
+extern datatype Undeclared_datatype<int> @undeclared_datatype;  // expect-error {{declare parameterized datatype Undeclared_datatype before using}}
+
+extern struct Box<UNIQUE> *qual_argument;  // expect-error {{Kind Q used where kind A was expected}} expect-error {{type UNIQUE has kind Q but as used here needs kind A}}
+
+extern enum { Twice, Twice } twice;  // expect-error {{duplicate enum field name Twice}}
+
+struct No_zero { int @x; };
+extern struct No_zero *@zeroterm zeroterm_pointer;  // expect-error {{cannot have a pointer to zero-terminated struct No_zero elements}}
+
+extern char *{0} @zeroterm empty;  // expect-error {{zero-terminated pointer cannot point to empty sequence}}
+
+extern tag_t<valueof_t("x")> string_tag;  // expect-error {{valueof_t requires an int expression}}
+
+extern struct No_zero zeroterm_array[3] @zeroterm;  // expect-error {{cannot have a zero-terminated array of struct No_zero elements}}
+
+extern int string_bound["a"];  // expect-error {{array bounds expression is not a size_t}}
+
+void two_conventions() __attribute__((stdcall, cdecl));  // expect-error {{function can't have multiple calling conventions}}
+
+void mem_variable<`a::M>(`a *x);  // expect-error {{function abstracts Mem type variable `a}} expect-error {{functions can't abstract M types}} expect-error {{unbound type variable `GE1 when checking void (`a *`GE1 x:ALIASABLE >= aquals(`a))}}
+
+void two_formats(const char ?fmt, ...) __attribute__((format(printf, 1, 2), format(scanf, 1, 2)));  // expect-error {{function can't have multiple format attributes}} expect-error {{format descriptor is not a char * type}}
+
+datatype Arg { Arg_a };
+
+void inject_zeroterm(... inject datatype Arg @@zeroterm args);  // expect-error {{can't inject into a zeroterm pointer}} expect-error {{cannot have a pointer to zero-terminated datatype Arg elements}}
+
+void inject_fat(... inject datatype Arg ?args);  // expect-error {{can't inject into a fat pointer to datatype}}
+
+void inject_int_pointer(... inject int *args);  // expect-error {{can't inject a non-datatype type}}
+
+void inject_int(... inject int args);  // expect-error {{expecting a datatype pointer type}}
+
+void format_position(const char ?fmt, ...) __attribute__((format(printf, 2, 2)));  // expect-error {{bad format descriptor}}
+
+void format_int_pointer(int ?fmt, ...) __attribute__((format(printf, 1, 2)));  // expect-error {{format descriptor is not a string}}
+
+void format_fat(const char ?fmt, ...) __attribute__((format(printf, 1, 2)));  // expect-error {{format descriptor is not a char * type}}
+
+void format_thin(const char *fmt, ... inject parg_t args) __attribute__((format(printf, 1, 2)));  // expect-error {{format descriptor is not a char ? type}}
+
+void format_int(int fmt, ...) __attribute__((format(printf, 1, 2)));  // expect-error {{format descriptor is not a string type}}
+
+void format_vararg(const char ?fmt, ... inject datatype Arg @args) __attribute__((format(printf, 1, 2)));  // expect-error {{format attribute and vararg types don't match}}
+
+void checks_vararg(int n, ... int args) @checks(n > 0);  // expect-error {{we do not yet support @checks on vararg functions}}
+
+extern struct { int x @requires(1); } *struct_requires;  // expect-error {{@requires clause is only allowed on union members}}
+
+typedef @subset(int *x | *x >= 0) reads_memory_t;  // expect-error {{@subset predicate is not a valid assertion}}
+
+void current_region<`C>(int *`C x);  // expect-error {{cannot abstract current region `C in void <`C::E>(int *`C x)}}
+
+extern "C" {
+  int c_function(int x) { return x; }  // expect-error {{extern "C" functions cannot be implemented in Cyclone}}
+}
+
+void format_vararg_no_pointer(const char ?fmt, ... int args) __attribute__((format(printf, 1, 2)));  // expect-error {{format attribute and vararg types don't match}}

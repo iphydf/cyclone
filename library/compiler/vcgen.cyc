@@ -32,6 +32,7 @@
 #include "tcutil.h"
 #include "unify.h"
 #include "vcgen.h"
+#include "session.h"
 #include "warn.h"
 
 // VCGEN_PROFILE, when defined, will count the size
@@ -72,32 +73,32 @@ using AssnDef;
 using List;
 ///////////////////// Analysis /////////////////////
 
-static struct Hashtable::Table<Absyn::qvar_t, existassnfn_t> *fn_ens_info_table;
-
-static void insert_fn_info(Absyn::fndecl_t fd, list_t<term_t,`H> pre_memory_and_actuals,
-                           term_t result_term, term_t final_memory, assn_t a) {
-  let fvs = assn_fr_logicvar(a);
+static void insert_fn_info(Session::session_t sess, Absyn::fndecl_t fd,
+                           list_t<term_t,`H> pre_memory_and_actuals, term_t result_term,
+                           term_t final_memory, assn_t a) {
+  let fvs = assn_fr_logicvar(sess, a);
   if (Set::cardinality(fvs) > Flags::max_vc_summary) {
-    a = widen(a);
+    a = widen(sess, a);
   }
   Hashtable::table_t h;
-  if (fn_ens_info_table == NULL) {
+  if (sess->fn_ens_info == NULL) {
     h                 = Hashtable::create(37, Absyn::qvar_cmp, Absyn::hash_qvar);
-    fn_ens_info_table = h;
+    sess->fn_ens_info = h;
   } else
-    h = (Hashtable::table_t)fn_ens_info_table;
+    h = (Hashtable::table_t)sess->fn_ens_info;
   Hashtable::insert(
       h, fd->name,
-      bound_ts_in_assn(a, new List{result_term, new List{final_memory, pre_memory_and_actuals}}));
+      bound_ts_in_assn(sess, a,
+                       new List{result_term, new List{final_memory, pre_memory_and_actuals}}));
 }
 
-static void insert_fn_precond_info(fn_precond_info_t fn_precond_info, exp_t e, assn_t a, term_t mem,
-                                   list_t<term_t,`H> actuals) {
-  let fvs = assn_fr_logicvar(a);
+static void insert_fn_precond_info(Session::session_t sess, fn_precond_info_t fn_precond_info,
+                                   exp_t e, assn_t a, term_t mem, list_t<term_t,`H> actuals) {
+  let fvs = assn_fr_logicvar(sess, a);
   if (Set::cardinality(fvs) > Flags::max_vc_summary) {
-    a = widen(a);
+    a = widen(sess, a);
   }
-  let eaf = bound_ts_in_assn(a, new List{mem, actuals});
+  let eaf = bound_ts_in_assn(sess, a, new List{mem, actuals});
   let h   = fn_precond_info;
   switch (e->r) {
     case &Absyn::Var_e(&Absyn::Funname_b(fd)):
@@ -111,25 +112,20 @@ static void insert_fn_precond_info(fn_precond_info_t fn_precond_info, exp_t e, a
         Hashtable::insert(h, fd->name, new List{eaf, *eafs_opt});
       break;
     case &Absyn::Instantiate_e(e1, ...):
-      insert_fn_precond_info(h, e1, a, mem, actuals);
+      insert_fn_precond_info(sess, h, e1, a, mem, actuals);
       break;
     case &Absyn::NoInstantiate_e(e1):
-      insert_fn_precond_info(h, e1, a, mem, actuals);
+      insert_fn_precond_info(sess, h, e1, a, mem, actuals);
       break;
     default:
       break;
   }
 }
 
-// used to add fresh variables for bound variables to a substitution
-static void add_free_var(term_dict_t @S, term_t x) {
-  *S = Dict::insert(*S, x, fresh_var(NULL, get_term_type(x)));
-}
-
-static existassnfn_opt_t lookup_fn_summary_info(exp_t e) {
-  if (fn_ens_info_table == NULL)
+static existassnfn_opt_t lookup_fn_summary_info(Session::session_t sess, exp_t e) {
+  if (sess->fn_ens_info == NULL)
     return NULL;
-  let h = (Hashtable::table_t)fn_ens_info_table;
+  let h = (Hashtable::table_t)sess->fn_ens_info;
   switch (e->r) {
     case &Absyn::Var_e(&Absyn::Funname_b(fd)):
       let fensinfo_opt = Hashtable::lookup_opt(h, fd->name);
@@ -144,7 +140,7 @@ static existassnfn_opt_t lookup_fn_summary_info(exp_t e) {
       else
         return *fensinfo_opt;
     case &Absyn::Instantiate_e(e1, ...):
-      return lookup_fn_summary_info(e1);
+      return lookup_fn_summary_info(sess, e1);
     default:
       return NULL;
   }
@@ -155,6 +151,7 @@ static existassnfn_opt_t lookup_fn_summary_info(exp_t e) {
 // it contains information that will be used through out the analysis
 // it is also responsible for collecting information during analysis
 struct Env {
+  Session::session_t sess;
   // a mapping from statements to accumulated pre-conditions
   Hashtable::table_t<stmt_t, assn_map_t @> assn_table;
   // a mapping for successors in the control-flow graph (from jump_analysis)
@@ -182,6 +179,9 @@ struct Env {
   // expression (i.e., as short-hand for an assertion).
   bool pure_exp;
   term_t invoke;
+  // a logic variable for each element of a fat pointer that's been checked:
+  // after the check, it's 1
+  Hashtable::table_t<term_t, term_t> checked;
 };
 
 typedef struct Env @env_t;
@@ -190,13 +190,15 @@ static int hash_ptr(`a s) { return (int)s; }
 
 // creating the initial environment in the beginning of
 // the analysis for a function
-static env_t initial_env(JumpAnalysis::jump_anal_res_t tables, Absyn::fndecl_t fd,
+static env_t initial_env(Session::session_t sess, JumpAnalysis::jump_anal_res_t tables,
+                         Absyn::fndecl_t fd,
                          assn_info_t assn_info, fn_precond_info_t fn_precond_info,
                          assn_map_opt_t res_assnmap, assn_map_opt_t try_assnmap,
                          vardecl_opt_t result) {
   let succ_table = Hashtable::lookup(tables->succ_tables, fd);
   let assn_table = Hashtable::create(57, Core::ptrcmp, hash_ptr);
-  let env        = new Env{.assn_table       = assn_table,
+  let env        = new Env{.sess             = sess,
+                    .assn_table       = assn_table,
                     .succ_table       = succ_table,
                     .assn_info        = assn_info,
                     .fn_precond_info  = fn_precond_info,
@@ -207,19 +209,21 @@ static env_t initial_env(JumpAnalysis::jump_anal_res_t tables, Absyn::fndecl_t f
                     .continue_assnmap = NULL,
                     .widen_paths      = !Flags::allpaths,
                     .pure_exp         = false,
-                    .invoke           = fresh_var(NULL, NULL)};
+                    .invoke           = fresh_var(sess, NULL, NULL),
+                    .checked          = Hashtable::create(17, termcmp, termhash)};
   return env;
 }
 
 // creating a bogus environment for processing a pure expression
 // for now, this is only used to turn @requires,@ensures @throws
 // expression in function definition into assertions.
-static env_t bogus_env() {
+static env_t bogus_env(Session::session_t sess) {
   let succ_table      = Hashtable::create(1, Core::ptrcmp, hash_ptr);
   let assn_table      = Hashtable::create(1, Core::ptrcmp, hash_ptr);
   let assn_info       = new Hashtable::create(1, Core::ptrcmp, hash_ptr);
   let fn_precond_info = Hashtable::create(1, Core::ptrcmp, hash_ptr);
-  env_t env           = new Env{.assn_table       = assn_table,
+  env_t env           = new Env{.sess             = sess,
+                      .assn_table       = assn_table,
                       .succ_table       = succ_table,
                       .assn_info        = assn_info,
                       .fn_precond_info  = fn_precond_info,
@@ -230,20 +234,21 @@ static env_t bogus_env() {
                       .continue_assnmap = NULL,
                       .widen_paths      = false,
                       .pure_exp         = true,
-                      .invoke           = fresh_var(NULL, NULL)};
+                      .invoke           = fresh_var(sess, NULL, NULL),
+                      .checked          = Hashtable::create(1, termcmp, termhash)};
   return env;
 }
 
 // addr and alloc functions that tag the term with env->invoke
-static term_t myaddr(env_t env, vardecl_t vd) { return addr(vd, env->invoke); }
+static term_t myaddr(env_t env, vardecl_t vd) { return addr(env->sess, vd, env->invoke); }
 static term_t myalloc(env_t env, exp_t e, term_t nelts, type_opt_t tp) {
-  return alloc(e, nelts, env->invoke, tp);
+  return alloc(env->sess, e, nelts, env->invoke, tp);
 }
 
 // widening only makes sure that the assn in assnmap is relaxed
 static assn_map_t may_widen(env_t env, assn_map_t am) {
   if (env->widen_paths) {
-    return widen_assnmap(am);
+    return widen_assnmap(env->sess, am);
   }
   return am;
 }
@@ -264,7 +269,7 @@ static assn_map_t lookup_stmt_assnmap(env_t env, stmt_t s) {
 static void update_stmt_assnmap(env_t env, stmt_t s, assn_map_t newam) {
   assn_map_t @ *preconopt = Hashtable::lookup_opt(env->assn_table, s);
   if (preconopt != NULL)
-    **preconopt = may_widen(env, or_assnmap_assnmap(**preconopt, newam));
+    **preconopt = may_widen(env, or_assnmap_assnmap(env->sess, **preconopt, newam));
   else
     Hashtable::insert(env->assn_table, s, new newam);
 }
@@ -409,7 +414,9 @@ static assn_map_t vcgen_debug_local_decl(env_t env, decl_t d, assn_map_t amin) {
 
 // these implies are used to compute loop invariant
 // in while, for, do loops as well as comprehensions
-static bool implies(assn_t a1, assn_t a2) { return simple_prove(a1, a2) || better_prove(a1, a2); }
+static bool implies(Session::session_t sess, assn_t a1, assn_t a2) {
+  return simple_prove(sess, a1, a2) || better_prove(sess, a1, a2);
+}
 
 // helper function, retrieve the vardecl from a binding.
 static struct Absyn::Vardecl *bind2vardecl(Absyn::binding_t b) {
@@ -429,23 +436,6 @@ static struct Absyn::Vardecl *bind2vardecl(Absyn::binding_t b) {
   }
 }
 
-// checking if an expression has type unsigned int
-static bool is_unsigned_int_exp(exp_t e) {
-  type_opt_t t = e->topt;
-  if (t == NULL)
-    return false;
-  switch (t) {
-      // wangyl:: FIX, dependence on sizeof(int) == sizeof(long) !!!!!
-    case &Absyn::AppType(&Absyn::IntCon(Absyn::Unsigned, sz), _):
-      if ((sz == Absyn::Long_sz) || (sz == Absyn::Int_sz))
-        return true;
-      else
-        return false;
-    default:
-      return false;
-  }
-}
-
 // given a lvalue (address), get the content of that address
 // if the address is the address of an nonescaping variable,
 // the value is in nonescvarmap
@@ -454,12 +444,12 @@ static $(term_t, assn_map_t) deref_lterm(env_t env, term_t lt, assn_map_t am) {
   switch (lt) {
     case &Addr(vd, _, _):
       if (!vd->escapes) {
-        return lookup_var_map(vd, am);
+        return lookup_var_map(env->sess, vd, am);
       }
       fallthru;
     default:
-      let $(mem, am1) = lookup_var_map(memory, am);
-      return $(select(mem, lt, NULL), am1);
+      let $(mem, am1) = lookup_var_map(env->sess, memory, am);
+      return $(select(env->sess, mem, lt, NULL), am1);
   }
 }
 
@@ -470,11 +460,11 @@ static assn_map_t do_assign(env_t env, assn_map_t am, term_t lt, term_t t) {
   let $(root, fields) = split_addr(lt);
   switch (root) {
     case &Addr(vd, _, _) && !vd->escapes:
-      let $(oldv, am1) = lookup_var_map(vd, am);
-      return update_var_map(vd, apply_aggr_update(oldv, fields, t), am1);
+      let $(oldv, am1) = lookup_var_map(env->sess, vd, am);
+      return update_var_map(env->sess, vd, apply_aggr_update(env->sess, oldv, fields, t), am1);
     default:
-      let $(mem, am1) = lookup_var_map(memory, am);
-      return update_var_map(memory, update(mem, lt, t), am1);
+      let $(mem, am1) = lookup_var_map(env->sess, memory, am);
+      return update_var_map(env->sess, memory, update(env->sess, mem, lt, t), am1);
   }
 }
 
@@ -484,7 +474,7 @@ static void update_try_assnmap(env_t env, assn_map_t am, term_t exn_value) {
   if (env->try_assnmap == NULL)
     return;
   am                = do_assign(env, am, myaddr(env, exception_vardecl()), exn_value);
-  am                = may_widen(env, or_assnmap_assnmap(*env->try_assnmap, am));
+  am                = may_widen(env, or_assnmap_assnmap(env->sess, *env->try_assnmap, am));
   *env->try_assnmap = am;
 }
 
@@ -493,7 +483,7 @@ static assn_map_t vcgen_local_decl(env_t env, decl_t d, assn_map_t amin) {
     case &Absyn::Var_d(vd):
       // when declaring a variable, it's "initialized" with a random value
       // before we actually run the initializer...
-      amin = do_assign(env, amin, myaddr(env, vd), fresh_var(vd, vd->type));
+      amin = do_assign(env, amin, myaddr(env, vd), fresh_var(env->sess, vd, vd->type));
       if (vd->initializer != NULL) {
         let $(t, am) = vcgen_debug_rexp(env, (exp_t)vd->initializer, amin);
         am           = do_assign(env, am, myaddr(env, vd), t);
@@ -507,7 +497,7 @@ static assn_map_t vcgen_local_decl(env_t env, decl_t d, assn_map_t amin) {
       // the value of the exception, in the future we should
       // construct a proper exception datatype value
       if (amf.assn != &false_assn)
-        update_try_assnmap(env, amf, fresh_var(NULL, Absyn::exn_type()));
+        update_try_assnmap(env, amf, fresh_var(env->sess, NULL, Absyn::exn_type()));
       return amt;
     case &Absyn::Letv_d(vds):
       // no need to go through the vds because they have
@@ -609,34 +599,35 @@ static exp_t zero_exp() {
   return ans;
 }
 
-static $(assn_t, assn_t) okderef(term_t root, term_t i) {
+static $(assn_t, assn_t) okderef(Session::session_t sess, term_t root, term_t i) {
   switch (root) {
     case &Alloc(_, _, size, _, _):
-      return $(ult(i, size), &true_assn);
+      return $(ult(sess, i, size), &true_assn);
     case &Offseti(r, i0, _):
-      let $(bndck, nullck) = okderef(r, plus(i, i0, NULL));
-      return $(or (ult(i, numelts_term(root)), bndck), or (neq(root, zero()), nullck));
+      let $(bndck, nullck) = okderef(sess, r, plus(sess, i, i0, Absyn::ptrdiff_type));
+      return $(or (sess, ult(sess, i, numelts_term(sess, root)), bndck),
+               or (sess, neq(sess, root, zero()), nullck));
     case &Addr(vd, _, _):
       switch (Absyn::compress(vd->type)) {
         case &Absyn::ArrayType(ai):
           if (ai.num_elts != NULL) {
-            let $(size, _) = vcgen_debug_rexp(bogus_env(), (exp_t)ai.num_elts, true_assnmap());
-            return $(ult(i, size), &true_assn);
+            let $(size, _) = vcgen_debug_rexp(bogus_env(sess), (exp_t)ai.num_elts, true_assnmap());
+            return $(ult(sess, i, size), &true_assn);
           }
           break;
         default:
           break;
       }
-      return $(ult(i, numelts_term(root)), &true_assn);
+      return $(ult(sess, i, numelts_term(sess, root)), &true_assn);
     default:
       let tp = get_term_type(root);
       if (tp != NULL) {
         switch (Absyn::compress((type_t)tp)) {
           case &Absyn::PointerType(p1):
-            let b1 =
-                Tcutil::get_bounds_exp_constrain(Absyn::bounds_one(), p1.ptr_atts.bounds, true);
-            let b2     = Tcutil::is_nullable_pointer_type(tp, false);
-            let nullck = b2 ? neq(root, zero()) : &true_assn;
+            let b1 = Tcutil::get_bounds_exp_constrain(sess, Absyn::bounds_one(), p1.ptr_atts.bounds,
+                                                      true);
+            let b2     = Tcutil::is_nullable_pointer_type(sess, tp, false);
+            let nullck = b2 ? neq(sess, root, zero()) : &true_assn;
             if (b1 != NULL)
               // for thin pointers, the type may be declared with a size
               // that's less than the actual number of elements -- putting
@@ -644,7 +635,9 @@ static $(assn_t, assn_t) okderef(term_t root, term_t i) {
               // index is less than the known type-based bound, as well as
               // the uncommon case where the index is provably less than the
               // number of elements.
-              return $(or (ult(i, cnst((exp_t)b1)), ult(i, numelts_term(root))), nullck);
+              return $(or (sess, ult(sess, i, cnst(sess, (exp_t)b1)),
+                           ult(sess, i, numelts_term(sess, root))),
+                       nullck);
             break;
           default:
             break;
@@ -652,7 +645,7 @@ static $(assn_t, assn_t) okderef(term_t root, term_t i) {
       }
       break;
   }
-  return $(ult(i, numelts_term(root)), neq(root, zero()));
+  return $(ult(sess, i, numelts_term(sess, root)), neq(sess, root, zero()));
 }
 
 // factor out code for *e, e->f and e[i]
@@ -663,31 +656,52 @@ static $(term_t, term_t, assn_map_t)
   if (!env->pure_exp) {
     // checks that are generated based
     // on the value of the root and index
-    let $(bnds_check, null_check) = okderef(t1, t2);
+    let $(bnds_check, null_check) = okderef(env->sess, t1, t2);
+    let eopt                      = Tcutil::get_type_bound(env->sess, (type_t)root->topt);
+    // A fat pointer may be indexed below the element it points at, down to the
+    // start of the array. A check that passed for an element tells us it'll
+    // pass again, and otherwise only that index S< numelts.
+    assn_t checked = &true_assn;
+    if (eopt == NULL) {
+      let elt = offseti(env->sess, t1, t2, NULL);
+      let v   = Hashtable::lookup_opt(env->checked, elt);
+      term_t ok;
+      if (v == NULL) {
+        ok = fresh_var(env->sess, NULL, Absyn::sint_type);
+        Hashtable::insert(env->checked, elt, ok);
+      } else
+        ok = *v;
+      checked    = eq(env->sess, ok, one());
+      bnds_check = or (env->sess, bnds_check, checked);
+    }
     // the following checks are real checks
     // that will be inserted by the compiler
     // if above checks couldn't be verified.
     // they are stronger asserssions which
     // should imply earlier checks
-    let eopt = Tcutil::get_type_bound((type_t)root->topt);
     term_t term_numelts;
     assn_t bnds_check_sufficient;
     if (eopt == NULL) {
       // fat pointer, doesn't know bounds
-      term_numelts          = numelts_term(t1);
-      bnds_check_sufficient = ult(t2, term_numelts);
+      term_numelts          = numelts_term(env->sess, t1);
+      bnds_check_sufficient = ult(env->sess, t2, term_numelts);
     } else {
       term_numelts          = vcgen_debug_rexp(env, (exp_t)eopt, true_assnmap())[0];
-      bnds_check_sufficient = ult(t2, term_numelts);
+      bnds_check_sufficient = ult(env->sess, t2, term_numelts);
     }
-    update_try_assnmap(env, and_assnmap_assn(am2, or (not(bnds_check_sufficient), not(null_check))),
-                       fresh_var(NULL, Absyn::exn_type()));
+    update_try_assnmap(
+        env,
+        and_assnmap_assn(env->sess, am2, or (env->sess, not(env->sess, bnds_check_sufficient),
+                                             not(env->sess, null_check))),
+        fresh_var(env->sess, NULL, Absyn::exn_type()));
     // associate these checks with the expression for insert_checks
     let exp_checks =
         new ExpChecks{.ctxt = am2, .bounds_check = bnds_check, .null_check = null_check};
     insert_exp_checks(env->assn_info, root, exp_checks);
     // afterwards, we know both the bounds check and null check succeeded.
-    am2 = and_assnmap_assn(am2, and(bnds_check, null_check));
+    let passed =
+        eopt == NULL ? and(env->sess, slt(env->sess, t2, term_numelts), checked) : bnds_check;
+    am2        = and_assnmap_assn(env->sess, am2, and(env->sess, passed, null_check));
   }
   return $(t1, t2, am2);
 }
@@ -701,34 +715,35 @@ static $(term_t res, assn_map_t amout)
   term_t v = zero();
   amin     = do_assign(env, amin, myaddr(env, vd), v);
   while (true) {
-    amin = canonical_assnmap(amin);
+    amin = canonical_assnmap(env->sess, amin);
     // fprintf(stderr,"current invariant is %s\n",assnmap2string(amin));
-    let $(v2, am2)   = lookup_var_map(vd, amin);
+    let $(v2, am2)   = lookup_var_map(env->sess, vd, amin);
     v                = v2;
     amin             = am2;
-    let amt          = and_assnmap_assn(amin, ult(v, t1));
-    let amf          = and_assnmap_assn(amin, ulte(t1, v));
+    let amt          = and_assnmap_assn(env->sess, amin, ult(env->sess, v, t1));
+    let amf          = and_assnmap_assn(env->sess, amin, ulte(env->sess, t1, v));
     let $(_, ambody) = vcgen_rexp(env, e2, amt);
     // increment vd
-    let $(v2, am2) = lookup_var_map(vd, ambody);
-    ambody         = do_assign(env, am2, myaddr(env, vd), plus(v2, one(), Absyn::uint_type));
-    ambody         = canonical_assnmap(ambody);
+    let $(v2, am2) = lookup_var_map(env->sess, vd, ambody);
+    ambody         = do_assign(env, am2, myaddr(env, vd),
+                               plus(env->sess, v2, one(), Absyn::size_type));
+    ambody         = canonical_assnmap(env->sess, ambody);
     // fprintf(stderr,"after body %s\n",assnmap2string(ambody));
-    let $(a1, a2, map) = unify_var_maps_subst(amin, ambody);
+    let $(a1, a2, map) = unify_var_maps_subst(env->sess, amin, ambody);
     // fprintf(stderr,"after unify %s || %s\n",assnmap2string(AssnMap(a1,map)),
     //        assnmap2string(AssnMap(a2,map)));
-    if (implies(a2, a1)) {
+    if (implies(env->sess, a2, a1)) {
       // fprintf(stderr,"fixed point reached, returning
       // %s\n",assnmap2string(amf));
       amin = amf;
       break;
     }
-    amin = widen_assnmap(AssnMap(or (a1, a2), map));
+    amin = widen_assnmap(env->sess, AssnMap(or (env->sess, a1, a2), map));
     // fprintf(stderr,"no fixed point, looping with %s\n",assnmap2string(amin));
   }
-  let res = fresh_var(NULL, res_type);
+  let res = fresh_var(env->sess, NULL, res_type);
   // can add it in that numelts(res) == t1
-  amin = and_assnmap_assn(amin, eq(numelts_term(res), t1));
+  amin = and_assnmap_assn(env->sess, amin, eq(env->sess, numelts_term(env->sess, res), t1));
   return $(res, amin);
 }
 
@@ -740,22 +755,29 @@ static $(term_t, assn_map_t) vcgen_binop(env_t env, type_opt_t tp_opt, Absyn::pr
       case Absyn::Plus:
         // if tp is a thin, zeroterminated pointer, p is Plus, then we might
         // have an exception here...
-        if (!env->pure_exp && Tcutil::is_zeroterm_pointer_type(tp) &&
-            !Tcutil::is_fat_pointer_type(tp))
-          update_try_assnmap(env, am, fresh_var(NULL, Absyn::exn_type()));
-        return $(offseti(t1, t2, tp), am);
+        if (!env->pure_exp && Tcutil::is_zeroterm_pointer_type(env->sess, tp) &&
+            !Tcutil::is_fat_pointer_type(env->sess, tp))
+          update_try_assnmap(env, am, fresh_var(env->sess, NULL, Absyn::exn_type()));
+        return $(offseti(env->sess, t1, t2, tp), am);
       case Absyn::Minus:
-        return $(offseti(t1, unop(Absyn::Minus, t2, Absyn::sint_type), tp), am);
+        return $(offseti(env->sess, t1, unop(env->sess, Absyn::Minus, t2, Absyn::ptrdiff_type), tp),
+                 am);
       default:
         Warn::impos("vcgen: result has pointer type but uses bad primop");
     }
   }
   // not a pointer type
-  let t = binop(p, t1, t2, tp);
+  let t = binop(env->sess, p, t1, t2, tp);
   // if the expression has type unsigned, then we may
   // conclude t == t1%t2 u< t2;
-  if (!env->pure_exp && p == Absyn::UMod && Unify::unify(Absyn::uint_type, tp))
-    am = and_assnmap_assn(am, ult(t, t2));
+  if (!env->pure_exp && p == Absyn::UMod)
+    switch (Absyn::compress((type_t)tp)) {
+      case &Absyn::AppType(&Absyn::IntCon(Absyn::Unsigned, _), _):
+        am = and_assnmap_assn(env->sess, am, ult(env->sess, t, t2));
+        break;
+      default:
+        break;
+    }
   return $(t, am);
 }
 
@@ -879,9 +901,9 @@ static assn_map_t vcgen_loop(env_t env, exp_opt_t e1infor, stmt_opt_t s1indo, ex
     loop_inv_assnmap = AssnMap(&true_assn, amin.map);
 
   // failed to satisfy the invariant, reset the continue_assnmap
-  if (!implies(amin.assn, loop_inv_assnmap.assn)) {
-    Warn::err(cond->loc, "cannot prove loop invariant %s from %s\n",
-              assn2string(loop_inv_assnmap.assn), assnmap2string(amin));
+  if (!implies(env->sess, amin.assn, loop_inv_assnmap.assn)) {
+    Warn::error(env->sess->diag, cond->loc, "cannot prove loop invariant %s from %s\n",
+              assn2string(env->sess, loop_inv_assnmap.assn), assnmap2string(env->sess, amin));
     env->continue_assnmap = old_continue_assnmap;
     return true_assnmap();
   }
@@ -895,11 +917,11 @@ static assn_map_t vcgen_loop(env_t env, exp_opt_t e1infor, stmt_opt_t s1indo, ex
   if (e3infor != NULL)
     changed = Set::union_two(changed, calc_changed_vars_exp((exp_t)e3infor));
 #ifdef VCGEN_DEBUG_LOOP
-  fprintf(stderr, "before loop amin = %s\n", assnmap2string(amin));
+  fprintf(stderr, "before loop amin = %s\n", assnmap2string(env->sess, amin));
 #endif
-  amin = force_canonical(changed, amin);
+  amin = force_canonical(env->sess, changed, amin);
 #ifdef VCGEN_DEBUG_LOOP
-  fprintf(stderr, "force_canonical amin = %s\n", assnmap2string(amin));
+  fprintf(stderr, "force_canonical amin = %s\n", assnmap2string(env->sess, amin));
 #endif
 
   // now comes the tricky part, in order to ensure matching mapping
@@ -912,24 +934,24 @@ static assn_map_t vcgen_loop(env_t env, exp_opt_t e1infor, stmt_opt_t s1indo, ex
   // unify_var_maps_subst
   while (true) {
 #ifdef VCGEN_DEBUG_LOOP
-    fprintf(stderr, "amin = %s\n", assnmap2string(amin));
+    fprintf(stderr, "amin = %s\n", assnmap2string(env->sess, amin));
 #endif
-    amin = canonical_assnmap(amin);
+    amin = canonical_assnmap(env->sess, amin);
 #ifdef VCGEN_DEBUG_LOOP
-    fprintf(stderr, "canonical amin = %s\n", assnmap2string(amin));
+    fprintf(stderr, "canonical amin = %s\n", assnmap2string(env->sess, amin));
 #endif
     // merge(and widen) incoming flow with existing info on the loop
     let amold = lookup_stmt_assnmap(env, dummy);
 #ifdef VCGEN_DEBUG_LOOP
-    fprintf(stderr, "amold = %s\n", assnmap2string(amold));
+    fprintf(stderr, "amold = %s\n", assnmap2string(env->sess, amold));
 #endif
-    amin = or_assnmap_assnmap(amold, amin);
+    amin = or_assnmap_assnmap(env->sess, amold, amin);
 #ifdef VCGEN_DEBUG_LOOP
-    fprintf(stderr, "or with amold = %s\n", assnmap2string(amin));
+    fprintf(stderr, "or with amold = %s\n", assnmap2string(env->sess, amin));
 #endif
-    amin = widen_assnmap(amin);
+    amin = widen_assnmap(env->sess, amin);
 #ifdef VCGEN_DEBUG_LOOP
-    fprintf(stderr, "widen or with amold = %s\n", assnmap2string(amin));
+    fprintf(stderr, "widen or with amold = %s\n", assnmap2string(env->sess, amin));
 #endif
     replace_stmt_assnmap(env, dummy, amin);
     // combine the incoming flow with loop invariant
@@ -940,12 +962,12 @@ static assn_map_t vcgen_loop(env_t env, exp_opt_t e1infor, stmt_opt_t s1indo, ex
     let $(amt, amf) = vcgen_test(env, cond, amin);
     amin            = vcgen_stmt(env, body, amt);
 #ifdef VCGEN_DEBUG_LOOP
-    fprintf(stderr, "after body amin = %s\n", assnmap2string(amin));
+    fprintf(stderr, "after body amin = %s\n", assnmap2string(env->sess, amin));
 #endif
     // merging in flow from continue statement
-    amin = or_assnmap_assnmap(amin, *env->continue_assnmap);
+    amin = or_assnmap_assnmap(env->sess, amin, *env->continue_assnmap);
 #ifdef VCGEN_DEBUG_LOOP
-    fprintf(stderr, "after merging with continue amin = %s\n", assnmap2string(amin));
+    fprintf(stderr, "after merging with continue amin = %s\n", assnmap2string(env->sess, amin));
 #endif
     // if it's a for statement, evaluate e3 which is the
     // destination of the continue statement
@@ -963,20 +985,20 @@ static assn_map_t vcgen_loop(env_t env, exp_opt_t e1infor, stmt_opt_t s1indo, ex
       env->widen_paths    = old_widen_paths;
     } else
       loop_inv_assnmap = AssnMap(&true_assn, amin.map);
-    if (!implies(amin.assn, loop_inv_assnmap.assn)) {
-      Warn::err(cond->loc, "cannot prove loop invariant %s from %s\n",
-                assn2string(loop_inv_assnmap.assn), assnmap2string(amin));
+    if (!implies(env->sess, amin.assn, loop_inv_assnmap.assn)) {
+      Warn::error(env->sess->diag, cond->loc, "cannot prove loop invariant %s from %s\n",
+                assn2string(env->sess, loop_inv_assnmap.assn), assnmap2string(env->sess, amin));
       env->continue_assnmap = old_continue_assnmap;
       return true_assnmap();
     }
     // now merging the old assnmap (which must be canonical) with new one
-    let $(a1, a2, map) = unify_var_maps_subst(lookup_stmt_assnmap(env, dummy), amin);
+    let $(a1, a2, map) = unify_var_maps_subst(env->sess, lookup_stmt_assnmap(env, dummy), amin);
     amin               = AssnMap(a2, map);
 #ifdef VCGEN_DEBUG_LOOP
-    fprintf(stderr, "after unify_var_maps_subst amin = %s\n", assnmap2string(amin));
+    fprintf(stderr, "after unify_var_maps_subst amin = %s\n", assnmap2string(env->sess, amin));
 #endif
     // if we can prove the old one, we are done with the iteration
-    if (implies(a2, a1)) {
+    if (implies(env->sess, a2, a1)) {
       env->continue_assnmap = old_continue_assnmap;
       return amf;
     }
@@ -1020,7 +1042,7 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
        goto ANALYZE;
      default:  break;
      }
-     let $(cn, known)= Evexp::eval_const_uint_exp(e);
+     let $(cn, known)= Evexp::eval_const_uint_exp(env->sess, e);
      if (known) return $(uint(cn), amin);
      else return $(cnst(e),amin);
   }
@@ -1028,19 +1050,19 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
   */
   switch (e->r) {
     case &Absyn::Const_e(c):
-      let $(cn, known) = Evexp::eval_const_uint_exp(e);
+      let $(cn, known) = Evexp::eval_const_uint_exp(env->sess, e);
       if (known)
-        return $(uint(cn), amin);
+        return $(uint(env->sess, cn), amin);
       else
-        return $(cnst(e), amin);
+        return $(cnst(env->sess, e), amin);
     case &Absyn::Pragma_e(s):
       if (strcmp(s, "print_assn") == 0) {
         let seg_str = Position::string_of_segment(e->loc);
-        fprintf(stderr, "%s: %s\n", seg_str, assnmap2string(amin));
+        fprintf(stderr, "%s: %s\n", seg_str, Warn::unmark(assnmap2string(env->sess, amin)));
       }
       if (strcmp(s, "print_dag") == 0) {
         let seg_str = Position::string_of_segment(e->loc);
-        fprintf(stderr, "%s: %s\n", seg_str, assnmap2dag(amin));
+        fprintf(stderr, "%s: %s\n", seg_str, Warn::unmark(assnmap2dag(env->sess, amin)));
       }
       if (strcmp(s, "all_paths") == 0) {
         env->widen_paths = false;
@@ -1055,11 +1077,11 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
       // otherwise the r-value is recorded in nonescvar_map
       let vdopt = bind2vardecl(b);
       if (vdopt == NULL)
-        return $(fresh_var(NULL, NULL), amin);
+        return $(fresh_var(env->sess, NULL, NULL), amin);
       let vd = (vardecl_t)vdopt;
       if (vd->escapes) {
-        let $(mem, am1) = lookup_var_map(memory, amin);
-        return $(select(mem, myaddr(env, vd), vd->type), am1);
+        let $(mem, am1) = lookup_var_map(env->sess, memory, amin);
+        return $(select(env->sess, mem, myaddr(env, vd), vd->type), am1);
       } else {
         switch (Absyn::compress(vd->type)) {
             // the right value of an array it's actually the first element's
@@ -1069,14 +1091,14 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
           default:
             break;
         }
-        let $(t, am) = lookup_var_map(vd, amin);
+        let $(t, am) = lookup_var_map(env->sess, vd, amin);
         return $(t, am);
-        return lookup_var_map(vd, amin);
+        return lookup_var_map(env->sess, vd, amin);
       }
     case &Absyn::Primop_e(p, &List{e1, NULL}):
       // an expression with a unary operator
       let $(t, am) = vcgen_debug_rexp(env, e1, amin);
-      return $(unop(p, t, e->topt), am);
+      return $(unop(env->sess, p, t, e->topt), am);
     case &Absyn::Primop_e(p, &List{e1, &List { e2, _ }}):
       // an expression with a binary operator
       let $(t1, am1) = vcgen_debug_rexp(env, e1, amin);
@@ -1138,31 +1160,31 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
       let $(amt, amf) = vcgen_debug_test(env, e1, amin);
       let $(t1, amt)  = vcgen_debug_rexp(env, e2, amt);
       let $(t2, amf)  = vcgen_debug_rexp(env, e3, amf);
-      let v           = fresh_var(NULL, e->topt);
-      amt             = and_assnmap_assn(amt, eq(v, t1));
-      amf             = and_assnmap_assn(amf, eq(v, t2));
-      return $(v, may_widen(env, or_assnmap_assnmap(amt, amf)));
+      let v           = fresh_var(env->sess, NULL, e->topt);
+      amt             = and_assnmap_assn(env->sess, amt, eq(env->sess, v, t1));
+      amf             = and_assnmap_assn(env->sess, amf, eq(env->sess, v, t2));
+      return $(v, may_widen(env, or_assnmap_assnmap(env->sess, amt, amf)));
     case &Absyn::And_e(e1, e2):
       let $(amt, amf) = vcgen_debug_test(env, e1, amin);
       let $(t, amt)   = vcgen_debug_rexp(env, e2, amt);
-      let v           = fresh_var(NULL, e->topt);
-      amt             = and_assnmap_assn(amt, eq(v, t));
-      amf             = and_assnmap_assn(amf, eq(v, zero()));
-      return $(v, may_widen(env, or_assnmap_assnmap(amt, amf)));
+      let v           = fresh_var(env->sess, NULL, e->topt);
+      amt             = and_assnmap_assn(env->sess, amt, eq(env->sess, v, t));
+      amf             = and_assnmap_assn(env->sess, amf, eq(env->sess, v, zero()));
+      return $(v, may_widen(env, or_assnmap_assnmap(env->sess, amt, amf)));
     case &Absyn::Or_e(e1, e2):
       let $(amt, amf) = vcgen_debug_test(env, e1, amin);
       let $(t, amf)   = vcgen_debug_rexp(env, e2, amf);
-      let v           = fresh_var(NULL, e->topt);
-      amt             = and_assnmap_assn(amt, neq(v, zero()));
-      amf             = and_assnmap_assn(amf, eq(v, t));
-      return $(v, may_widen(env, or_assnmap_assnmap(amt, amf)));
+      let v           = fresh_var(env->sess, NULL, e->topt);
+      amt             = and_assnmap_assn(env->sess, amt, neq(env->sess, v, zero()));
+      amf             = and_assnmap_assn(env->sess, amf, eq(env->sess, v, t));
+      return $(v, may_widen(env, or_assnmap_assnmap(env->sess, amt, amf)));
     case &Absyn::SeqExp_e(e1, e2):
       let $(_, am1) = vcgen_debug_rexp(env, e1, amin);
       return vcgen_debug_rexp(env, e2, am1);
     case &Absyn::FnCall_e(e1, es, ...):
       let $(f, am1)          = vcgen_debug_rexp(env, e1, amin);
       let $(ts, am2)         = vcgen_debug_rexps(env, es, am1);
-      let $(pre_memory, am2) = lookup_var_map(memory, am2);
+      let $(pre_memory, am2) = lookup_var_map(env->sess, memory, am2);
       let $(args, argvds, checkopt, reqopt, ensopt, thrwsopt, ret_value) =
           get_requires_and_ensures(e1->topt);
 #ifdef NO_FUN_SUMMARY
@@ -1170,53 +1192,54 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
 #else
       // we are going to collect assns at caller's site for
       // static non-escaping functions
-      insert_fn_precond_info(env->fn_precond_info, e1, am2.assn, pre_memory, ts);
-      let fensinfo        = lookup_fn_summary_info(e1);
+      insert_fn_precond_info(env->sess, env->fn_precond_info, e1, am2.assn, pre_memory, ts);
+      let fensinfo        = lookup_fn_summary_info(env->sess, e1);
 #endif
 
       // if there is a return value, create a
       // fresh logicvar to represent it.
-      term_t actual_ret = fresh_var(NULL, e->topt);
+      term_t actual_ret = fresh_var(env->sess, NULL, e->topt);
       // checking requires assertion
       let pre_memory_and_ts = new List(pre_memory, ts);
       if (reqopt != NULL) {
         // subst the formal args with the actual values
-        let req_assn = existassnfn2assn(reqopt, pre_memory_and_ts);
-        if (!implies(am2.assn, req_assn)) {
-          Warn::err(e->loc,
+        let req_assn = existassnfn2assn(env->sess, reqopt, pre_memory_and_ts);
+        if (!implies(env->sess, am2.assn, req_assn)) {
+          Warn::error(env->sess->diag, e->loc,
                     "current assertion:\n%s\ndoes not satisfy the "
                     "pre-condition of the function:\n%s\n",
-                    assnmap2string(am2), assn2string(req_assn));
+                    assnmap2string(env->sess, am2), assn2string(env->sess, req_assn));
         }
       }
       // after the function call, all non-escaping var's value
       // should not change, so we should keep the mapping except for
       // memory
-      let new_memory = fresh_var(memory, NULL);
-      let am3        = update_var_map(memory, new_memory, am2);
+      let new_memory = fresh_var(env->sess, memory, NULL);
+      let am3        = update_var_map(env->sess, memory, new_memory, am2);
       // merge this with the throws assertion from the function and
       // update the exception handler.
-      let v = fresh_var(NULL, Absyn::exn_type());
+      let v = fresh_var(env->sess, NULL, Absyn::exn_type());
       if (thrwsopt != NULL) {
-        let throws_assn = existassnfn2assn(thrwsopt, new List(new_memory, pre_memory_and_ts));
-        update_try_assnmap(env, and_assnmap_assn(am3, throws_assn), v);
+        let throws_assn =
+            existassnfn2assn(env->sess, thrwsopt, new List(new_memory, pre_memory_and_ts));
+        update_try_assnmap(env, and_assnmap_assn(env->sess, am3, throws_assn), v);
       } else {
         update_try_assnmap(env, am3, v);
       }
       // and merge this with the ensures assertion from the function
       if (ensopt != NULL) {
-        let ens_assn =
-            existassnfn2assn(ensopt, new List(actual_ret, new List(new_memory, pre_memory_and_ts)));
-        am3 = and_assnmap_assn(am3, ens_assn);
+        let ens_assn = existassnfn2assn(
+            env->sess, ensopt, new List(actual_ret, new List(new_memory, pre_memory_and_ts)));
+        am3 = and_assnmap_assn(env->sess, am3, ens_assn);
       } else if (fensinfo != NULL) {
         if (length(fensinfo->af->actuals) != length(ts) + 3) {
           // 	fprintf(stderr,"fn = %s\n",Absynpp::exp2string(e1));
           // 	fprintf(stderr,"fensinfo = %s\n",existassnfn2string(fensinfo));
           // 	fprintf(stderr,"length of terms = %d\n",2+length(ts));
         } else {
-          let ens_assn = existassnfn2assn(
+          let ens_assn = existassnfn2assn(env->sess,
               fensinfo, new List(actual_ret, new List(new_memory, pre_memory_and_ts)));
-          am3 = and_assnmap_assn(am3, ens_assn);
+          am3 = and_assnmap_assn(env->sess, am3, ens_assn);
         }
       }
       // if the function is marked with attribute noreturn, then the
@@ -1227,7 +1250,7 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
     case &Absyn::Throw_e(e, _):
       let $(t, am1) = vcgen_debug_rexp(env, e, amin);
       update_try_assnmap(env, am1, t);
-      return $(fresh_var(NULL, NULL), false_assnmap());
+      return $(fresh_var(env->sess, NULL, NULL), false_assnmap());
     case &Absyn::NoInstantiate_e(e):
       return vcgen_debug_rexp(env, e, amin);
     case &Absyn::Instantiate_e(e, _):
@@ -1238,13 +1261,13 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
       // decrement the numelts somehow...
       // FIX: really need to put C coercions in terms...
       if (Tcutil::is_const_exp(e1)) {
-        let $(cn, known) = Evexp::eval_const_uint_exp(e);
+        let $(cn, known) = Evexp::eval_const_uint_exp(env->sess, e);
         if (known)
-          return $(uint(cn), amin);
+          return $(uint(env->sess, cn), amin);
       }
       let $(t, am) = vcgen_debug_rexp(env, e1, amin);
       // if the types are the same, then we can drop the cast
-      if (Unify::unify(tp, ((type_t)e1->topt)))
+      if (Unify::unify(env->sess, tp, ((type_t)e1->topt)))
         return $(t, am);
       // we only need to retain the cast on the term if it
       // changes the size of the value.  In particular, we
@@ -1264,49 +1287,50 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
         case $(&Absyn::SubsetType(vd, _, af), _):
           // we apply the assertion function to the term t and then check
           // that am.assn implies the resulting assertion.
-          let check = existassnfn2assn((existassnfn_t)af, new List(t, NULL));
-          if (implies(am.assn, check)) {
-            Warn::err(e->loc, "cannot prove that @subset predicate\n\t%s\nholds from\n\t%s",
-                      assn2string(check), assnmap2string(amin));
+          let check = existassnfn2assn(env->sess, (existassnfn_t)af, new List(t, NULL));
+          if (!implies(env->sess, am.assn, check)) {
+            Warn::error(env->sess->diag, e->loc,
+                        "cannot prove that @subset predicate\n\t%s\nholds from\n\t%s",
+                        assn2string(env->sess, check), assnmap2string(env->sess, amin));
           }
-          am.assn = and(am.assn, check);
+          am.assn = and(env->sess, am.assn, check);
           return $(t, am);
           // these two cases allow us to drop a cast of a tag_t to int/long
           // or unsigned int/unsigned long.
         case $(&Absyn::AppType(&Absyn::IntCon(_, Absyn::Int_sz), _),
                &Absyn::AppType(&Absyn::TagCon, tagtps)):
-          return $(cnst(Absyn::valueof_exp(tagtps->hd, e1->loc)), am);
+          return $(cnst(env->sess, Absyn::valueof_exp(tagtps->hd, e1->loc)), am);
         case $(&Absyn::AppType(&Absyn::IntCon(_, Absyn::Long_sz), _),
                &Absyn::AppType(&Absyn::TagCon, tagtps)):
-          return $(cnst(Absyn::valueof_exp(tagtps->hd, e1->loc)), am);
+          return $(cnst(env->sess, Absyn::valueof_exp(tagtps->hd, e1->loc)), am);
+        // a tag is a `size_t` in C
+        case $(&Absyn::AppType(&Absyn::IntCon(_, Absyn::Size_sz), _),
+               &Absyn::AppType(&Absyn::TagCon, _)):
+          return $(t, am);
           //      return $(t,am);
           // this case lets us drop a cast when they are two integers and the
           // size is the same.
         case $(&Absyn::AppType(&Absyn::IntCon(u1, s1), _),
                &Absyn::AppType(&Absyn::IntCon(u2, s2), _)):
-          // wangyl: a hack to tell compiler that long and int have the same
-          // size FIX: this is machine dependent!
-          s1 = (s1 == Absyn::Long_sz ? Absyn::Int_sz : s1);
-          s2 = (s2 == Absyn::Long_sz ? Absyn::Int_sz : s2);
           if (s1 == s2)
             return $(t, am);
           break;
-        case $(&Absyn::AppType(&Absyn::IntCon(_, Absyn::Int_sz), _), &Absyn::PointerType(pi)):
-          fallthru(pi);
-        case $(&Absyn::AppType(&Absyn::IntCon(_, Absyn::Long_sz), _), &Absyn::PointerType(pi)):
-          if (Tcutil::get_bounds_exp_constrain(Absyn::bounds_one(), pi.ptr_atts.bounds, true) !=
-              NULL) {
-            // casting a thin pointer to an (unsigned) int/long is okay -- we
+        case $(&Absyn::AppType(&Absyn::IntCon(_, Absyn::IntPtr_sz), _), &Absyn::PointerType(pi)):
+          if (Tcutil::get_bounds_exp_constrain(env->sess, Absyn::bounds_one(), pi.ptr_atts.bounds,
+                                               true) != NULL) {
+            // casting a thin pointer to an (unsigned) intptr is okay -- we
             // want to drop the cast here because it loses information about
             // whether or not the term is null.
             return $(t, am);
           }
           break;
         case $(&Absyn::PointerType(p2), &Absyn::PointerType(p1)):
-          let n1 = Tcutil::force_type2bool(false, p1.ptr_atts.nullable);
-          let n2 = Tcutil::force_type2bool(false, p2.ptr_atts.nullable);
-          let b1 = Tcutil::get_bounds_exp_constrain(Absyn::bounds_one(), p1.ptr_atts.bounds, true);
-          let b2 = Tcutil::get_bounds_exp_constrain(Absyn::bounds_one(), p2.ptr_atts.bounds, true);
+          let n1 = Tcutil::force_type2bool(env->sess, false, p1.ptr_atts.nullable);
+          let n2 = Tcutil::force_type2bool(env->sess, false, p2.ptr_atts.nullable);
+          let b1 = Tcutil::get_bounds_exp_constrain(env->sess, Absyn::bounds_one(),
+                                                    p1.ptr_atts.bounds, true);
+          let b2 = Tcutil::get_bounds_exp_constrain(env->sess, Absyn::bounds_one(),
+                                                    p2.ptr_atts.bounds, true);
           switch ($(b1, b2)) {
             case $(&_, &_) && !env->pure_exp:
               // Both thin pointers -- type-checker should ensure that
@@ -1314,13 +1338,13 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
               // about that check.  Now check to see if we have to do a
               // NULL-check.
               if (n1 && !n2) {
-                let null_check = neq(zero(), t);
+                let null_check = neq(env->sess, zero(), t);
                 let exp_checks =
                     new ExpChecks{.ctxt = am, .bounds_check = &true_assn, .null_check = null_check};
                 insert_exp_checks(env->assn_info, e1, exp_checks);
-                update_try_assnmap(env, and_assnmap_assn(am, eq(t, zero())),
-                                   fresh_var(NULL, Absyn::exn_type()));
-                return $(t, and_assnmap_assn(am, null_check));
+                update_try_assnmap(env, and_assnmap_assn(env->sess, am, eq(env->sess, t, zero())),
+                                   fresh_var(env->sess, NULL, Absyn::exn_type()));
+                return $(t, and_assnmap_assn(env->sess, am, null_check));
               } else
                 return $(t, am);
             case $(&_, NULL):  // cast to fat -- no failure possible
@@ -1328,7 +1352,8 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
             case $(NULL, &_) && !env->pure_exp:
               // cast from fat -- need bounds check and possible null check
               // depending upon n2.
-              let null_check = (env->pure_exp || n2) ? (assn_t)&true_assn : neq(zero(), t);
+              let null_check =
+                  (env->pure_exp || n2) ? (assn_t)&true_assn : neq(env->sess, zero(), t);
               let $(b, _)    = vcgen_debug_rexp(env, (exp_t)b2, am);
               // When we have t?ZEROTERM and are casting to
               // t*{e2} or t@{e2} *without* the ZEROTERM, then we
@@ -1338,19 +1363,19 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
               // incrementing e2 by one.  That is if x has type t?Z,
               // and we're casting it to t@{2}, then we'd better check
               // that the size is at least 2+1=3.
-              let zt1 = Tcutil::force_type2bool(false, p1.ptr_atts.zero_term);
-              let zt2 = Tcutil::force_type2bool(false, p2.ptr_atts.zero_term);
+              let zt1 = Tcutil::force_type2bool(env->sess, false, p1.ptr_atts.zero_term);
+              let zt2 = Tcutil::force_type2bool(env->sess, false, p2.ptr_atts.zero_term);
               if (zt1 && !zt2)
-                b = plus(b, one(), get_term_type(b));
+                b = plus(env->sess, b, one(), get_term_type(b));
 
-              let bcheck = ulte(b, numelts_term(t));
+              let bcheck = ulte(env->sess, b, numelts_term(env->sess, t));
               let exp_checks =
                   new ExpChecks{.ctxt = am, .bounds_check = bcheck, .null_check = null_check};
               insert_exp_checks(env->assn_info, e1, exp_checks);
-              let checks = and(null_check, bcheck);
-              update_try_assnmap(env, and_assnmap_assn(am, not(checks)),
-                                 fresh_var(NULL, Absyn::exn_type()));
-              return $(t, and_assnmap_assn(am, checks));
+              let checks = and(env->sess, null_check, bcheck);
+              update_try_assnmap(env, and_assnmap_assn(env->sess, am, not(env->sess, checks)),
+                                 fresh_var(env->sess, NULL, Absyn::exn_type()));
+              return $(t, and_assnmap_assn(env->sess, am, checks));
             case $(_, _):  // fat to fat -- no failure possible
               return $(t, am);
           }
@@ -1358,10 +1383,11 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
           break;
       }
       if (env->pure_exp || c == Absyn::No_coercion) {
-        return $(cast(tp, t), am);
+        return $(cast(env->sess, tp, t), am);
       } else {
         // FIX:  we really need to interpret the casts appropriately.
-        update_try_assnmap(env, amin, fresh_var(NULL, Absyn::exn_type()));  // coercion could fail
+        update_try_assnmap(env, amin,
+                           fresh_var(env->sess, NULL, Absyn::exn_type()));  // coercion could fail
         return $(t, am);
       }
     case &Absyn::New_e(eopt, e1, qopt):
@@ -1376,21 +1402,26 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
           // char x[4] = {'f','o','o',0}
         case &Absyn::Array_e(dles):
           let $(_, amin) = vcgen_debug_rexp(env, e1, amin);
-          let size       = uint(List::length(dles));
-          let res        = myalloc(env, e, uint(List::length(dles)), e->topt);
-          amin = and_assnmap_assn(amin, and(neq(res, zero()), eq(numelts_term(res), size)));
+          let size       = uint(env->sess, List::length(dles));
+          let res        = myalloc(env, e, uint(env->sess, List::length(dles)), e->topt);
+          amin = and_assnmap_assn(env->sess, amin,
+                                  and(env->sess, neq(env->sess, res, zero()),
+                                      eq(env->sess, numelts_term(env->sess, res), size)));
           // FIX: would like to add also that select(mem,res,i) = ith term
           // in the array.  But this could really, really blow up the assertion.
           return $(res, amin);
         case &Absyn::Comprehension_e(vd, e1, e2, _):
           let $(res, amin) = vcgen_comprehension(env, vd, e1, e2, (type_t)e->topt, amin);
-          amin             = and_assnmap_assn(amin, neq(res, zero()));
+          amin             = and_assnmap_assn(env->sess, amin, neq(env->sess, res, zero()));
           return $(res, amin);
         default:
           let $(t, amin)   = vcgen_debug_rexp(env, e1, amin);
           let res          = myalloc(env, e, one(), e->topt);
-          let $(mem, amin) = lookup_var_map(memory, amin);
-          amin = and_assnmap_assn(amin, and(eq(select(mem, res, e1->topt), t), neq(res, zero())));
+          let $(mem, amin) = lookup_var_map(env->sess, memory, amin);
+          amin = and_assnmap_assn(
+              env->sess, amin,
+              and(env->sess, eq(env->sess, select(env->sess, mem, res, e1->topt), t),
+                  neq(env->sess, res, zero())));
           return $(res, amin);
       }
     case &Absyn::Enum_e(...):
@@ -1399,53 +1430,55 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
     case &Absyn::Sizeofexp_e(_):
     case &Absyn::Valueof_e(_):
     case &Absyn::Offsetof_e(_, _):
-      let $(cn, known) = Evexp::eval_const_uint_exp(e);
+      let $(cn, known) = Evexp::eval_const_uint_exp(env->sess, e);
       if (known)
-        return $(uint(cn), amin);
-      return $(cnst(e), amin);
+        return $(uint(env->sess, cn), amin);
+      return $(cnst(env->sess, e), amin);
     case &Absyn::AggrMember_e(e1, f, is_tagged, is_read):
       let $(t, amin) = vcgen_debug_rexp(env, e1, amin);
       let i          = CfFlowInfo::get_field_index((type_t)e1->topt, f);
       // can throw an exception
       if (!env->pure_exp && is_tagged && is_read) {
         // FIX: have insert_checks look for tag here...
-        let ck = eq(tagof_tm(t), uint(i));
-        update_try_assnmap(env, and_assnmap_assn(amin, not(ck)),
-                           fresh_var(NULL, Absyn::exn_type()));
-        amin = and_assnmap_assn(amin, ck);
+        let ck = eq(env->sess, tagof_tm(env->sess, t), uint(env->sess, i));
+        update_try_assnmap(env, and_assnmap_assn(env->sess, amin, not(env->sess, ck)),
+                           fresh_var(env->sess, NULL, Absyn::exn_type()));
+        amin = and_assnmap_assn(env->sess, amin, ck);
       }
-      return $(proj(t, i, e->topt), amin);
+      return $(proj(env->sess, t, i, e->topt), amin);
     case &Absyn::Tagcheck_e(e1, f):
       // same as asking if tagof(e1) == i where f is the ith field
       let i        = CfFlowInfo::get_field_index((type_t)e1->topt, f);
       let $(t, am) = vcgen_debug_rexp(env, e1, amin);
-      return vcgen_binop(env, Absyn::sint_type, Absyn::Eq, tagof_tm(t), uint(i), am);
+      return vcgen_binop(env, Absyn::sint_type, Absyn::Eq, tagof_tm(env->sess, t),
+                         uint(env->sess, i), am);
     case &Absyn::Address_e(e1):
       return vcgen_debug_lexp(env, e1, amin);
     case &Absyn::Deref_e(e1):
       let $(t1, _, amin) = vcgen_deref(env, e1, zero_exp(), amin);
-      let $(mem, amin)   = lookup_var_map(memory, amin);
-      return $(select(mem, t1, e->topt), amin);
+      let $(mem, amin)   = lookup_var_map(env->sess, memory, amin);
+      return $(select(env->sess, mem, t1, e->topt), amin);
     case &Absyn::AggrArrow_e(e1, f, is_tagged, is_read):
       let $(t1, _, amin) = vcgen_deref(env, e1, zero_exp(), amin);
       let i            = CfFlowInfo::get_field_index(Tcutil::pointer_elt_type((type_t)e1->topt), f);
-      let $(mem, amin) = lookup_var_map(memory, amin);
+      let $(mem, amin) = lookup_var_map(env->sess, memory, amin);
       if (!env->pure_exp && is_tagged && is_read) {
-        let ck = eq(tagof_tm(select(mem, t1, NULL)), uint(i));
-        update_try_assnmap(env, and_assnmap_assn(amin, not(ck)),
-                           fresh_var(NULL, Absyn::exn_type()));
-        amin = and_assnmap_assn(amin, ck);
+        let ck = eq(env->sess, tagof_tm(env->sess, select(env->sess, mem, t1, NULL)),
+                    uint(env->sess, i));
+        update_try_assnmap(env, and_assnmap_assn(env->sess, amin, not(env->sess, ck)),
+                           fresh_var(env->sess, NULL, Absyn::exn_type()));
+        amin = and_assnmap_assn(env->sess, amin, ck);
       }
       let elt_type = Tcutil::pointer_elt_type((type_t)e1->topt);
-      return $(proj(select(mem, t1, elt_type), i, e->topt), amin);
+      return $(proj(env->sess, select(env->sess, mem, t1, elt_type), i, e->topt), amin);
     case &Absyn::Subscript_e(e1, e2):
       let $(t1, t2, amin) = vcgen_deref(env, e1, e2, amin);
-      let $(mem, amin)    = lookup_var_map(memory, amin);
-      return $(select(mem, plus(t1, t2, NULL), e->topt), amin);
+      let $(mem, amin)    = lookup_var_map(env->sess, memory, amin);
+      return $(select(env->sess, mem, plus(env->sess, t1, t2, NULL), e->topt), amin);
     case &Absyn::Datatype_e(es, dd, df):
       let $(ts, amin) = vcgen_debug_rexps(env, es, amin);
       let i           = datatype_constructor_index(dd, df);
-      return $(datatype_aggr(i, ts, e->topt), amin);
+      return $(datatype_aggr(env->sess, i, ts, e->topt), amin);
 
       // FIX: at least for structs, we can use the Aggr(...) term.
     case &Absyn::CompoundLit_e(_, dles):
@@ -1457,7 +1490,7 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
         let &$(_, e) = dles->hd;
         amin         = (vcgen_debug_rexp(env, e, amin))[1];
       }
-      return $(fresh_var(NULL, NULL), amin);
+      return $(fresh_var(env->sess, NULL, NULL), amin);
     case &Absyn::Aggregate_e(_, _, dles, _):
       fallthru(dles);
     case &Absyn::AnonStruct_e(_, _, dles):
@@ -1481,18 +1514,21 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
       }
       dlvs    = rimp_merge_sort(cmp_index, dlvs);
       let vs  = map(index_term, dlvs);
-      let res = (ak == Absyn::UnionA) ? union_aggr(tag, vs, e->topt) : struct_aggr(vs, e->topt);
+      let res = (ak == Absyn::UnionA) ? union_aggr(env->sess, tag, vs, e->topt)
+                                      : struct_aggr(env->sess, vs, e->topt);
       return $(res, amin);
     case &Absyn::Comprehension_e(vd, e1, e2, _):
       return vcgen_comprehension(env, vd, e1, e2, (type_t)e->topt, amin);
     case &Absyn::ComprehensionNoinit_e(e, _, _):
-      return $(fresh_var(NULL, NULL), vcgen_debug_rexp(env, e, amin)[1]);
+      return $(fresh_var(env->sess, NULL, NULL), vcgen_debug_rexp(env, e, amin)[1]);
     case &Absyn::Malloc_e(mi):
       if (mi.rgn != NULL)
         amin = vcgen_debug_rexp(env, (exp_t)mi.rgn, amin)[1];
       let $(t, am1) = vcgen_debug_rexp(env, mi.num_elts, amin);
       let res       = myalloc(env, e, t, e->topt);
-      let am2       = and_assnmap_assn(am1, and(neq(res, zero()), eq(numelts_term(res), t)));
+      let am2       = and_assnmap_assn(env->sess, am1,
+                                       and(env->sess, neq(env->sess, res, zero()),
+                                           eq(env->sess, numelts_term(env->sess, res), t)));
       return $(res, am2);
     case &Absyn::Swap_e(e1, e2):
       // FIX?  exceptions?  e.g., x.f :=: y.g?
@@ -1502,16 +1538,16 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
       let $(t2, am4)  = deref_lterm(env, lt2, am3);
       let am5         = do_assign(env, am4, lt1, t2);
       let am6         = do_assign(env, am5, lt2, t1);
-      return $(fresh_var(NULL, NULL), am6);
+      return $(fresh_var(env->sess, NULL, NULL), am6);
     case &Absyn::StmtExp_e(s):
       let old_exp_stmt = env->exp_stmt;
-      env->exp_stmt    = new fresh_var(NULL, NULL);
+      env->exp_stmt    = new fresh_var(env->sess, NULL, NULL);
       let amout        = vcgen_debug_stmt(env, s, amin);
       let t            = *(env->exp_stmt);
       env->exp_stmt    = old_exp_stmt;
       return $(t, amout);
     case &Absyn::Asm_e(...):
-      return $(fresh_var(NULL, NULL), amin);
+      return $(fresh_var(env->sess, NULL, NULL), amin);
     case &Absyn::Extension_e(e):
       return vcgen_debug_rexp(env, e, amin);
     case &Absyn::Assert_e(e1, static_only, _) && static_only:
@@ -1522,25 +1558,27 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
       let $(amt, _)       = vcgen_debug_test(env, e1, AssnMap{&true_assn, amin.map});
       env->widen_paths    = old_widen_paths;
       env->pure_exp       = old_pure_exp;
-      if (!implies(amin.assn, amt.assn))
-        Warn::err(e->loc, "cannot prove @assert(%s)\nfrom\n %s", assn2string(amt.assn),
-                  assnmap2string(amin));
-      return $(one(), and_assnmap_assn(amin, amt.assn));
+      if (!implies(env->sess, amin.assn, amt.assn)) {
+        Warn::error(env->sess->diag, e->loc, "cannot prove @assert(%s)\nfrom\n %s",
+                    assn2string(env->sess, amt.assn), assnmap2string(env->sess, amin));
+      }
+      return $(one(), and_assnmap_assn(env->sess, amin, amt.assn));
     case &Absyn::Assert_e(e1, _, *do_check):
       // a dynamic assertion is treated similar to
       //   if (!e1) throw(_)
       let $(amt, amf) = vcgen_debug_test(env, e1, amin);
       // if amf implies false *and* if e1 is pure then we can omit the check.
-      if (implies(amf.assn, &false_assn)) {
+      if (implies(env->sess, amf.assn, &false_assn)) {
         if (is_pure_exp(e1))
           *do_check = false;
         else
           *do_check = true;
       } else {
         *do_check = true;
-        if (Flags::warn_assert)
-          Warn::warn2(e->loc, "assert(", e1, ") might fail at run-time");
-        let v = fresh_var(NULL, Absyn::exn_type());
+        if (Warn::enabled(Warn::WAssert))
+          Warn::warning2(env->sess->diag, Warn::WAssert, e->loc, "assert(", e1,
+                         ") might fail at run-time");
+        let v = fresh_var(env->sess, NULL, Absyn::exn_type());
         update_try_assnmap(env, amf, v);
       }
       return $(one(), amt);
@@ -1552,9 +1590,10 @@ static $(term_t, assn_map_t) vcgen_rexp_inner(env_t env, exp_t e, assn_map_t ami
       let $(amt, _)       = vcgen_debug_test(env, e1, AssnMap{&true_assn, amin.map});
       env->widen_paths    = old_widen_paths;
       env->pure_exp       = old_pure_exp;
-      if (implies(amin.assn, amt.assn))
-        Warn::err(e->loc, "proved @assert_false(%s)\nfrom\n %s", assnmap2string(amt),
-                  assnmap2string(amin));
+      if (implies(env->sess, amin.assn, amt.assn)) {
+        Warn::error(env->sess->diag, e->loc, "proved @assert_false(%s)\nfrom\n %s",
+                    assnmap2string(env->sess, amt), assnmap2string(env->sess, amin));
+      }
       return $(one(), amin);
       ;
   }
@@ -1566,8 +1605,8 @@ static $(term_t, assn_map_t) vcgen_rexp(env_t env, exp_t e, assn_map_t amin) {
   switch (Absyn::compress((type_t)e->topt)) {
     case &Absyn::SubsetType(_, _, af):
       let terms = List{t, NULL};
-      let assn  = existassnfn2assn((existassnfn_t)af, &terms);
-      am.assn   = and(am.assn, assn);
+      let assn  = existassnfn2assn(env->sess, (existassnfn_t)af, &terms);
+      am.assn   = and(env->sess, am.assn, assn);
       break;
     default:
       break;
@@ -1597,7 +1636,7 @@ static $(term_t, assn_map_t) vcgen_lexp(env_t env, exp_t e, assn_map_t amin) {
         case &Absyn::ArrayType(ai):
           // when it's an array type, we treat it as if it were x[0]
           let p = Tcutil::promote_array(vd->type, Absyn::heap_rgn_type, Absyn::al_qual_type, false);
-          return $(offseti(myaddr(env, vd), zero(), p), amin);
+          return $(offseti(env->sess, myaddr(env, vd), zero(), p), amin);
         default:
           return $(myaddr(env, vd), amin);
       }
@@ -1617,7 +1656,7 @@ static $(term_t, assn_map_t) vcgen_lexp(env_t env, exp_t e, assn_map_t amin) {
       // let $(t1,am1) = vcgen_debug_rexp(env,e1,amin);
       // let $(t2,am2) = vcgen_debug_rexp(env,e2,am1);
       let $(t1, t2, am1) = vcgen_deref(env, e1, e2, amin);
-      return $(offseti(t1, t2, NULL), am1);
+      return $(offseti(env->sess, t1, t2, NULL), am1);
     case &Absyn::AggrArrow_e(e1, f, ...):
       // let $(t1,am1) = vcgen_debug_rexp(env,e1,amin);
       let $(t1, t2, am1) = vcgen_deref(env, e1, zero_exp(), amin);
@@ -1625,14 +1664,14 @@ static $(term_t, assn_map_t) vcgen_lexp(env_t env, exp_t e, assn_map_t amin) {
       // FIX -- this type doesn't seem right... and I cheated on the region.
       let tp = Absyn::at_type((type_t)e->topt, Absyn::heap_rgn_type, Absyn::al_qual_type,
                               Absyn::empty_tqual(0), Absyn::false_type, Absyn::false_type);
-      return $(offsetf(t1, i, tp), am1);
+      return $(offsetf(env->sess, t1, i, tp), am1);
     case &Absyn::AggrMember_e(e1, f, ...):
       let $(t1, am1) = vcgen_debug_lexp(env, e1, amin);
       let i          = CfFlowInfo::get_field_index((type_t)e1->topt, f);
       // FIX -- this type doesn't seem right... and I cheated on the region.
       let tp = Absyn::at_type((type_t)e->topt, Absyn::heap_rgn_type, Absyn::al_qual_type,
                               Absyn::empty_tqual(0), Absyn::false_type, Absyn::false_type);
-      return $(offsetf(t1, i, tp), am1);
+      return $(offsetf(env->sess, t1, i, tp), am1);
     case &Absyn::Instantiate_e(e1, ...):
       fallthru(e1);
     case &Absyn::NoInstantiate_e(e1):
@@ -1641,7 +1680,7 @@ static $(term_t, assn_map_t) vcgen_lexp(env_t env, exp_t e, assn_map_t amin) {
       // FIX -- this type doesn't seem right... and I cheated on the region.
       let tp = Absyn::at_type((type_t)e->topt, Absyn::heap_rgn_type, Absyn::al_qual_type,
                               Absyn::empty_tqual(0), Absyn::false_type, Absyn::false_type);
-      return $(fresh_var(NULL, tp), amin);
+      return $(fresh_var(env->sess, NULL, tp), amin);
   }
 }
 
@@ -1662,10 +1701,10 @@ static bool unsigned_comparison(exp_t e1, exp_t e2) {
   }
 }
 
-#define sgte(t1, t2) (slte(t2, t1))
-#define ugte(t1, t2) (ulte(t2, t1))
-#define sgt(t1, t2) (slt(t2, t1))
-#define ugt(t1, t2) (ult(t2, t1))
+#define sgte(sess, t1, t2) (slte(sess, t2, t1))
+#define ugte(sess, t1, t2) (ulte(sess, t2, t1))
+#define sgt(sess, t1, t2) (slt(sess, t2, t1))
+#define ugt(sess, t1, t2) (ult(sess, t2, t1))
 
 // generating assnmap for when e evaluates to true and when e evalutes to false
 static $(assn_map_t, assn_map_t) vcgen_test(env_t env, exp_t e, assn_map_t ain) {
@@ -1674,16 +1713,16 @@ static $(assn_map_t, assn_map_t) vcgen_test(env_t env, exp_t e, assn_map_t ain) 
       let $(a1t, a1f) = vcgen_debug_test(env, e1, ain);
       let $(a2t, a2f) = vcgen_debug_test(env, e2, a1t);
       let $(a3t, a3f) = vcgen_debug_test(env, e3, a1f);
-      return $(may_widen(env, or_assnmap_assnmap(a2t, a3t)),
-               may_widen(env, or_assnmap_assnmap(a2f, a3f)));
+      return $(may_widen(env, or_assnmap_assnmap(env->sess, a2t, a3t)),
+               may_widen(env, or_assnmap_assnmap(env->sess, a2f, a3f)));
     case &Absyn::And_e(e1, e2):
       let $(a1t, a1f) = vcgen_debug_test(env, e1, ain);
       let $(a2t, a2f) = vcgen_debug_test(env, e2, a1t);
-      return $(a2t, may_widen(env, or_assnmap_assnmap(a1f, a2f)));
+      return $(a2t, may_widen(env, or_assnmap_assnmap(env->sess, a1f, a2f)));
     case &Absyn::Or_e(e1, e2):
       let $(a1t, a1f) = vcgen_debug_test(env, e1, ain);
       let $(a2t, a2f) = vcgen_debug_test(env, e2, a1f);
-      return $(may_widen(env, or_assnmap_assnmap(a1t, a2t)), a2f);
+      return $(may_widen(env, or_assnmap_assnmap(env->sess, a1t, a2t)), a2f);
     case &Absyn::SeqExp_e(e1, e2):
       let $(_, ain) = vcgen_debug_rexp(env, e1, ain);
       return vcgen_debug_test(env, e2, ain);
@@ -1692,11 +1731,11 @@ static $(assn_map_t, assn_map_t) vcgen_test(env_t env, exp_t e, assn_map_t ain) 
       return $(af, at);
     case &Absyn::Tagcheck_e(e1, f):
       // same as asking if tagof(e1) == i where f is the ith field
-      let i         = uint(CfFlowInfo::get_field_index((type_t)e1->topt, f));
+      let i         = uint(env->sess, CfFlowInfo::get_field_index((type_t)e1->topt, f));
       let $(t, ain) = vcgen_debug_rexp(env, e1, ain);
-      let tt        = tagof_tm(t);
-      let at        = and_assnmap_assn(ain, eq(tt, i));
-      let af        = and_assnmap_assn(ain, neq(tt, i));
+      let tt        = tagof_tm(env->sess, t);
+      let at        = and_assnmap_assn(env->sess, ain, eq(env->sess, tt, i));
+      let af        = and_assnmap_assn(env->sess, ain, neq(env->sess, tt, i));
       return $(at, af);
     case &Absyn::Primop_e(p, &List(e1, &List(e2, NULL))):
       let $(t1, a1) = vcgen_debug_rexp(env, e1, ain);
@@ -1706,63 +1745,59 @@ static $(assn_map_t, assn_map_t) vcgen_test(env_t env, exp_t e, assn_map_t ain) 
       switch
         p {
           case Absyn::Eq:
-            at = and_assnmap_assn(at, eq(t1, t2));
-            af = and_assnmap_assn(af, neq(t1, t2));
+            at = and_assnmap_assn(env->sess, at, eq(env->sess, t1, t2));
+            af = and_assnmap_assn(env->sess, af, neq(env->sess, t1, t2));
             break;
           case Absyn::Neq:
-            at = and_assnmap_assn(at, neq(t1, t2));
-            af = and_assnmap_assn(af, eq(t1, t2));
+            at = and_assnmap_assn(env->sess, at, neq(env->sess, t1, t2));
+            af = and_assnmap_assn(env->sess, af, eq(env->sess, t1, t2));
             break;
           case Absyn::ULt:
-            at = and_assnmap_assn(at, ult(t1, t2));
-            af = and_assnmap_assn(af, ugte(t1, t2));
+            at = and_assnmap_assn(env->sess, at, ult(env->sess, t1, t2));
+            af = and_assnmap_assn(env->sess, af, ugte(env->sess, t1, t2));
             break;
           case Absyn::Lt:
-            at = and_assnmap_assn(at, slt(t1, t2));
-            af = and_assnmap_assn(af, sgte(t1, t2));
+            at = and_assnmap_assn(env->sess, at, slt(env->sess, t1, t2));
+            af = and_assnmap_assn(env->sess, af, sgte(env->sess, t1, t2));
             break;
           case Absyn::ULte:
-            at = and_assnmap_assn(at, ulte(t1, t2));
-            af = and_assnmap_assn(af, ugt(t1, t2));
+            at = and_assnmap_assn(env->sess, at, ulte(env->sess, t1, t2));
+            af = and_assnmap_assn(env->sess, af, ugt(env->sess, t1, t2));
             break;
           case Absyn::Lte:
-            at = and_assnmap_assn(at, slte(t1, t2));
-            af = and_assnmap_assn(af, sgt(t1, t2));
+            at = and_assnmap_assn(env->sess, at, slte(env->sess, t1, t2));
+            af = and_assnmap_assn(env->sess, af, sgt(env->sess, t1, t2));
             break;
           case Absyn::UGt:
-            at = and_assnmap_assn(at, ugt(t1, t2));
-            af = and_assnmap_assn(af, ulte(t1, t2));
+            at = and_assnmap_assn(env->sess, at, ugt(env->sess, t1, t2));
+            af = and_assnmap_assn(env->sess, af, ulte(env->sess, t1, t2));
             break;
           case Absyn::Gt:
-            at = and_assnmap_assn(at, sgt(t1, t2));
-            af = and_assnmap_assn(af, slte(t1, t2));
+            at = and_assnmap_assn(env->sess, at, sgt(env->sess, t1, t2));
+            af = and_assnmap_assn(env->sess, af, slte(env->sess, t1, t2));
             break;
           case Absyn::UGte:
-            at = and_assnmap_assn(at, ugte(t1, t2));
-            af = and_assnmap_assn(af, ult(t1, t2));
+            at = and_assnmap_assn(env->sess, at, ugte(env->sess, t1, t2));
+            af = and_assnmap_assn(env->sess, af, ult(env->sess, t1, t2));
             break;
           case Absyn::Gte:
-            at = and_assnmap_assn(at, sgte(t1, t2));
-            af = and_assnmap_assn(af, slt(t1, t2));
+            at = and_assnmap_assn(env->sess, at, sgte(env->sess, t1, t2));
+            af = and_assnmap_assn(env->sess, af, slt(env->sess, t1, t2));
             break;
           default:
             let $(t, am) = vcgen_binop(env, e->topt, p, t1, t2, at);
-            at           = and_assnmap_assn(at, ugte(t, one()));
-            af           = and_assnmap_assn(af, eq(t, zero()));
+            at           = and_assnmap_assn(env->sess, at, ugte(env->sess, t, one()));
+            af           = and_assnmap_assn(env->sess, af, eq(env->sess, t, zero()));
             break;
         }
       return $(at, af);
     case &Absyn::Cast_e(tp, e1, _, _):
       switch ($(Absyn::compress(tp), Absyn::compress((type_t)e1->topt))) {
           // this case lets us drop a cast when they are two integers and the
-          // size is the same.
+          // cast doesn't narrow.
         case $(&Absyn::AppType(&Absyn::IntCon(u1, s1), _),
                &Absyn::AppType(&Absyn::IntCon(u2, s2), _)):
-          // wangyl: a hack to tell compiler that long and int have the same
-          // size FIX: this is machine dependent!
-          s1 = (s1 == Absyn::Long_sz ? Absyn::Int_sz : s1);
-          s2 = (s2 == Absyn::Long_sz ? Absyn::Int_sz : s2);
-          if (s1 == s2)
+          if (s1 == s2 || int_rank(e1->topt) >= 0 && int_rank(tp) >= int_rank(e1->topt))
             return vcgen_debug_test(env, e1, ain);
           break;
         default:
@@ -1773,11 +1808,12 @@ static $(assn_map_t, assn_map_t) vcgen_test(env_t env, exp_t e, assn_map_t ain) 
       let $(t, aout) = vcgen_debug_rexp(env, e, ain);
       switch (t) {
         case &Uint(0, _):  // conditional is always false
-          return $(and_assnmap_assn(aout, &false_assn), aout);
+          return $(and_assnmap_assn(env->sess, aout, &false_assn), aout);
         case &Uint(_, _):  // conditional is always true
-          return $(aout, and_assnmap_assn(aout, &false_assn));
+          return $(aout, and_assnmap_assn(env->sess, aout, &false_assn));
         default:
-          return $(and_assnmap_assn(aout, ugte(t, one())), and_assnmap_assn(aout, eq(t, zero())));
+          return $(and_assnmap_assn(env->sess, aout, ugte(env->sess, t, one())),
+                   and_assnmap_assn(env->sess, aout, eq(env->sess, t, zero())));
       }
   }
 }
@@ -1790,14 +1826,14 @@ static void update_return(env_t env, term_opt_t topt, assn_map_t a, type_opt_t t
   if (topt != NULL)
     t = (term_t)topt;
   else
-    t = fresh_var(NULL, tp);
+    t = fresh_var(env->sess, NULL, tp);
   // there is no ensures clause, nothing needs to be done with the return
   if (env->res_assnmap == NULL)
     return;
   if (env->result != NULL) {
     a = do_assign(env, a, myaddr(env, (vardecl_t)env->result), t);
   }
-  a                 = may_widen(env, or_assnmap_assnmap(*env->res_assnmap, a));
+  a                 = may_widen(env, or_assnmap_assnmap(env->sess, *env->res_assnmap, a));
   *env->res_assnmap = a;
 }
 
@@ -1826,7 +1862,7 @@ static exp_opt_t find_assert_e(stmt_t s) {
 static assn_map_t vcgen_stmt(env_t env, stmt_t s, assn_map_t amin) {
 LOOP:
   let oldam = lookup_stmt_assnmap(env, s);
-  amin      = or_assnmap_assnmap(oldam, amin);
+  amin      = or_assnmap_assnmap(env->sess, oldam, amin);
   switch (s->r) {
     case &Absyn::Skip_s:
       return amin;
@@ -1850,9 +1886,9 @@ LOOP:
       let $(amt, amf) = vcgen_debug_test(env, e1, amin);
       amt             = vcgen_debug_stmt(env, s1, amt);
       amf             = vcgen_debug_stmt(env, s2, amf);
-      return may_widen(env, or_assnmap_assnmap(amt, amf));
+      return may_widen(env, or_assnmap_assnmap(env->sess, amt, amf));
     case &Absyn::Continue_s:
-      *env->continue_assnmap = or_assnmap_assnmap(*env->continue_assnmap, amin);
+      *env->continue_assnmap = or_assnmap_assnmap(env->sess, *env->continue_assnmap, amin);
       return false_assnmap();
     case &Absyn::Break_s:
       let dest = Hashtable::lookup(env->succ_table, s);
@@ -1905,9 +1941,10 @@ LOOP:
       } else {
         // need to compute the assertion with the current map
         let $(amt, _) = vcgen_debug_test(env, (exp_t)label_assn_opt, AssnMap{&true_assn, amin.map});
-        if (!implies(amin.assn, amt.assn))
-          Warn::err(s->loc, "can not prove @assert(%s) \n from %s", assnmap2string(amin),
-                    assnmap2string(amt));
+        if (!implies(env->sess, amin.assn, amt.assn)) {
+          Warn::error(env->sess->diag, s->loc, "can not prove @assert(%s) \n from %s",
+                      assnmap2string(env->sess, amt), assnmap2string(env->sess, amin));
+        }
         // now we've done verifying that the assertion is satisfied by
         // incoming flow, we want to generate a fresh new map for
         // the following analysis
@@ -1928,9 +1965,10 @@ LOOP:
               break;
             exp_t label_assn = (exp_t)label_assn_opt;
             let $(amt, _)    = vcgen_debug_test(env, label_assn, AssnMap{&true_assn, amin.map});
-            if (!implies(amin.assn, amt.assn))
-              Warn::err(s->loc, "cannot prove @assert(%s)\nfrom %s", assn2string(amt.assn),
-                        assnmap2string(amin));
+            if (!implies(env->sess, amin.assn, amt.assn)) {
+              Warn::error(env->sess->diag, s->loc, "cannot prove @assert(%s)\nfrom %s",
+                          assn2string(env->sess, amt.assn), assnmap2string(env->sess, amin));
+            }
             break;
           default:
             Warn::impos("vcgen goto");
@@ -1950,9 +1988,9 @@ LOOP:
       env->try_assnmap    = old_try_assnmap;
       // analyze the catch handlers and merge with the body to get
       // the final output.
-      let $(exc, am2) = lookup_var_map(exception_vardecl(), am1);
+      let $(exc, am2) = lookup_var_map(env->sess, exception_vardecl(), am1);
       let am3         = vcgen_debug_switch(env, exc, scs, new_try_assnmap);
-      return may_widen(env, or_assnmap_assnmap(am1, am2));
+      return may_widen(env, or_assnmap_assnmap(env->sess, am1, am2));
 #else
       let old_try_assnmap = env->try_assnmap;
       // install new try/catch-handler assertion
@@ -1965,9 +2003,9 @@ LOOP:
       env->try_assnmap    = old_try_assnmap;
       // analyze the catch handlers and merge with the body to get
       // the final output.
-      let $(exc, am2) = lookup_var_map(exception_vardecl(), am1);
+      let $(exc, am2) = lookup_var_map(env->sess, exception_vardecl(), am1);
       let am3         = vcgen_debug_switch(env, exc, scs, new_try_assnmap);
-      return may_widen(env, or_assnmap_assnmap(am1, am2));
+      return may_widen(env, or_assnmap_assnmap(env->sess, am1, am2));
 #endif
   }
 }
@@ -1991,35 +2029,42 @@ static $(assn_map_t, assn_map_t)
       return $(do_assign(env, amin, myaddr(env, vd), v), false_assnmap());
     case &Absyn::Null_p:
       let t = zero();
-      return $(and_assnmap_assn(amin, eq(v, t)), and_assnmap_assn(amin, neq(v, t)));
+      return $(and_assnmap_assn(env->sess, amin, eq(env->sess, v, t)),
+               and_assnmap_assn(env->sess, amin, neq(env->sess, v, t)));
     case &Absyn::Int_p(s, i):
-      let t = uint(i);
-      return $(and_assnmap_assn(amin, eq(v, t)), and_assnmap_assn(amin, neq(v, t)));
+      let t = uint(env->sess, i);
+      return $(and_assnmap_assn(env->sess, amin, eq(env->sess, v, t)),
+               and_assnmap_assn(env->sess, amin, neq(env->sess, v, t)));
     case &Absyn::Char_p(c):
-      let t = uint(c);
-      return $(and_assnmap_assn(amin, eq(v, t)), and_assnmap_assn(amin, neq(v, t)));
+      let t = uint(env->sess, c);
+      return $(and_assnmap_assn(env->sess, amin, eq(env->sess, v, t)),
+               and_assnmap_assn(env->sess, amin, neq(env->sess, v, t)));
     case &Absyn::Float_p(f, i):
       let e   = Absyn::float_exp(f, i, 0);
       e->topt = Absyn::gen_float_type(i);
-      let t   = cnst(e);
-      return $(and_assnmap_assn(amin, eq(v, t)), and_assnmap_assn(amin, neq(v, t)));
+      let t   = cnst(env->sess, e);
+      return $(and_assnmap_assn(env->sess, amin, eq(env->sess, v, t)),
+               and_assnmap_assn(env->sess, amin, neq(env->sess, v, t)));
     case &Absyn::Enum_p(ed, ef):
       let e   = Absyn::new_exp(new Absyn::Enum_e(ed, ef), 0);
       e->topt = p->topt;
-      let t   = cnst(e);
-      return $(and_assnmap_assn(amin, eq(v, t)), and_assnmap_assn(amin, neq(v, t)));
+      let t   = cnst(env->sess, e);
+      return $(and_assnmap_assn(env->sess, amin, eq(env->sess, v, t)),
+               and_assnmap_assn(env->sess, amin, neq(env->sess, v, t)));
     case &Absyn::AnonEnum_p(type, ef):
       let e   = Absyn::new_exp(new Absyn::AnonEnum_e(type, ef), 0);
       e->topt = p->topt;
-      let t   = cnst(e);
-      return $(and_assnmap_assn(amin, eq(v, t)), and_assnmap_assn(amin, neq(v, t)));
+      let t   = cnst(env->sess, e);
+      return $(and_assnmap_assn(env->sess, amin, eq(env->sess, v, t)),
+               and_assnmap_assn(env->sess, amin, neq(env->sess, v, t)));
     case &Absyn::Pointer_p(p2):
       // the value to be matched with p2 is the content of location v
-      let $(mem, amin) = lookup_var_map(memory, amin);
-      let v2           = select(mem, v, p->topt);
+      let $(mem, amin) = lookup_var_map(env->sess, memory, amin);
+      let v2           = select(env->sess, mem, v, p->topt);
       let $(amt, amf)  = vcgen_debug_pat(env, p2, v, v2, amin);
       // the false branch could be that v is not a pointer
-      return $(and_assnmap_assn(amt, neq(zero(), v)), or_assnmap_assn(amf, eq(zero(), v)));
+      return $(and_assnmap_assn(env->sess, amt, neq(env->sess, zero(), v)),
+               or_assnmap_assn(env->sess, amf, eq(env->sess, zero(), v)));
     case &Absyn::Aggr_p(topt, _, _, dlps, _):
       type_t type                 = (type_t)topt;
       let $(is_tagged, _, fields) = get_aggr_info(type);
@@ -2035,16 +2080,16 @@ static $(assn_map_t, assn_map_t)
         if (is_tagged) {
           // for tagged unions, we pretend the tag is an extra member
           // at the end of the aggregate.
-          let tag_check = eq(tagof_tm(v), uint(i));
-          amt           = and_assnmap_assn(amt, tag_check);
-          amf           = or_assnmap_assn(amf, not(tag_check));
+          let tag_check = eq(env->sess, tagof_tm(env->sess, v), uint(env->sess, i));
+          amt           = and_assnmap_assn(env->sess, amt, tag_check);
+          amf           = or_assnmap_assn(env->sess, amf, not(env->sess, tag_check));
         }
-        let member = proj(v, i, p2->topt);
+        let member = proj(env->sess, v, i, p2->topt);
         let path   = NULL;
         if (lvalue != NULL)
-          path = offsetf(lvalue, i, NULL);
+          path = offsetf(env->sess, lvalue, i, NULL);
         let $(amt2, amf2) = vcgen_debug_pat(env, p2, path, member, amt);
-        amf               = may_widen(env, or_assnmap_assnmap(amf, amf2));
+        amf               = may_widen(env, or_assnmap_assnmap(env->sess, amf, amf2));
         amt               = amt2;
       }
       return $(amt, amf);
@@ -2052,21 +2097,21 @@ static $(assn_map_t, assn_map_t)
       // for datatypes, we pretend we have an aggregate with the first
       // field being an integer corresponding to the constructor.
       int i            = datatype_constructor_index(dd, df);
-      assn_t tag_check = eq(tagof_tm(v), uint(i));
-      assn_map_t amt   = and_assnmap_assn(amin, tag_check);
+      assn_t tag_check = eq(env->sess, tagof_tm(env->sess, v), uint(env->sess, i));
+      assn_map_t amt   = and_assnmap_assn(env->sess, amin, tag_check);
       assn_map_t amf   = false_assnmap();
       for (unsigned j = 0; ps != NULL; ps = ps->tl, ++j) {
         let p2     = ps->hd;
-        let member = proj(v, j, p2->topt);
+        let member = proj(env->sess, v, j, p2->topt);
         let path   = NULL;
         if (lvalue != NULL) {
-          path = offsetf(lvalue, j, NULL);
+          path = offsetf(env->sess, lvalue, j, NULL);
         }
         let $(amt2, amf2) = vcgen_debug_pat(env, p2, path, member, amt);
-        amf               = may_widen(env, or_assnmap_assnmap(amf, amf2));
+        amf               = may_widen(env, or_assnmap_assnmap(env->sess, amf, amf2));
         amt               = amt2;
       }
-      amf = or_assnmap_assn(amf, not(tag_check));
+      amf = or_assnmap_assn(env->sess, amf, not(env->sess, tag_check));
       return $(amt, amf);
     case &Absyn::UnknownId_p(_):
     case &Absyn::UnknownCall_p(...):
@@ -2086,20 +2131,20 @@ static assn_map_t vcgen_switch(env_t env, term_t v, list_t<switch_clause_t> scs,
     if (sc->where_clause != NULL) {
       let $(amt2, amf2) = vcgen_debug_test(env, (exp_t)sc->where_clause, amt);
       amt               = amt2;
-      amf               = may_widen(env, or_assnmap_assnmap(amf, amf2));
+      amf               = may_widen(env, or_assnmap_assnmap(env->sess, amf, amf2));
     }
-    res = may_widen(env, or_assnmap_assnmap(res, vcgen_debug_stmt(env, sc->body, amt)));
+    res = may_widen(env, or_assnmap_assnmap(env->sess, res, vcgen_debug_stmt(env, sc->body, amt)));
     if (!env->widen_paths)
       amin = amf;
   }
   return res;
 }
 
-assn_map_t clause2assn(exp_t e) {
-  let env = bogus_env();
+assn_map_t clause2assn(Session::session_t sess, exp_t e) {
+  let env = bogus_env(sess);
   //  let am = update_var_map(memory,fresh_var(NULL,NULL),true_assnmap());
   let am       = true_assnmap();
-  let $(_, am) = lookup_var_map(memory, am);  // force memory to have a binding
+  let $(_, am) = lookup_var_map(sess, memory, am);  // force memory to have a binding
   let res      = vcgen_debug_test(env, e, am).f0;
   return res;
 }
@@ -2226,8 +2271,14 @@ static int sizeof_closure_vcgen_debug_assn_set() {
 }
 
 #endif
-void vcgen_fundecl(Position::seg_t loc, JumpAnalysis::jump_anal_res_t tables, Absyn::fndecl_t fd,
-                   assn_info_t assn_info, fn_precond_info_t fn_precond_info, bool use_precond) {
+// The location for an error about a clause of the function.
+static Position::seg_t clause_loc(Absyn::fndecl_t fd, Absyn::exp_opt_t clause) {
+  return clause != NULL ? clause->loc : fd->body->loc;
+}
+
+void vcgen_fundecl(Session::session_t sess, JumpAnalysis::jump_anal_res_t tables,
+                   Absyn::fndecl_t fd, assn_info_t assn_info, fn_precond_info_t fn_precond_info,
+                   bool use_precond) {
 #ifdef VCGEN_PROFILE
   struct timeval begintime, endtime;
   gettimeofday(&begintime, NULL);
@@ -2242,24 +2293,24 @@ void vcgen_fundecl(Position::seg_t loc, JumpAnalysis::jump_anal_res_t tables, Ab
   list_t<term_t> actuals = NULL;
   for (let as = arvds; as != NULL; as = as->tl) {
     let vd             = (vardecl_t)as->hd;
-    let $(actual, am2) = lookup_var_map(vd, am);
+    let $(actual, am2) = lookup_var_map(sess, vd, am);
     am                 = am2;
     actuals            = new List{actual, actuals};
   }
   actuals = List::imp_rev(actuals);
   // force the varmap to have a binding for memory and record it.
-  let $(initmem, am2) = lookup_var_map(memory, am);
-  let am2             = update_var_map(pre_memory, initmem, am2);
+  let $(initmem, am2) = lookup_var_map(sess, memory, am);
+  let am2             = update_var_map(sess, pre_memory, initmem, am2);
   am                  = am2;
 
   let args = new List{initmem, actuals};
   // put in the checks clause as an assumption.
   if (checkopt != NULL) {
-    am = AssnMap{existassnfn2assn(checkopt, args), am.map};
+    am = AssnMap{existassnfn2assn(sess, checkopt, args), am.map};
   }
   // put in the requires clause as an assumption.
   if (reqopt != NULL) {
-    am = AssnMap{existassnfn2assn(reqopt, args), am.map};
+    am = AssnMap{existassnfn2assn(sess, reqopt, args), am.map};
   }
 #ifndef NO_FUN_PRECOND
   else if (!fd->escapes && use_precond) {
@@ -2272,13 +2323,13 @@ void vcgen_fundecl(Position::seg_t loc, JumpAnalysis::jump_anal_res_t tables, Ab
           a = &true_assn;
           break;
         } else {
-          a = or (a, existassnfn2assn(preconds->hd, args));
+          a = or (sess, a, existassnfn2assn(sess, preconds->hd, args));
         }
       }
     }
-    let fvs = assn_fr_logicvar(a);
+    let fvs = assn_fr_logicvar(sess, a);
     if (Set::cardinality(fvs) > Flags::max_vc_summary) {
-      a = widen(a);
+      a = widen(sess, a);
     }
     am = AssnMap{a, am.map};
   }
@@ -2296,7 +2347,8 @@ void vcgen_fundecl(Position::seg_t loc, JumpAnalysis::jump_anal_res_t tables, Ab
     let v     = new $((Absyn::nmspace_t)Absyn::Loc_n(), new "return_value");
     ret_value = Absyn::new_vardecl(0, v, fd->i.ret_type, NULL, NULL);
   }
-  let env = initial_env(tables, fd, assn_info, fn_precond_info, result_assn, thrws_assn, ret_value);
+  let env =
+      initial_env(sess, tables, fd, assn_info, fn_precond_info, result_assn, thrws_assn, ret_value);
 
   // generate vcs for the function body
   let amout = vcgen_debug_stmt(env, fd->body, am);
@@ -2306,25 +2358,27 @@ void vcgen_fundecl(Position::seg_t loc, JumpAnalysis::jump_anal_res_t tables, Ab
 
   // check the ensures clause
   assn_map_t res  = *env->res_assnmap;
-  term_t res_term = fresh_var(NULL, NULL);
+  term_t res_term = fresh_var(sess, NULL, NULL);
   if (ret_value != NULL) {
-    let $(r, a) = lookup_var_map((vardecl_t)ret_value, res);
+    let $(r, a) = lookup_var_map(sess, (vardecl_t)ret_value, res);
     res_term    = r;
     res         = a;
   }
-  let $(new_memory, res)     = lookup_var_map(memory, res);
-  let $(pre_mem, res)        = lookup_var_map(pre_memory, res);
+  let $(new_memory, res)     = lookup_var_map(sess, memory, res);
+  let $(pre_mem, res)        = lookup_var_map(sess, pre_memory, res);
   let pre_memory_and_actuals = new List(pre_mem, actuals);
   if (ensopt != NULL) {
-    let ens =
-        existassnfn2assn(ensopt, new List{res_term, new List{new_memory, pre_memory_and_actuals}});
-    if (!implies(res.assn, ens))
-      Warn::err(loc, "cannot prove the @ensures clause\n\t%s\nfrom\n\t%s", assn2string(ens),
-                assnmap2string(*env->res_assnmap));
+    let ens = existassnfn2assn(sess, ensopt,
+                               new List{res_term, new List{new_memory, pre_memory_and_actuals}});
+    if (!implies(sess, res.assn, ens)) {
+      Warn::error(sess->diag, clause_loc(fd, fd->i.ensures_clause),
+                "cannot prove the @ensures clause\n\t%s\nfrom\n\t%s", assn2string(sess, ens),
+                assnmap2string(sess, *env->res_assnmap));
+    }
   } else {
     // insert the calculated post condition in the hash table
     // so it can be used for subsequent functions.
-    insert_fn_info(fd, pre_memory_and_actuals, res_term, new_memory, res.assn);
+    insert_fn_info(sess, fd, pre_memory_and_actuals, res_term, new_memory, res.assn);
   }
 
 #ifdef VCGEN_PROFILE
@@ -2338,7 +2392,7 @@ void vcgen_fundecl(Position::seg_t loc, JumpAnalysis::jump_anal_res_t tables, Ab
           Absynpp::qvar2string(fd->name),         // fn name
           fn_body_size(fd->body),                 // size of AST
           sizeof_closure_vcgen_debug_assn_set(),  // size of useful assns
-          AssnDef::sizeof_hash_cons_table(),      // size of hashtable for assn_t
+          AssnDef::sizeof_hash_cons_table(sess),      // size of hashtable for assn_t
                                                   // and term_t
           totaltime);                             // total time used in vcgen for this function
   vcgen_debug_assn_set = NULL;
@@ -2347,10 +2401,12 @@ void vcgen_fundecl(Position::seg_t loc, JumpAnalysis::jump_anal_res_t tables, Ab
   if (thrwsopt != NULL) {
     assn_map_t res = *env->try_assnmap;
     //    let $(res_term,res) = lookup_var_map(exception_vardecl(),res);
-    let $(new_memory, res) = lookup_var_map(memory, res);
-    let thr = existassnfn2assn(thrwsopt, new List{new_memory, pre_memory_and_actuals});
-    if (!implies(res.assn, thr))
-      Warn::err(loc, "cannot prove the @throws clause\n\t%s\nfrom\n\t%s", assn2string(thr),
-                assnmap2string(*env->try_assnmap));
+    let $(new_memory, res) = lookup_var_map(sess, memory, res);
+    let thr = existassnfn2assn(sess, thrwsopt, new List{new_memory, pre_memory_and_actuals});
+    if (!implies(sess, res.assn, thr)) {
+      Warn::error(sess->diag, clause_loc(fd, fd->i.throws_clause),
+                "cannot prove the @throws clause\n\t%s\nfrom\n\t%s", assn2string(sess, thr),
+                assnmap2string(sess, *env->try_assnmap));
+    }
   }
 }

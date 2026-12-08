@@ -61,7 +61,7 @@ void foo(int i) {
 #define THREADS 100
 static int exn_caught[THREADS];
 
-void* runthread(intptr_t i) {
+void* runthread(int i) {
   try {
     if(i%3 == 0) {
 #ifdef __linux__
@@ -91,7 +91,7 @@ int main(int argc, string_t ?args) {
   pthread_t t[THREADS] = {for i < THREADS : 0};
   for(int i=0;i<THREADS;i++) {
     exn_caught[i] = -1;
-    if (pthread_create(&t[i], NULL, runthread, i)) {
+    if (pthread_create((pthread_t @)&t[i], NULL, runthread, i)) {
       printf("main: couldn't create thread %d\n",i);
       return -1;
     }

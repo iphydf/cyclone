@@ -97,28 +97,10 @@ const char *Cyc_Core_get_exn_name(void *x) { return *(char **)x; }
 
 void Cyc_Core_set_uncaught_exn_fun(const struct _CycFn *f) { uncaught_fun = f; }
 
-// Called by main to set the topmost exception handler
-void _set_top_handler() {
-  // We can't put these on the stack since they be blown away on
-  // the initial return from this function.
-  static int status = 0;
-  static char *exn_name;
-  static void *exn_thrown;
-  static const char *exn_filename;
-  static int exn_lineno;
-
-  if (setjmp(top_handler.handler)) {
-    status = 1;
-  }
-
-  if (status) {
-    exn_thrown = Cyc_Core_get_exn_thrown();
-    exn_filename = Cyc_Core_get_exn_filename();
-    exn_lineno = Cyc_Core_get_exn_lineno();
-    exn_name = *(char **)exn_thrown;
-    errquit("Uncaught exception %s thrown from around %s:%d\n", exn_name, exn_filename, exn_lineno);
-  }
-  _push_handler(&top_handler);
+// Called by main when an exception reaches top_handler.
+void _uncaught_exception(void) {
+  errquit("Uncaught exception %s thrown from around %s:%d\n", *(char **)_exn_thrown, _exn_filename,
+          _exn_lineno);
 }
 
 void *_throw_fn(void *e, const char *filename, unsigned lineno) {

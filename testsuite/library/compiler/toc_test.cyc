@@ -1,5 +1,6 @@
 #include "cyclone/testsuite/cyctest.h"
 #include "cyclone/library/compiler/absyn.h"
+#include "cyclone/library/compiler/session.h"
 #include "cyclone/library/compiler/toc.h"
 #include "cyclone/library/compiler/tcpat.h"
 #include "cyclone/library/compiler/insert_checks.h"
@@ -38,7 +39,8 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_int_type() {
-    toc_context_t ctxt = Toc_Ctx_create();
+    let sess = Session::new_session(Warn::current_context());
+    toc_context_t ctxt = Toc_Ctx_create(sess);
     type_t t = int_type(Signed, Int_sz);
     type_t res = typ_to_c(ctxt, t);
     CT_ASSERT(t == res);
@@ -46,7 +48,8 @@ CT_SUITE_BEGIN(Toc)
   }
   
   void test_thin_ptr() {
-      toc_context_t ctxt = Toc_Ctx_create();
+      let sess = Session::new_session(Warn::current_context());
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       type_t elt = int_type(Signed, Int_sz);
       type_t t = star_type(elt, heap_rgn_type, al_qual_type, empty_tqual(0), false_type, false_type);
       type_t res = typ_to_c(ctxt, t);
@@ -62,7 +65,8 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_fat_ptr() {
-      toc_context_t ctxt = Toc_Ctx_create();
+      let sess = Session::new_session(Warn::current_context());
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       type_t elt = int_type(Signed, Int_sz);
       type_t t = fatptr_type(elt, heap_rgn_type, al_qual_type, empty_tqual(0), false_type, false_type);
       type_t res = typ_to_c(ctxt, t);
@@ -86,7 +90,8 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_temp_var() {
-      toc_context_t ctxt = Toc::Toc_Ctx_create();
+      let sess = Session::new_session(Warn::current_context());
+      toc_context_t ctxt = Toc::Toc_Ctx_create(sess);
       qvar_t v1 = Toc::temp_var(ctxt);
       qvar_t v2 = Toc::temp_var(ctxt);
       
@@ -99,7 +104,8 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_collapse_qvar() {
-      toc_context_t ctxt = Toc_Ctx_create();
+      let sess = Session::new_session(Warn::current_context());
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       var_t foo_str = new "Foo";
       qvar_t foo_name = new $(Loc_n(), foo_str);
       var_t bar_str = new "Bar";
@@ -144,7 +150,8 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_array_type() {
-      toc_context_t ctxt = Toc_Ctx_create();
+      let sess = Session::new_session(Warn::current_context());
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       type_t elt = int_type(Signed, Int_sz);
       exp_t ten = int_exp(Signed, 10, 0);
       type_t t = array_type(elt, empty_tqual(0), ten, true_type, 0);
@@ -163,7 +170,8 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_var_type() {
-      toc_context_t ctxt = Toc_Ctx_create();
+      let sess = Session::new_session(Warn::current_context());
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       var_t a = new "a";
       tvar_t tv = new Tvar {
           .name = a,
@@ -191,7 +199,8 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_void_con() {
-      toc_context_t ctxt = Toc_Ctx_create();
+      let sess = Session::new_session(Warn::current_context());
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       type_t t = void_type;
       type_t res = typ_to_c(ctxt, t);
       CT_ASSERT(t == res);
@@ -199,11 +208,12 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_exp_to_c_int() {
+      let sess = Session::new_session(Warn::current_context());
       exp_t e = int_exp(Signed, 42, 0);
       e->annot = &InsertChecks::NoCheck_val;
       e->topt = int_type(Signed, Int_sz);
       
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       
       region r;
       env_t<`r> env = empty_env(r, ctxt);
@@ -230,9 +240,10 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_stmt_to_c_skip() {
+      let sess = Session::new_session(Warn::current_context());
       stmt_t s = skip_stmt(0);
       
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       
       region r;
       env_t<`r> env = empty_env(r, ctxt);
@@ -250,6 +261,7 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_exp_to_c_cast() {
+      let sess = Session::new_session(Warn::current_context());
       exp_t e = int_exp(Signed, 42, 0); e->annot = &InsertChecks::NoCheck_val;
       type_t t_int = int_type(Signed, Int_sz);
       e->topt = t_int;
@@ -259,7 +271,7 @@ CT_SUITE_BEGIN(Toc)
       exp_t cast_e = mk_exp(new Cast_e(t_short, e, true, No_coercion));
       cast_e->topt = t_short;
       
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       region r;
       env_t<`r> env = empty_env(r, ctxt);
       
@@ -289,12 +301,13 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_primop_plus_int() {
+      let sess = Session::new_session(Warn::current_context());
       exp_t e1 = int_exp(Signed, 1, 0); e1->topt = int_type(Signed, Int_sz); e1->annot = &InsertChecks::NoCheck_val;
       exp_t e2 = int_exp(Signed, 2, 0); e2->topt = int_type(Signed, Int_sz); e2->annot = &InsertChecks::NoCheck_val;
       exp_t e = mk_exp(new Primop_e(Plus, new List(e1, new List(e2, NULL))));
       e->topt = int_type(Signed, Int_sz);
 
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       region r;
       env_t<`r> env = empty_env(r, ctxt);
       
@@ -311,12 +324,13 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_stmt_if() {
+      let sess = Session::new_session(Warn::current_context());
       exp_t cond = int_exp(Signed, 1, 0); cond->topt = int_type(Signed, Int_sz); cond->annot = &InsertChecks::NoCheck_val;
       stmt_t s1 = skip_stmt(0);
       stmt_t s2 = skip_stmt(0);
       stmt_t s = new_stmt(new IfThenElse_s(cond, s1, s2), 0);
       
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       region r;
       env_t<`r> env = empty_env(r, ctxt);
       
@@ -338,10 +352,11 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_stmt_return() {
+      let sess = Session::new_session(Warn::current_context());
       exp_t e = int_exp(Signed, 0, 0); e->topt = int_type(Signed, Int_sz); e->annot = &InsertChecks::NoCheck_val;
       stmt_t s = new_stmt(new Return_s(e), 0);
       
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       ctxt->fn_pop_table = new Hashtable::create(101, cmp_stmt, hash_stmt);
       Hashtable::insert(*ctxt->fn_pop_table, s, 0);
       
@@ -361,12 +376,13 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_seq_exp() {
+      let sess = Session::new_session(Warn::current_context());
       exp_t e1 = int_exp(Signed, 1, 0); e1->topt = int_type(Signed, Int_sz); e1->annot = &InsertChecks::NoCheck_val;
       exp_t e2 = int_exp(Signed, 2, 0); e2->topt = int_type(Signed, Int_sz); e2->annot = &InsertChecks::NoCheck_val;
       exp_t e = mk_exp(new SeqExp_e(e1, e2));
       e->topt = int_type(Signed, Int_sz);
       
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       region r;
       env_t<`r> env = empty_env(r, ctxt);
       
@@ -383,11 +399,12 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_stmt_while() {
+      let sess = Session::new_session(Warn::current_context());
       exp_t cond = int_exp(Signed, 1, 0); cond->topt = int_type(Signed, Int_sz); cond->annot = &InsertChecks::NoCheck_val;
       stmt_t body = skip_stmt(0);
       stmt_t s = new_stmt(new While_s($(cond, skip_stmt(0)), body), 0);
       
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       ctxt->fn_pop_table = new Hashtable::create(101, cmp_stmt, hash_stmt);
       
       region r;
@@ -405,6 +422,7 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_stmt_for() {
+      let sess = Session::new_session(Warn::current_context());
       var_t i_var = new "i";
       qvar_t i_q = new $(Loc_n(), i_var);
       type_t t_int = int_type(Signed, Int_sz);
@@ -436,7 +454,7 @@ CT_SUITE_BEGIN(Toc)
       
       stmt_t s = new_stmt(new For_s(init, $(cond, skip_stmt(0)), $(incr, skip_stmt(0)), body), 0);
       
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       ctxt->fn_pop_table = new Hashtable::create(101, cmp_stmt, hash_stmt);
       
       region r;
@@ -455,11 +473,12 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_exp_fncall() {
+      let sess = Session::new_session(Warn::current_context());
       var_t f = new "f";
       qvar_t qf = new $(Loc_n(), f);
       exp_t fn = var_exp(qf, 0);
       fn->annot = &InsertChecks::NoCheck_val;
-      fn->topt = star_type(function_type(NULL, NULL, empty_tqual(0), void_type, 
+      fn->topt = star_type(function_type(sess, NULL, NULL, empty_tqual(0), void_type,
           new List(new $(NULL, empty_tqual(0), int_type(Signed, Int_sz)), NULL), 
           false, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL), heap_rgn_type, al_qual_type, empty_tqual(0), false_type, false_type);
       
@@ -468,7 +487,7 @@ CT_SUITE_BEGIN(Toc)
       exp_t call = mk_exp(new FnCall_e(fn, new List(arg, NULL), NULL, false));
       call->topt = void_type;
       
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       region r;
       env_t<`r> env = empty_env(r, ctxt);
       
@@ -485,13 +504,14 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_exp_new() {
+      let sess = Session::new_session(Warn::current_context());
       exp_t e = int_exp(Signed, 42, 0); e->annot = &InsertChecks::NoCheck_val;
       e->topt = int_type(Signed, Int_sz);
       
       exp_t newe = mk_exp(new New_e(NULL, e, NULL));
       newe->topt = star_type(int_type(Signed, Int_sz), heap_rgn_type, al_qual_type, empty_tqual(0), false_type, false_type);
       
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       region r;
       env_t<`r> env = empty_env(r, ctxt);
       
@@ -513,6 +533,7 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_exp_var_and_decl() {
+      let sess = Session::new_session(Warn::current_context());
       // int x;
       // x;
       var_t x = new "x";
@@ -533,7 +554,7 @@ CT_SUITE_BEGIN(Toc)
           break;
       }
       
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       region r;
       env_t<`r> env = empty_env(r, ctxt);
       
@@ -560,6 +581,7 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_exp_deref_address() {
+      let sess = Session::new_session(Warn::current_context());
       // *(&x)
       var_t x = new "x";
       qvar_t qx = new $(Loc_n(), x);
@@ -584,7 +606,7 @@ CT_SUITE_BEGIN(Toc)
       exp_t deref = mk_exp(new Deref_e(addr));
       deref->topt = t_int;
       
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       region r;
       env_t<`r> env = empty_env(r, ctxt);
       
@@ -607,6 +629,7 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_exp_assign() {
+      let sess = Session::new_session(Warn::current_context());
       // x = 42
       var_t x = new "x";
       qvar_t qx = new $(Loc_n(), x);
@@ -628,7 +651,7 @@ CT_SUITE_BEGIN(Toc)
       exp_t assign = mk_exp(new AssignOp_e(ve, NULL, val));
       assign->topt = t_int;
       
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       region r;
       env_t<`r> env = empty_env(r, ctxt);
       
@@ -645,6 +668,7 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_exp_subscript() {
+      let sess = Session::new_session(Warn::current_context());
       // arr[1]
       // arr is int*
       var_t x = new "arr";
@@ -672,7 +696,7 @@ CT_SUITE_BEGIN(Toc)
       exp_t sub = mk_exp(new Subscript_e(arr, idx));
       sub->topt = t_int;
       
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       region r;
       env_t<`r> env = empty_env(r, ctxt);
       
@@ -690,6 +714,7 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_exp_aggrmember() {
+      let sess = Session::new_session(Warn::current_context());
       // s.f
       var_t s_name = new "s";
       qvar_t qs = new $(Loc_n(), s_name);
@@ -736,7 +761,7 @@ CT_SUITE_BEGIN(Toc)
       exp_t mem = mk_exp(new AggrMember_e(se, f_name, false, true));
       mem->topt = t_int;
       
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       region r;
       env_t<`r> env = empty_env(r, ctxt);
       
@@ -753,6 +778,7 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_exp_aggregate() {
+      let sess = Session::new_session(Warn::current_context());
       // struct Point { int x; int y; };
       var_t Point_str = new "Point";
       qvar_t Point_name = new $(Loc_n(), Point_str);
@@ -787,7 +813,7 @@ CT_SUITE_BEGIN(Toc)
       exp_t agg = mk_exp(new Aggregate_e(Point_name, NULL, fields, ad));
       agg->topt = aggr_type(KnownAggr(new ad), NULL);
       
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       region r;
       env_t<`r> env = empty_env(r, ctxt);
       
@@ -808,6 +834,7 @@ CT_SUITE_BEGIN(Toc)
   }
 
   void test_stmt_switch() {
+      let sess = Session::new_session(Warn::current_context());
       // switch (x) { case 0: return 0; default: return 1; }
       
       // x
@@ -859,7 +886,7 @@ CT_SUITE_BEGIN(Toc)
       stmt_t sw = new_stmt(new Switch_s(ex, scs, dt), 0);
       
       // Run toc
-      toc_context_t ctxt = Toc_Ctx_create();
+      toc_context_t ctxt = Toc_Ctx_create(sess);
       ctxt->fn_pop_table = new Hashtable::create(101, cmp_stmt, hash_stmt);
       
       // We need pop table entries for return stmts

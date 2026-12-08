@@ -37,10 +37,6 @@
 #endif
 
 namespace CfFlowInfo {
-  extern bool anal_error;
-  extern void aerr(Position::seg_t, string_t, ... inject parg_t)
-      __attribute__((format(printf, 2, 3)));
-
   // Do not ever mutate any data structures built from these -- they share a lot!
   EXTERN_CFFLOW datatype Root {
     VarRoot(Absyn::vardecl_t);
@@ -145,6 +141,9 @@ namespace CfFlowInfo {
 
   // FIX: get rid of this since we heap-allocate!
   EXTERN_CFFLOW struct FlowEnv {
+    Session::session_t sess;
+    // set to true when the analysis of the function reports an error
+    bool anal_error;
     absRval_t zero;
     absRval_t notzeroall;
     absRval_t unknown_none;
@@ -155,7 +154,10 @@ namespace CfFlowInfo {
     place_t dummy_place;
   };
   typedef struct FlowEnv @flow_env_t;  // FIX: remove
-  extern flow_env_t new_flow_env();    // FIX: remove
+
+  extern void aerr(flow_env_t, Position::seg_t, string_t, ... inject parg_t)
+      __attribute__((format(printf, 3, 4)));
+  extern flow_env_t new_flow_env(Session::session_t);    // FIX: remove
 
   extern int get_field_index(Absyn::type_t t, Absyn::field_name_t f);
   extern int get_field_index_fs(List::list_t<Absyn::aggrfield_t> fs, Absyn::field_name_t f);

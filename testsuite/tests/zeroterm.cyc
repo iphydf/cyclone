@@ -57,6 +57,13 @@ int main() {
   baz_ptr = baz;
   *(++baz_ptr) = 'a';
   should_fail(*(++baz_ptr) = 'b',Array_bounds);
+  // x++ on anything but char goes through another runtime function.
+  int nums[3]@zeroterm = {1, 2, 0};
+  int *@zeroterm nums_ptr = nums;
+  int *@zeroterm nums_ptr2 = nums_ptr++;
+  assert(*nums_ptr2 == 1 && *nums_ptr == 2);
+  nums_ptr++;
+  should_fail(nums_ptr++,Array_bounds);
   printf("zeroterm tests succeeded.\n");
   return 0;
 }

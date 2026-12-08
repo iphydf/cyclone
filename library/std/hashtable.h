@@ -56,6 +56,8 @@ namespace Hashtable {
   /** [lookup(t,key)] returns the value associated with [key] in [t],
       or throws [Not_found] if there is no value associated with [key]
       in [t]. */
+  extern bool member(table_t<`a,`b>, `a key);
+  /** [member(t,key)] returns true if [t] binds [key] to a value. */
   extern `b *`r lookup_opt(table_t<`a,`b,`r>, `a key);
   /** [lookup_opt(t,key)] returns a pointer to the value associated
       with [key] in [t], or NULL if there is no value associated with [key].*/
@@ -96,7 +98,7 @@ namespace Hashtable {
 
   /** [num_buckets(t)] returns the current number of buckets in the
       hash table [t].*/
-  extern unsigned int num_buckets(table_t<`a,`b> t);
+  extern size_t num_buckets(table_t<`a,`b> t);
 
   // debugging
   extern void print_table_map(table_t<`a,`b>, void prn_key(`a), void prn_val(`b));

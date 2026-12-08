@@ -36,21 +36,21 @@ extern "C" Cstring strerror(int errnum);
 ///////////////////////// LENGTH
 size_t strlen(buffer_t s) @ensures(return_value <= numelts(s)) {
   size_t i;
-  unsigned int sz = numelts(s);
+  size_t sz = numelts(s);
   for (i = 0; @assert__(i <= numelts(s)) && i < sz; ++i)
     if (s[i] == '\000')
       return i;
   return i;
 }
 
-static inline unsigned int umin(unsigned int i, unsigned int j)
+static inline size_t umin(size_t i, size_t j)
     @ensures(return_value <= i && return_value <= j) {
   if (i < j)
     return i;
   else
     return j;
 }
-static inline unsigned int umax(unsigned int i, unsigned int j)
+static inline size_t umax(size_t i, size_t j)
     @ensures(return_value >= i && return_value >= j) {
   if (i > j)
     return i;
@@ -64,10 +64,10 @@ static inline unsigned int umax(unsigned int i, unsigned int j)
 int strcmp(buffer_t s1, buffer_t s2) {
   if (s1 == s2)
     return 0;
-  int i          = 0;
-  unsigned sz1   = numelts(s1);
-  unsigned sz2   = numelts(s2);
-  unsigned minsz = umin(sz1, sz2);
+  size_t i       = 0;
+  size_t sz1     = numelts(s1);
+  size_t sz2     = numelts(s2);
+  size_t minsz   = umin(sz1, sz2);
   //  @assert__(minsz <= numelts(s1) && minsz <= numelts(s2));
   for (; @assert__(minsz <= sz1 && minsz <= sz2 && i <= minsz) && i < minsz; ++i) {
     char c1 = s1[i];
@@ -150,7 +150,7 @@ int zstrncmp(buffer_t s1, buffer_t s2, size_t n) {
 
   @assert__(bound <= numelts(s1) && bound <= numelts(s2));
 
-  for (int i = 0; i < bound; i++) {
+  for (size_t i = 0; i < bound; i++) {
     if (s1[i] < s2[i])
       return (-1);
     if (s2[i] < s1[i])
@@ -175,7 +175,7 @@ int zstrptrcmp(stringptr_t a, stringptr_t b) {
 // Internal string concatenation function, parametized by what
 // to throw on bounds error
 static inline mstring_t<`r> int_strcato(mstring_t<`r> dest, buffer_t src) {
-  int i;
+  size_t i;
   size_t dsize, slen, dlen, dplen;
 
   dlen             = strlen(dest);
@@ -201,8 +201,8 @@ mstring_t<`r> strcat(mstring_t<`r> dest, buffer_t src) { return int_strcato(dest
 
 // Allocate a new string and fill it with the concatenation of a and b
 mstring_t<`r> rstrconcat(region_t<`r> r, buffer_t a, buffer_t b) {
-  unsigned alen      = strlen(a);
-  unsigned blen      = strlen(b);
+  size_t alen        = strlen(a);
+  size_t blen        = strlen(b);
   mstring_t<`r> ans  = rnew_string(r, alen + blen + 1);
   mstring_t<`r> ansb = ans + alen;
   unsigned int i, j;
@@ -226,9 +226,9 @@ mstring_t<`r> rstrconcat_l(region_t<`r> r, list_t<stringptr_t> strs) {
   mstring_t<`r> ans;
   region temp;
   {
-    list_t<uintptr_t,`temp> lens = rnew(temp) List((uintptr_t)0,  // save length of each string
-                                                   NULL);         // (with junk 0 on front)
-    List_t<uintptr_t,`temp> end  = lens;                          // last cons cell in 'lens'
+    list_t<size_t,`temp> lens = rnew(temp) List((size_t)0,  // save length of each string
+                                                NULL);      // (with junk 0 on front)
+    List_t<size_t,`temp> end  = lens;                       // last cons cell in 'lens'
     for (_ p = strs; p != NULL; p = p->tl) {
       len = strlen(*(p->hd));
       total_len += len;
@@ -241,7 +241,7 @@ mstring_t<`r> rstrconcat_l(region_t<`r> r, list_t<stringptr_t> strs) {
     size_t i = 0;
     while (strs != NULL) {
       let next = *(strs->hd);
-      len      = (size_t)lens->hd;
+      len      = lens->hd;
       strncpy((char ? @nozeroterm)(ans+i),next,len);
       i += len;
       strs = strs->tl;
@@ -263,7 +263,7 @@ mstring_t<`r> rstr_sepstr(region_t<`r> r, list_t<stringptr_t> strs, buffer_t sep
   let p = strs;
   region temp;
   {
-    list_t lens = rnew(temp) List((uintptr_t)0, NULL);  // see comments in strconcat_l
+    list_t lens = rnew(temp) List((size_t)0, NULL);  // see comments in strconcat_l
     List_t end  = lens;
     size_t len;
     size_t total_len = 0;
@@ -283,7 +283,7 @@ mstring_t<`r> rstr_sepstr(region_t<`r> r, list_t<stringptr_t> strs, buffer_t sep
     size_t i      = 0;
     while (strs->tl != NULL) {
       let next = *(strs->hd);
-      len      = (size_t)lens->hd;
+      len      = lens->hd;
       strncpy((char ? @nozeroterm)(ans+i),next,len);
       i += len;
       strncpy((char ? @nozeroterm)(ans+i),separator,seplen);
@@ -291,7 +291,7 @@ mstring_t<`r> rstr_sepstr(region_t<`r> r, list_t<stringptr_t> strs, buffer_t sep
       strs = strs->tl;
       lens = lens->tl;
     }
-    strncpy((char ? @nozeroterm)(ans+i),*(strs->hd),(size_t)lens->hd);
+    strncpy((char ? @nozeroterm)(ans+i),*(strs->hd),lens->hd);
     return ans;
   }
 }
@@ -328,10 +328,10 @@ mbuffer_t<`r> zstrncpy(mbuffer_t<`r> dest, buffer_t src, size_t n) {
 }
 // Non-allocating string copy: first arg is returned
 mstring_t<`r> strcpy(mstring_t<`r> dest, buffer_t src) {
-  unsigned ssz = numelts(src);
-  unsigned dsz = numelts(dest);
+  size_t ssz = numelts(src);
+  size_t dsz = numelts(dest);
   if (ssz <= dsz) {
-    unsigned i;
+    size_t i;
     for (i = 0; i < ssz; i++) {
       let srcChar = src[i];
       dest[i]     = srcChar;
@@ -449,7 +449,7 @@ mstring_t realloc_str(mstring_t<`H> str, size_t sz) {
 // Return a substring of a string, by allocation.
 // FIX: This adds an extra NUL character at the end of the string.
 // I'd like to remove it but it causes a bug in the lexer on bootstrapping.
-mstring_t<`r> rsubstring(region_t<`r> r, buffer_t s, int start, size_t amt) {
+mstring_t<`r> rsubstring(region_t<`r> r, buffer_t s, size_t start, size_t amt) {
   // if (start < 0 || amt < 0 || start + ((int)amt) - 1 > (int)(numelts(s)))
   //  throw new Invalid_argument("substring");
   mstring_t ans = rnew_string(r, amt + 1);
@@ -462,7 +462,7 @@ mstring_t<`r> rsubstring(region_t<`r> r, buffer_t s, int start, size_t amt) {
   return ans;
 }
 
-mstring_t substring(buffer_t s, int start, size_t amt) {
+mstring_t substring(buffer_t s, size_t start, size_t amt) {
   return rsubstring(heap_region, s, start, amt);
 }
 
@@ -492,12 +492,12 @@ mstring_t replace_suffix(buffer_t src, buffer_t curr_suffix, buffer_t new_suffix
 // Search for any character of accept in s.
 // Return a ? pointer to the first such character, or NULL if none.
 string_t<`r> strpbrk(string_t<`r> s, buffer_t accept) {
-  int len        = numelts(s);
-  unsigned asize = numelts(accept);
+  size_t len   = numelts(s);
+  size_t asize = numelts(accept);
   char c;
-  unsigned i;
+  size_t i;
   for (i = 0; i < len && (c = s[i]) != 0; i++) {
-    for (unsigned j = 0; j < asize; j++)
+    for (size_t j = 0; j < asize; j++)
       if (c == accept[j])
         return s + i;
   }
@@ -505,12 +505,12 @@ string_t<`r> strpbrk(string_t<`r> s, buffer_t accept) {
 }
 
 mstring_t<`r> mstrpbrk(mstring_t<`r> s, buffer_t accept) {
-  int len        = numelts(s);
-  unsigned asize = numelts(accept);
+  size_t len   = numelts(s);
+  size_t asize = numelts(accept);
   char c;
-  unsigned i;
+  size_t i;
   for (i = 0; i < len && (c = s[i]) != 0; i++) {
-    for (unsigned j = 0; j < asize; j++)
+    for (size_t j = 0; j < asize; j++)
       if (c == accept[j])
         return s + i;
   }
@@ -520,9 +520,9 @@ mstring_t<`r> mstrpbrk(mstring_t<`r> s, buffer_t accept) {
 // Return a pointer to the first occurrence of c in s,
 // or NULL if none.
 mstring_t<`r> mstrchr(mstring_t<`r> s, char c) {
-  int len = numelts(s);
+  size_t len = numelts(s);
   char c2;
-  unsigned i;
+  size_t i;
 
   for (i = 0; i < len && (c2 = s[i]) != 0; i++) {
     if (c2 == c)
@@ -532,9 +532,9 @@ mstring_t<`r> mstrchr(mstring_t<`r> s, char c) {
 }
 
 string_t<`r> strchr(string_t<`r> s, char c) {
-  int len = numelts(s);
+  size_t len = numelts(s);
   char c2;
-  unsigned i;
+  size_t i;
 
   for (i = 0; i < len && (c2 = s[i]) != 0; i++) {
     if (c2 == c)
@@ -546,12 +546,11 @@ string_t<`r> strchr(string_t<`r> s, char c) {
 // Return a pointer to the last occurrence of c in s,
 // or NULL if none.
 string_t<`r> strrchr(string_t<`r> s0, char c) {
-  int len        = strlen(s0);
-  int i          = len - 1;
-  const char ? s = s0;
-  s += i;
+  size_t len     = strlen(s0);
+  const char ? s = s0 + len;
 
-  for (; i >= 0; i--, s--) {
+  for (size_t i = len; i > 0; i--) {
+    s--;
     if (*s == c)
       return (string_t)s;
   }
@@ -559,12 +558,11 @@ string_t<`r> strrchr(string_t<`r> s0, char c) {
 }
 
 mstring_t<`r> mstrrchr(mstring_t<`r> s0, char c) {
-  int len  = strlen(s0);
-  int i    = len - 1;
-  char ? s = s0;
-  s += i;
+  size_t len = strlen(s0);
+  char ? s   = s0 + len;
 
-  for (; i >= 0; i--, s--) {
+  for (size_t i = len; i > 0; i--) {
+    s--;
     if (*s == c)
       return (mstring_t)s;
   }
@@ -579,7 +577,7 @@ string_t<`r> strstr(string_t<`r> haystack, string_t needle) {
   if (*needle == '\0')
     return haystack;
 
-  int len = strlen(needle);
+  size_t len = strlen(needle);
   for (string_t<`r> start = haystack; (start = strchr(start, *needle)) != NULL;
        start              = strchr(start + 1, *needle))
     if (strncmp(start, needle, len) == 0)
@@ -594,7 +592,7 @@ mstring_t<`r> mstrstr(mstring_t<`r> haystack, string_t needle) {
   if (*needle == '\0')
     return haystack;
 
-  int len = strlen(needle);
+  size_t len = strlen(needle);
   for (mstring_t<`r> start = haystack; (start = mstrchr(start, *needle)) != NULL;
        start               = mstrchr(start + 1, *needle))
     if (strncmp(start, needle, len) == 0)
@@ -609,10 +607,10 @@ mstring_t<`r> mstrstr(mstring_t<`r> haystack, string_t needle) {
 size_t strspn(string_t s, string_t accept) {
   buffer_t b     = (buffer_t)s;
   size_t len     = strlen(b);
-  unsigned asize = numelts(accept);
+  size_t asize   = numelts(accept);
   @assert__(len <= numelts(b));
   for (size_t i = 0; i < len; i++) {
-    int j;
+    size_t j;
     for (j = 0; j < asize; j++)
       if (b[i] == accept[j])
         break;      /* inner loop */
@@ -629,11 +627,11 @@ size_t strspn(string_t s, string_t accept) {
 size_t strcspn(string_t s, string_t accept) {
   buffer_t b     = (buffer_t)s;
   size_t len     = strlen(b);
-  unsigned asize = numelts(accept);
+  size_t asize   = numelts(accept);
 
   @assert__(len <= numelts(b));
   for (size_t i = 0; i < len; i++) {
-    int j;
+    size_t j;
     for (j = 0; j < asize; j++)
       if (b[i] == accept[j])
         return i;
@@ -680,8 +678,8 @@ mstring_t<`H> strtok(mstring_t<`H> s, string_t delim) {
 ////////////////////////// CONVERSIONS
 list_t<intptr_t,`r> rexplode(region_t<`r> r, buffer_t s) {
   list_t result = NULL;
-  for (int i = strlen(s) - 1; i >= 0; i--)
-    result = rnew(r) List((intptr_t)s[i], result);
+  for (size_t i = strlen(s); i > 0; i--)
+    result = rnew(r) List((intptr_t)s[i - 1], result);
   return result;
 }
 
@@ -731,7 +729,7 @@ static inline int caseless_ncmp(buffer_t s1, size_t len1, buffer_t s2, size_t le
 
   @assert__(bound <= numelts(s1) && bound <= numelts(s2));
 
-  for (int i = 0; i < bound; i++) {
+  for (size_t i = 0; i < bound; i++) {
     int retc;
     if ((retc = (toupper(s1[i]) - toupper(s2[i]))) != 0)
       return retc;
@@ -757,8 +755,6 @@ namespace Cstr {
   int memcmp(const void *, const void *, size_t n);
   char *@nozeroterm `r memchr(const char *@nozeroterm `r, int c, size_t n);
   void *@nozeroterm `r memset(void *@nozeroterm `r, int c, size_t n);
-  void bcopy(const `a::A *src, `a *dest, size_t n);
-  void bzero(`a::A *s, size_t n);
   __cyclone_buf<`j> GC_realloc_hint(char *@nozeroterm`H, __cyclone_internal_singleton<`i> oldsz,
                                     __cyclone_internal_singleton<`j> newsz);
   }
@@ -768,6 +764,8 @@ char ? @nozeroterm realloc(char ? @nozeroterm`H s, size_t n) {
   let oldsz<`i> = numelts(s);
   let l<`j>     = n;
   let res       = Cstr::GC_realloc_hint((char *@nozeroterm)s, oldsz, l);
+  if (res == NULL)
+    return NULL;
   return Core::mkfat(res, sizeof(char), l);
 }
 
@@ -792,7 +790,7 @@ int memcmp(const char ? @nozeroterm s1, const char ? @nozeroterm s2, size_t n) {
 }
 
 const char ? @nozeroterm `r memchr(const char ? @nozeroterm `r s, char c, size_t n) {
-  unsigned int sz = numelts(s);
+  size_t sz = numelts(s);
   if (s == NULL || n > sz)
     throw new Invalid_argument("memchr");
   let p = Cstr::memchr((const char *@nozeroterm)s, c, n);
@@ -805,7 +803,7 @@ const char ? @nozeroterm `r memchr(const char ? @nozeroterm `r s, char c, size_t
 }
 
 char ? @nozeroterm`r mmemchr(char ? @nozeroterm`r s, char c, size_t n) {
-  unsigned int sz = numelts(s);
+  size_t sz = numelts(s);
   if (s == NULL || n > sz)
     throw new Invalid_argument("mmemchr");
   let p = Cstr::memchr((const char *@nozeroterm)s, c, n);
@@ -827,11 +825,11 @@ char ? @nozeroterm`r memset(char ? @nozeroterm`r s, char c, size_t n) {
 void bzero(char? @nozeroterm s, size_t n) {
   if (s == NULL || numelts(s) < n)
     throw new Invalid_argument("bzero");
-  Cstr::bzero((_ * @nozeroterm) s, n);
+  Cstr::memset((void *)((char *@nozeroterm)s), 0, n);
 }
 
 void _bcopy(const `a::A? src, `a?`r dst, size_t n, sizeof_t<`a> sz) {
   if (src == NULL || numelts(src) < n || dst == NULL || numelts(dst) < n)
     throw new Invalid_argument("bcopy");
-  Cstr::bcopy((const `a *)src, (_ *)dst, n * sz);
+  Cstr::memmove((`a *)dst, (const `a *)src, n * sz);
 }

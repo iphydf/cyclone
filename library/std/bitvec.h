@@ -40,7 +40,7 @@ namespace Bitvec {
   extern bitvec_t new_copy(bitvec_t);
   /** [new_copy(v)] returns a copy of bit vector [v]. */
   extern bitvec_t from_list(Dict::dict_t<`a,`b,`e> d, int f(`b), int sz, List::list_t<`a>);
-  extern List::list_t<intptr_t> to_sorted_list(bitvec_t bvec, int sz);
+  extern List::list_t<int> to_sorted_list(bitvec_t bvec, int sz);
   extern void print_bvec(bitvec_t bvec);
   extern bool get(bitvec_t, int);
   /** [get(v,n)] returns the [n]th bit of [v]. */

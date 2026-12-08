@@ -1,0 +1,22 @@
+#include <stdio.h>
+#include <string.h>
+#include "cyclone/library/std/core.h"
+#include "cyclone/library/std/string.h"
+
+// realloc gives a buffer of the new size: filling all of it mustn't overrun
+// the block, and the grown part starts zeroed, like new memory.
+int main() {
+  for (int k = 0; k < 1000; k++) {
+    char ? @nozeroterm s = (char ? @nozeroterm)Core::new_string(16);
+    s = realloc(s, 100);
+    if (numelts(s) != 100 || s[99] != 0) {
+      printf("string realloc test failed: numelts %d, last byte %d\n", (int)numelts(s), s[99]);
+      return 1;
+    }
+    for (int i = 0; i < 100; i++)
+      s[i] = 'x';
+    let t = Core::new_string(100);
+  }
+  printf("string realloc test succeeded.\n");
+  return 0;
+}

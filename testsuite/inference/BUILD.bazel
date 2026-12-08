@@ -1,28 +1,72 @@
 load("@rules_cc//cc:defs.bzl", "cc_test")
-load("//cyclone:build_defs.bzl", "MACHINE")
+load("//cyclone:build_defs.bzl", "cyc_library", "cyc_test")
 
-genrule(
-    name = "sample_srcs",
-    srcs = ["sample.cyc"],
-    outs = ["sample.c"],
+# Programs compiled with `--inf`, which run and return 0.
+TESTS = [
+    "bounds",
+    "coerce",
+    "flow",
+    "sample",
+]
+
+[genrule(
+    name = name + "_srcs",
+    srcs = [name + ".cyc"],
+    outs = [name + ".c"],
     cmd = " ".join([
         "$(execpath //cyclone/tools/cyclone)",
-        #"  --inf",
-        "  $(execpath sample.cyc)",
-        "  -o $(execpath sample.c)",
+        "  --inf",
+        "  $(execpath %s.cyc)" % name,
+        "  -o $(execpath %s.c)" % name,
     ]),
     tools = ["//cyclone/tools/cyclone"],
-)
+) for name in TESTS]
 
-cc_test(
-    name = "sample",
+[cc_test(
+    name = name,
     size = "small",
-    srcs = [":sample_srcs"],
-    copts = [MACHINE],
-    linkopts = [MACHINE],
-    tags = ["no-cross"],
+    srcs = [":%s_srcs" % name],
     deps = [
         "//cyclone/library/runtime",
         "//cyclone/library/std/cyc-lib",
     ],
+) for name in TESTS]
+
+# Two files of a library, inferred together. Each writes a summary, one step
+# solves the summaries, and each file is compiled with the solution.
+cyc_test(
+    name = "multi",
+    size = "small",
+    srcs = [
+        "multi.h",
+        "multi_main.cyc",
+        "multi_sum.cyc",
+    ],
+    infer = True,
+)
+
+# The bounds of `total` come from the solution of `steps`.
+cyc_library(
+    name = "steps",
+    srcs = [
+        "steps.cyc",
+        "steps.h",
+    ],
+    hdrs = ["steps.h"],
+    infer = True,
+)
+
+cyc_test(
+    name = "steps_main",
+    size = "small",
+    srcs = ["steps_main.cyc"],
+    infer = True,
+    deps = [":steps"],
+)
+
+cyc_test(
+    name = "steps_plain",
+    size = "small",
+    srcs = ["steps_plain.cyc"],
+    deps = [":steps"],
 )

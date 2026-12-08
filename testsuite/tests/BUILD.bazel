@@ -1,15 +1,7 @@
 load("//cyclone:build_defs.bzl", "cyc_test")
+load("//tools/config:platform_test.bzl", "platform_test")
 
-[cyc_test(
-    name = src[:-4],
-    size = "small",
-    srcs = [src],
-    linkopts = ["-lpthread"],
-    deps = [
-        "//cyclone/library/std",
-        "//cyclone/testsuite:cyctest",
-    ],
-) for src in glob(
+TESTS = [src[:-4] for src in glob(
     ["*.cyc"],
     exclude = [
         "mmap_test.cyc",
@@ -17,3 +9,100 @@ load("//cyclone:build_defs.bzl", "cyc_test")
         "structarray.cyc",
     ],
 )]
+
+# Tests that are about code the compiler warns for, and two large old
+# programs. Each one turns off the warnings it has by name.
+CYCOPTS = {
+    "patterns": ["-Wno-not-exhaustive"],
+    "rc": [
+        "-Wno-alias-free",
+        "-Wno-implicit-cast",
+        "-Wno-null-check",
+        "-Wno-size-mismatch",
+    ],
+    "scheme-2": [
+        "-Wno-implicit-cast",
+        "-Wno-null-check",
+        "-Wno-size-mismatch",
+    ],
+    "t1": [
+        "-Wno-implicit-cast",
+        "-Wno-not-exhaustive",
+        "-Wno-return-value",
+        "-Wno-size-mismatch",
+    ],
+    "test_large_vc_terms": [
+        "-Wno-implicit-cast",
+        "-Wno-null-check",
+    ],
+    "unique_patterns": ["-Wno-not-exhaustive"],
+    "unique_test": [
+        "-Wno-alias-free",
+        "-Wno-deprecated",
+    ],
+    "wide_tests": ["-Wno-size-mismatch"],
+    "zeroterm": [
+        "-Wno-implicit-cast",
+        "-Wno-zeroterm",
+    ],
+}
+
+[cyc_test(
+    name = name,
+    size = "small",
+    srcs = [name + ".cyc"],
+    cycopts = CYCOPTS.get(name, []),
+    linkopts = ["-lpthread"],
+    deps = [
+        "//cyclone/library/std",
+        "//cyclone/testsuite:cyctest",
+    ],
+) for name in TESTS]
+
+# The same tests with the bounds of pointers inferred, all of them in :inf.
+# `zeroterm` checks how thin zero-terminated pointers fail, and `--inf` makes
+# the ones it steps through fat.
+INF_TESTS = [name for name in TESTS if name != "zeroterm"]
+
+# A copy of each test under another name, since the C of a source is named
+# after it.
+[genrule(
+    name = name + "_inf_cyc",
+    srcs = [name + ".cyc"],
+    outs = [name + "_inf.cyc"],
+    cmd = "cp $< $@",
+) for name in INF_TESTS]
+
+[cyc_test(
+    name = name + "_inf",
+    size = "small",
+    srcs = [name + "_inf.cyc"],
+    cycopts = CYCOPTS.get(name, []) + ["--inf"],
+    linkopts = ["-lpthread"],
+    deps = [
+        "//cyclone/library/std",
+        "//cyclone/testsuite:cyctest",
+    ],
+) for name in INF_TESTS]
+
+test_suite(
+    name = "inf",
+    tests = [":" + name + "_inf" for name in INF_TESTS],
+)
+
+# The same tests built for 32-bit x86, all of them in :x86_32.
+[platform_test(
+    name = name + "_x86_32",
+    size = "small",
+    platform = "//tools/config:nix-x86_32",
+    tags = ["manual"],
+    test = ":" + name,
+) for name in TESTS]
+
+test_suite(
+    name = "x86_32",
+    tags = ["manual"],
+    tests = [":" + name + "_x86_32" for name in TESTS] + [
+        "//cyclone/stage1:same_c_x86_32",
+    ],
+)

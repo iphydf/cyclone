@@ -29,7 +29,8 @@
 
 namespace NewControlFlow {
   // the entry point
-  void cf_check(JumpAnalysis::jump_anal_res_t tables, List::list_t<Absyn::decl_t>);
+  void cf_check(Session::session_t, JumpAnalysis::jump_anal_res_t tables,
+                List::list_t<Absyn::decl_t>);
 }  // namespace NewControlFlow
 
 #endif

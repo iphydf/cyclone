@@ -1,0 +1,49 @@
+namespace Foo {
+void f16() {
+  // cannot declare a qualified local variable
+  int Foo::x = 3;  // expect-error {{qualified names in declarations unimplemented (Foo::x)}}
+}
+}
+void f29() {
+  // explicit namespace not allowed on inner function declaration
+  void Foo::f30() { return; }  // expect-error {{qualified names in declarations unimplemented (Foo::f30)}}
+  return;
+}
+
+// qualified datatypefield declarations are not allowed (Foo::C230)
+datatype F230 { Foo::C230 };  // expect-error {{qualified datatype field declarations not allowed}}
+void f40() {
+  // undeclared identifier x
+  int y = x();  // expect-error {{undeclared identifier x}}
+}
+datatype f41 { F41 };
+void f41() {
+  // F41 is a constant, not a function
+  datatype f41.F41 x = F41();  // expect-error {{F41 is a constant, not a function}}
+}
+enum f42 { F42 };
+void f42() {
+  // F42 is an enum constructor, not a function
+  F42();  // expect-error {{F42 is an enum constructor, not a function}}
+}
+void f43() {
+  // undeclared identifier x
+  x;  // expect-error {{undeclared identifier x}}
+}
+void f102() {
+  // unbound struct/union name F102
+  new F102{.x = 3};  // expect-error {{unbound struct/union name F102}}
+}
+void f121() {
+  // The compiler doesn't check asm.
+  asm("stuff");
+}
+struct F122 { int x; };
+void f122() {
+  // bad occurrence of type name F122
+  F122;  // expect-error {{bad occurrence of type name F122}}
+}
+void f88(datatype F88.F88 y) {  // expect-error {{F88 is not a datatype field}}
+  // unbound field F88 in type datatype F88
+  let z = &y;
+}

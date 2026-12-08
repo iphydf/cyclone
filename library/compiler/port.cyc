@@ -59,6 +59,7 @@
 
 #include <string.h>
 #include "absynpp.h"
+#include "session.h"
 #include "cyclone/library/std/hashtable.h"
 #include "cyclone/library/std/set.h"
 #include "evexp.h"
@@ -819,6 +820,8 @@ static bool leq(ctype_t t1, ctype_t t2) {
 //////////////////////////////////////////////////////////////////
 // Porting Environment
 typedef struct GlobalCenv {
+  // The session of the compilation.
+  Session::session_t sess;
   // Typedefs
   Dict::dict_t<typedef_name_t, $(type_t, ctype_t) @> typedef_dict;
   // Structs
@@ -856,8 +859,9 @@ typedef struct Cenv {
   cpos_t cpos;
 } @cenv_t;
 
-static cenv_t empty_cenv() {
-  gcenv_t g = new GlobalCenv{.typedef_dict    = Dict::empty(qvar_cmp),
+static cenv_t empty_cenv(Session::session_t sess) {
+  gcenv_t g = new GlobalCenv{.sess            = sess,
+                             .typedef_dict    = Dict::empty(qvar_cmp),
                              .struct_dict     = Dict::empty(qvar_cmp),
                              .union_dict      = Dict::empty(qvar_cmp),
                              .qualifier_edits = NULL,
@@ -1060,12 +1064,13 @@ static void register_zeroterm_cvars(cenv_t env, ctype_t new_zt, ctype_t orig_zt,
 
 // Create a "good" type for main:  int main(int, char??) which will
 // end up constraining the C code.
-static type_t main_type() {
+static type_t main_type(Session::session_t sess) {
   $(var_opt_t, tqual_t, type_t) @arg1 = new $(NULL, empty_tqual(0), sint_type);
   $(var_opt_t, tqual_t, type_t)
   @arg2 = new $(NULL, empty_tqual(0),
-                fatptr_type(string_type(wildtyp(NULL), al_qual_type), wildtyp(NULL), al_qual_type,
-                            empty_tqual(0), any_bool(NULL), false_type));
+                fatptr_type(string_type(wildtyp(sess, NULL), al_qual_type),
+                            wildtyp(sess, NULL), al_qual_type, empty_tqual(0),
+                            any_bool(sess, NULL), false_type));
   return new FnType(FnInfo{.tvars           = NULL,
                            .effect          = NULL,
                            .ret_tqual       = empty_tqual(0),
@@ -1091,11 +1096,11 @@ static type_t main_type() {
 static ctype_t type_to_ctype(cenv_t env, type_t t);
 
 // set up initial environment
-static cenv_t initial_cenv() {
-  let e = empty_cenv();
+static cenv_t initial_cenv(Session::session_t sess) {
+  let e = empty_cenv(sess);
   // enter main so that we trick it into having the right type
-  e = add_var(e, new $(Loc_n(), new "main"), main_type(), const_ct(), type_to_ctype(e, main_type()),
-              0);
+  e = add_var(e, new $(Loc_n(), new "main"), main_type(sess), const_ct(),
+              type_to_ctype(e, main_type(sess)), 0);
   return e;
 }
 
@@ -1255,14 +1260,14 @@ static ctype_t type_to_ctype(cenv_t env, type_t t) {
           new_rgn = heap_ct();
           break;
       }
-      let orig_fat = (get_bounds_exp(fat_bound_type, b) == NULL);
+      let orig_fat = (get_bounds_exp(env->gcenv->sess, fat_bound_type, b) == NULL);
       bool orig_zt;
       switch (compress(zt)) {
         case &Evar(...):
           orig_zt = is_char(env, et);
           break;
         default:
-          orig_zt = force_type2bool(false, zt);
+          orig_zt = force_type2bool(env->gcenv->sess, false, zt);
           break;
       }
       if (env->gcenv->porting) {
@@ -1294,7 +1299,8 @@ static ctype_t type_to_ctype(cenv_t env, type_t t) {
           case &Evar(...):
             break;
           default:
-            unify_ct(czv, force_type2bool(false, zt) ? zterm_ct() : nozterm_ct());
+            unify_ct(czv,
+                     force_type2bool(env->gcenv->sess, false, zt) ? zterm_ct() : nozterm_ct());
             break;
         }
         // Note that the type returned has unconstrained variables for
@@ -1320,7 +1326,7 @@ static ctype_t type_to_ctype(cenv_t env, type_t t) {
           orig_zt = false;
           break;
         default:
-          orig_zt = force_type2bool(false, zt);
+          orig_zt = force_type2bool(env->gcenv->sess, false, zt);
           break;
       }
       if (env->gcenv->porting) {
@@ -1337,7 +1343,8 @@ static ctype_t type_to_ctype(cenv_t env, type_t t) {
           case &Evar(...):
             break;
           default:
-            unify_ct(czv, force_type2bool(false, zt) ? zterm_ct() : nozterm_ct());
+            unify_ct(czv,
+                     force_type2bool(env->gcenv->sess, false, zt) ? zterm_ct() : nozterm_ct());
             break;
         }
         return array_ct(cet, cqv, czv);
@@ -2060,9 +2067,9 @@ static cenv_t gen_topdecls(cenv_t env, list_t<decl_t> ds) {
   return env;
 }
 
-static edits_t gen_edits(list_t<decl_t> ds) {
+static edits_t gen_edits(Session::session_t sess, list_t<decl_t> ds) {
   // generate the constraints
-  cenv_t env = gen_topdecls(initial_cenv(), ds);
+  cenv_t env = gen_topdecls(initial_cenv(sess), ds);
   // extract the constraints that might produce edits
   let ptrs      = env->gcenv->pointer_edits;
   let consts    = env->gcenv->qualifier_edits;
@@ -2170,8 +2177,8 @@ static edits_t gen_edits(list_t<decl_t> ds) {
 
 // given a list of declarations, emits a sorted list of edits
 // which should help bring the code in line.
-void port(list_t<decl_t> ds) {
-  let edits                        = gen_edits(ds);
+void port(Session::session_t sess, list_t<decl_t> ds) {
+  let edits                        = gen_edits(sess, ds);
   let locs                         = map(get_seg, edits);
   Position::use_gcc_style_location = false;
   let slocs                        = List::imp_rev(Position::strings_of_segments(locs));

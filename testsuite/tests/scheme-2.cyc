@@ -315,19 +315,19 @@ namespace Scheme {namespace PrimOps {
 #define RETURN(obj) {let OBJ = obj; state->result = Result{.value=OBJ}; return; }
 
 #define ANYARGCHECK \
-  unsigned nelts = numelts(args)
+  size_t nelts = numelts(args)
 
 #ifdef NDEBUG
 #define ARGCHECK(n) \
-  unsigned nelts = numelts(args)
+  size_t nelts = numelts(args)
 #else
 #define ARGCHECK(n) \
-  unsigned nelts = numelts(args); \
+  size_t nelts = numelts(args); \
   if (nelts != (n)) \
     ERROR(aprintf("expecting %d arguments",(n)))
 #endif
 #define ARGRANGECHECK(n,m) \
-  unsigned nelts = numelts(args); \
+  size_t nelts = numelts(args); \
   if ((nelts < n) || (m < nelts)) \
     ERROR(aprintf("expecting %d arguments",(n)))
 
@@ -2249,8 +2249,8 @@ PRIM(time_now) {
   ARGCHECK(0);
   struct timeval tv;
   gettimeofday(&tv,NULL);
-  let x = INT(tv.tv_sec);
-  let y = INT(tv.tv_usec);
+  let x = INT((int)tv.tv_sec);
+  let y = INT((int)tv.tv_usec);
   RETURN(PAIR(x,y));
 }
 

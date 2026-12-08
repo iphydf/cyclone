@@ -43,13 +43,13 @@ void yyprint(int i, union YYSTYPE<`yy> v) {
   }
 }
 
-string_t token2string(int token) {
+string_t token2string(Lex::state_t ls, int token) {
   if (token <= 0)
     return "end-of-file";
   if (token == IDENTIFIER)
-    return Lex::token_string;
+    return Lex::token_text(ls);
   if (token == QUAL_IDENTIFIER)
-    return Absynpp::qvar2string(Lex::token_qvar);
+    return Absynpp::qvar2string(Lex::token_name(ls));
   int z = YYTRANSLATE(token);
   if ((unsigned)z < numelts(yytname))
     return yytname[z];
@@ -57,17 +57,41 @@ string_t token2string(int token) {
 }
 
 namespace Parse {
-  list_t<decl_t> parse_file(FILE @`H f) {
-    parse_result = NULL;
-    region yyr;
-    yyparse(yyr, Lexing::from_file(f));
-    return parse_result;
+  static parse_state_t new_state(Session::session_t sess, Lex::lines_t lines,
+                                 bool cyclone_keywords) {
+    return new ParseState{.sess = sess,
+                          .lex = Lex::new_state(sess, lines, cyclone_keywords),
+                          .result = NULL,
+                          .parsing_tempest = false,
+                          .inside_noinference_block = 0,
+                          .enums = 0};
   }
 
-  list_t<$(type_t, list_t<BansheeIf::constraint_t>) @> parse_constraint_file(FILE @`H f) {
-    constraint_graph = NULL;
-    region yyr;
-    yyparse(yyr, Lexing::from_file(f));
-    return constraint_graph;
+  // Run the parser, and free the tables of the lexer whether it throws or
+  // not.
+  static void parse(parse_state_t pstate, lexbuf_t<`lb> buf) {
+    try {
+      region yyr;
+      yyparse(yyr, buf, pstate);
+    } catch {
+      case e:
+        Lex::free_state(pstate->lex);
+        Core::rethrow(e);
+    }
+    Lex::free_state(pstate->lex);
+  }
+
+  list_t<decl_t> parse_file(Session::session_t sess, Lex::lines_t lines, bool cyclone_keywords,
+                            FILE @`H f) {
+    let pstate = new_state(sess, lines, cyclone_keywords);
+    parse(pstate, Lexing::from_file(f));
+    return pstate->result;
+  }
+
+  list_t<decl_t> parse_string(Session::session_t sess, Lex::lines_t lines, string_t source) {
+    let pstate = new_state(sess, lines, true);
+    // `from_string` takes a string that it can change.
+    parse(pstate, Lexing::from_string(strdup(source)));
+    return pstate->result;
   }
 }  // namespace Parse

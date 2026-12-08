@@ -1,0 +1,4 @@
+// The constraint solver for inference starts.
+// flags: --inf
+
+int add(int a, int b) { return a + b; }

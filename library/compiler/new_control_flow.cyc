@@ -27,6 +27,7 @@
 // only read bits out, safety is not compromised.
 
 #include "new_control_flow.h"
+#include "session.h"
 
 #include "absyn.h"
 #include "attributes.h"
@@ -75,7 +76,7 @@ typedef struct CFStmtAnnot cf_stmt_annot_t;
 struct AnalEnv {
   JumpAnalysis::jump_anal_res_t all_tables;
   Hashtable::table_t<stmt_t, stmt_opt_t> succ_table;
-  Hashtable::table_t<stmt_t, intptr_t> pat_pop_table;
+  Hashtable::table_t<stmt_t, int> pat_pop_table;
   flow_env_t fenv;
   bool iterate_again;  // set to true when a visited flow is updated
   int iteration_num;   // update annotations with this on each visit
@@ -165,11 +166,12 @@ static void update_tryflow(analenv_t env, flow_t new_flow) {
 }
 
 static void check_unique_root($(analenv_t, seg_t, flowdict_t) @ckenv, root_t root, absRval_t rval) {
+  let sess = (*ckenv)[0]->fenv->sess;
   let &$(env, loc, new_fd) = ckenv;
   switch (root) {
     case &VarRoot(vd):
       if (!Dict::lookup_bool(new_fd, root, &rval) &&
-          Tcutil::is_noalias_pointer_or_aggr(env->aquals_bounds, vd->type)) {
+          Tcutil::is_noalias_pointer_or_aggr(sess, env->aquals_bounds, vd->type)) {
       retry:
         switch (rval) {
           case &NamedLocation(_, r):
@@ -181,7 +183,7 @@ static void check_unique_root($(analenv_t, seg_t, flowdict_t) @ckenv, root_t roo
             break;
           // FIX: should handle Aggregates as well
           default:
-            Warn::warn(loc,
+            Warn::warning(sess->diag, Warn::WAliasFree, loc,
                        "alias-free pointer(s) reachable from %s may become "
                        "unreachable.",
                        qvar2string(vd->name));
@@ -204,7 +206,7 @@ static void update_flow(analenv_t env, stmt_t s, flow_t flow) {
 
   // check for variables that might be going out of scope and have
   // unique pointers in them.
-  if (Flags::warn_lose_unique)
+  if (Warn::enabled(Warn::WLoseUnique))
     switch ($(flow, new_flow)) {
       case $({.ReachableFL = fd}, {.ReachableFL = new_fd}):
         let ckenv = $(env, s->loc, new_fd);
@@ -272,7 +274,7 @@ static flow_t use_Rval(analenv_t env, seg_t loc, flow_t inflow, absRval_t r) {
       return BottomFL();
     case {.ReachableFL = d}:
       if (initlevel(env->fenv, d, r) != AllIL)
-        aerr(loc, "expression may not be fully initialized");
+        aerr(env->fenv, loc, "expression may not be fully initialized");
       let ans_d = escape_deref(env->fenv, d, r);
       if (d.t == ans_d.t)
         return inflow;
@@ -300,10 +302,10 @@ static void check_nounique(analenv_t env, seg_t loc, type_t t, absRval_t r) {
       region temp;
       let inst = List::rzip(temp, temp, tud->tvs, targs);
       let fs   = tuf->typs;
-      for (int i = 0; i < numelts(ad); i++, fs = fs->tl) {
+      for (size_t i = 0; i < numelts(ad); i++, fs = fs->tl) {
         let &$(_, t) = fs->hd;
         if (inst != NULL)
-          t = Tcutil::rsubstitute(temp, inst, t);
+          t = Tcutil::rsubstitute(env->fenv->sess, temp, inst, t);
         check_nounique(env, loc, t, ad[i]);
       }
       return;
@@ -316,21 +318,22 @@ static void check_nounique(analenv_t env, seg_t loc, type_t t, absRval_t r) {
       let fs = ad->impl->fields;
       region temp;
       let inst = List::rzip(temp, temp, ad->tvs, targs);
-      for (int i = 0; i < numelts(d); i++, fs = fs->tl) {
+      for (size_t i = 0; i < numelts(d); i++, fs = fs->tl) {
         type_t t = fs->hd->type;
         if (inst != NULL)
-          t = Tcutil::rsubstitute(temp, inst, t);
+          t = Tcutil::rsubstitute(env->fenv->sess, temp, inst, t);
         check_nounique(env, loc, t, d[i]);
       }
       return;
     case $(&AnonAggrType(k, _, fs), &Aggregate(_, d)):
       // fix -- not right for unions?
-      for (int i = 0; i < numelts(d); i++, fs = fs->tl)
+      for (size_t i = 0; i < numelts(d); i++, fs = fs->tl)
         check_nounique(env, loc, fs->hd->type, d[i]);
       return;
     case $(&PointerType(_), _):
       if (Tcutil::is_noalias_pointer(env->aquals_bounds, t, false))
-        Warn::warn(loc, "argument may still contain alias-free pointers");
+        Warn::warning(env->fenv->sess->diag, Warn::WAliasFree, loc,
+                      "argument may still contain alias-free pointers");
       return;
     default:
       return;
@@ -357,8 +360,9 @@ static flow_t use_nounique_Rval(analenv_t env, seg_t loc, Absyn::type_t t, flow_
           check_nounique(env, loc, elt_type, r);
           break;
         default:
-          if (Tcutil::is_noalias_pointer_or_aggr(env->aquals_bounds, elt_type))
-            Warn::warn(loc, "argument may contain live alias-free pointers");
+          if (Tcutil::is_noalias_pointer_or_aggr(env->fenv->sess, env->aquals_bounds, elt_type))
+            Warn::warning(env->fenv->sess->diag, Warn::WAliasFree, loc,
+                          "argument may contain live alias-free pointers");
           return use_Rval(env, loc, inflow, r);
       }
       let ans_d = escape_deref(env->fenv, d, r);
@@ -398,7 +402,7 @@ static $(flow_t, absRval_t) anal_use_ints(analenv_t env, flow_t inflow, list_t<e
     case {.ReachableFL = d}:
       for (; rvals != NULL; rvals = rvals->tl, es = es->tl)
         if (initlevel(env->fenv, d, rvals->hd) == NoneIL)
-          aerr(es->hd->loc, "expression may not be initialized");
+          aerr(env->fenv, es->hd->loc, "expression may not be initialized");
       break;
     case {.BottomFL = _}:
       break;
@@ -520,13 +524,13 @@ static $(flow_t, absRval_t)
               break;
             case &AddressOf(p):
               e->annot = &NotZero_val;
-              if (index == NULL && Tcutil::is_bound_one(bd, false))
+              if (index == NULL && Tcutil::is_bound_one(env->fenv->sess, bd, false))
                 return $(f, lookup_place(outdict, p));
               break;
             case &UniquePtr(r):
               // FIX:  -- the unique pointer could be not-null.
               e->annot = &UnknownZ_val;
-              if (index == NULL && Tcutil::is_bound_one(bd, false))
+              if (index == NULL && Tcutil::is_bound_one(env->fenv->sess, bd, false))
                 return $(f, r);
               break;
             case &Zero:
@@ -545,10 +549,10 @@ static $(flow_t, absRval_t)
               let $(r, _) = unname_rval(r);
               switch (r) {
                 case &Consumed(...):
-                  aerr(e->loc, "attempt to dereference a consumed alias-free pointer");
+                  aerr(env->fenv, e->loc, "attempt to dereference a consumed alias-free pointer");
                   break;
                 default:
-                  aerr(e->loc, "dereference of possibly uninitialized pointer");
+                  aerr(env->fenv, e->loc, "dereference of possibly uninitialized pointer");
               }
               fallthru;
             default:
@@ -620,8 +624,9 @@ static $(flow_t, absRval_t)
 
           let outdict = assign_place(fenv, loc, indict, p, rval);
           outflow     = ReachableFL(outdict);
-          if (Flags::warn_lose_unique &&
-              Tcutil::is_noalias_pointer_or_aggr(env->aquals_bounds, (type_t)lexp->topt)) {
+          if (Warn::enabled(Warn::WLoseUnique) &&
+              Tcutil::is_noalias_pointer_or_aggr(env->fenv->sess, env->aquals_bounds,
+                                                 (type_t)lexp->topt)) {
             // check to see if we're over-writing a unique pointer
             let $(rv, _) = unname_rval(lookup_place(indict, p));
             switch (rv) {
@@ -630,7 +635,8 @@ static $(flow_t, absRval_t)
               case &Zero:
                 break;
               default:
-                Warn::warn(lexp->loc, "assignment may overwrite alias-free pointer(s)");
+                Warn::warning(env->fenv->sess->diag, Warn::WLoseUnique, lexp->loc,
+                           "assignment may overwrite alias-free pointer(s)");
                 break;
             }
           }
@@ -727,9 +733,12 @@ static flow_t initialize_pat_vars(flow_env_t fenv, analenv_t env, flow_t inflow,
                 break;
 
               default:
-                if (Tcutil::is_noalias_pointer_or_aggr(env->aquals_bounds, (type_t)ve->topt) &&
-                    !Tcutil::is_noalias_pointer_or_aggr(env->aquals_bounds, (*vd)->type))
-                  aerr(exp_loc, "aliased pattern expression not an l-value: %s", exp2string(ve));
+                if (Tcutil::is_noalias_pointer_or_aggr(env->fenv->sess, env->aquals_bounds,
+                                                       (type_t)ve->topt) &&
+                    !Tcutil::is_noalias_pointer_or_aggr(env->fenv->sess, env->aquals_bounds,
+                                                        (*vd)->type))
+                  aerr(env->fenv, exp_loc, "aliased pattern expression not an l-value: %s",
+                       exp2string(ve));
                 // Otherwise, there just isn't a place for it, either because
                 // we haven't expanded out locations, or because the
                 // expression is something like let d = f(x).  In the latter
@@ -782,15 +791,6 @@ static $(flow_t, absRval_t)
 
   DEBUG_PRINT("in Rexp for |%s|, flow is {\n", Absynpp::exp2string(e));
   DEBUG_PRINT_F(print_flow, inflow);
-#if 0
-  DEBUG_PRINT ("++copy_ctxt=%s\n", copy_ctxt ? "true" : "false");
-  DEBUG_PRINT ("++is_local_var_rooted_path=%s\n",
-               is_local_var_rooted_path (e) ? "true" : "false");
-  DEBUG_PRINT ("++is_noalias_ptr_or_aggr=%s\n",
-               Tcutil::is_noalias_pointer_or_aggr ((type_t)e->topt) ?
-               "true" : "False");
-  DEBUG_PRINT ("++type=%s\n", Absynpp::typ2string ((type_t)e->topt));
-#endif
   DEBUG_PRINT("}\n");
   switch (inflow) {
     case {.BottomFL = _}:
@@ -804,16 +804,8 @@ static $(flow_t, absRval_t)
     // check to see if e is a copy of a unique pointer that needs to be
     // consumed.  Note that we could push this into the var, deref,
     // member, and arrow cases...
-#if 0
-  DEBUG_PRINT ("++copy_ctxt=%s\n", copy_ctxt ? "yes" : "no");
-  DEBUG_PRINT ("++is_local_rooted_path=%s\n",
-               is_local_var_rooted_path (e) ? "yes" : "no");
-  DEBUG_PRINT ("++is_noalias_pointer_or_aggr=%s\n",
-               Tcutil::is_noalias_pointer_or_aggr ((type_t)e->topt)
-               ? "yes" : "no");
-#endif
   if (copy_ctxt && is_local_var_rooted_path(e, false) &&
-      Tcutil::is_noalias_pointer_or_aggr(env->aquals_bounds, (type_t)e->topt)) {
+      Tcutil::is_noalias_pointer_or_aggr(env->fenv->sess, env->aquals_bounds, (type_t)e->topt)) {
     DEBUG_PRINT("copy of unique pointer(s)\n");
     // if e is a copy of a unique pointer, then we want to treat this
     // as if it were:
@@ -839,7 +831,7 @@ static $(flow_t, absRval_t)
         let old_rval         = lookup_place(fd, p);
         bool needs_unconsume = false;
         if (is_unique_consumed(e, env->iteration_num, old_rval, &needs_unconsume)) {
-          aerr(e->loc, "expression attempts to copy a consumed alias-free value");
+          aerr(env->fenv, e->loc, "expression attempts to copy a consumed alias-free value");
           return $(BottomFL(), fenv->unknown_all);
         } else if (needs_unconsume) {
           DEBUG_PRINT("consuming again\n");
@@ -903,7 +895,7 @@ static $(flow_t, absRval_t)
       // JGM: we now have pragmas used elsewhere...
 #if 0
       else
-        Warn::warn (e->loc, "unknown pragma %s", p);
+        Warn::warn (Warn::WPragma, e->loc, "unknown pragma %s", p);
 #endif
       return $(inflow, fenv->zero);
 
@@ -967,7 +959,7 @@ static $(flow_t, absRval_t)
       let arg        = List{e1, NULL};
       let $(f, _)    = anal_use_ints(env, inflow, &arg);
       let $(_, lval) = anal_Lexp(env, f, false, false, e1);
-      bool iszt      = Tcutil::is_zeroterm_pointer_type((type_t)e1->topt);
+      bool iszt      = Tcutil::is_zeroterm_pointer_type(env->fenv->sess, (type_t)e1->topt);
       if (iszt) {
         // pretend like this is a dereference so we get null/not-null
         // annotations attached to e1.
@@ -989,8 +981,9 @@ static $(flow_t, absRval_t)
         return $(f, fenv->unknown_all);
 
     case &AssignOp_e(l, &_, r):
-      if (copy_ctxt && Tcutil::is_noalias_pointer_or_aggr(env->aquals_bounds, (type_t)e->topt)) {
-        aerr(e->loc, "cannot track alias-free pointers through multiple assignments");
+      if (copy_ctxt && Tcutil::is_noalias_pointer_or_aggr(env->fenv->sess, env->aquals_bounds,
+                                                          (type_t)e->topt)) {
+        aerr(env->fenv, e->loc, "cannot track alias-free pointers through multiple assignments");
         return $(BottomFL(), fenv->unknown_all);
       }
       let $(right_out, rval) = anal_Rexp(env, true, inflow, r, local_alias);
@@ -1018,8 +1011,9 @@ static $(flow_t, absRval_t)
       return $(f, fenv->unknown_all);
 
     case &AssignOp_e(e1, NULL, e2):
-      if (copy_ctxt && Tcutil::is_noalias_pointer_or_aggr(env->aquals_bounds, (type_t)e->topt)) {
-        aerr(e->loc, "cannot track alias-free pointers through multiple assignments");
+      if (copy_ctxt && Tcutil::is_noalias_pointer_or_aggr(env->fenv->sess, env->aquals_bounds,
+                                                          (type_t)e->topt)) {
+        aerr(env->fenv, e->loc, "cannot track alias-free pointers through multiple assignments");
         return $(BottomFL(), fenv->unknown_all);
       }
       DEBUG_PRINT("in Rexp:AssignOp_e for |%s|\n", Absynpp::exp2string(e));
@@ -1056,9 +1050,9 @@ static $(flow_t, absRval_t)
       // for strange reasons, use_Rval is fine for the function pointer:
       let outflow = use_Rval(env, e1->loc, fst_outflow, r1);
       // we just just "use" each arg except for the "initializes" attribute
-      list_t<intptr_t> init_params          = NULL;
-      list_t<intptr_t> nolive_unique_params = NULL;
-      list_t<intptr_t> consume_params       = NULL;
+      list_t<int> init_params          = NULL;
+      list_t<int> nolive_unique_params = NULL;
+      list_t<int> consume_params       = NULL;
       switch (compress((type_t)e1->topt)) {
         case &PointerType(PtrInfo(t, _, _)):
           switch (compress(t)) {
@@ -1095,7 +1089,7 @@ static $(flow_t, absRval_t)
             case {.ReachableFL = fst_d}:
               let $(r, _) = unname_rval(rvals->hd);
               if (initlevel(env->fenv, fst_d, rvals->hd) == NoneIL && !is_init_pointer(rvals->hd))
-                aerr(es->hd->loc, "expression may not be initialized");
+                aerr(env->fenv, es->hd->loc, "expression may not be initialized");
               switch (outflow) {
                 case {.BottomFL = _}:
                   break;
@@ -1213,7 +1207,7 @@ static $(flow_t, absRval_t)
           case &Zero:
             break;
           default:
-            aerr(e1->loc, "cannot swap value into zeroterm array not known to be 0");
+            aerr(env->fenv, e1->loc, "cannot swap value into zeroterm array not known to be 0");
         }
       }
       // Assumes that if we didn't get an error on the first test, then
@@ -1223,7 +1217,7 @@ static $(flow_t, absRval_t)
           case &Zero:
             break;
           default:
-            aerr(e2->loc, "cannot swap value into zeroterm array not known to be 0");
+            aerr(env->fenv, e2->loc, "cannot swap value into zeroterm array not known to be 0");
         }
       }
       // now assign the abstract rvals
@@ -1240,7 +1234,7 @@ static $(flow_t, absRval_t)
               // variable.  Since these are assumed all initialized, we must
               // make sure the swap doesn't violate this assumption
               if (initlevel(fenv, outdict, right_rval) != AllIL)
-                aerr(e2->loc, "expression may not be fully initialized");
+                aerr(env->fenv, e2->loc, "expression may not be fully initialized");
               break;
           }
           switch (right_lval) {
@@ -1249,7 +1243,7 @@ static $(flow_t, absRval_t)
               break;
             case {.UnknownL = _}:
               if (initlevel(fenv, outdict, left_rval) != AllIL)
-                aerr(e1->loc, "expression may not be fully initialized");
+                aerr(env->fenv, e1->loc, "expression may not be fully initialized");
               break;
           }
           // FIX: should swap the relation information
@@ -1416,7 +1410,7 @@ static $(flow_t, absRval_t)
           fprintf (stderr, "subscript %s:", Absynpp::exp2string (e));
 #endif
           if (initlevel(env->fenv, d2, rvals->tl->hd) == NoneIL)
-            aerr(e2->loc, "expression may not be initialized");
+            aerr(env->fenv, e2->loc, "expression may not be initialized");
           f2 = ReachableFL(d2);
           break;
         default:
@@ -1497,7 +1491,7 @@ static $(flow_t, absRval_t)
           return $(f1, fenv->unknown_all);
         case {.ReachableFL = d1}:
           if (initlevel(env->fenv, d1, r1) == NoneIL)
-            aerr(e1->loc, "expression may not be initialized");
+            aerr(env->fenv, e1->loc, "expression may not be initialized");
 
           // add vd < e1 when e1 is something useful
           f1 = ReachableFL(d1);
@@ -1517,7 +1511,7 @@ static $(flow_t, absRval_t)
                   return $(f2, fenv->unknown_all);
                 case {.ReachableFL = d2}:
                   if (initlevel(fenv, d2, r2) != AllIL) {
-                    aerr(e1->loc, "expression may not be initialized");
+                    aerr(env->fenv, e1->loc, "expression may not be initialized");
                     return $(BottomFL(), fenv->unknown_all);
                   }
               }
@@ -1533,7 +1527,7 @@ static $(flow_t, absRval_t)
                     break;
                   case {.ReachableFL = d2}:
                     if (initlevel(fenv, d2, r2) != AllIL) {
-                      aerr(e1->loc, "expression may not be initialized");
+                      aerr(env->fenv, e1->loc, "expression may not be initialized");
                       return $(BottomFL(), fenv->unknown_all);
                     }
                 }
@@ -1631,13 +1625,13 @@ static $(flow_t, absLval_t)
                 }
               }
               // Assumes the caller has the place
-              if (Tcutil::is_bound_one(bd, true))
+              if (Tcutil::is_bound_one(env->fenv->sess, bd, true))
                 return $(f, UnknownL());
               break;
 
             case &AddressOf(&Place(root, path2)):
               e->annot = &NotZero_val;
-              if (Tcutil::is_bound_one(bd, false))
+              if (Tcutil::is_bound_one(env->fenv->sess, bd, false))
                 return $(f, PlaceL(new Place(root, append(path2, path))));
               break;
             case &Zero:
@@ -1649,7 +1643,7 @@ static $(flow_t, absLval_t)
               fallthru;
 #endif
             case &UnknownR(il):
-              if (Tcutil::is_bound_one(bd, false))
+              if (Tcutil::is_bound_one(env->fenv->sess, bd, false))
                 f = notzero(env, inflow, f, e, il, names);
               e->annot = &UnknownZ_val;
               break;
@@ -1667,12 +1661,12 @@ static $(flow_t, absLval_t)
             let $(r, _) = unname_rval(r);
             switch (r) {
               case &Consumed(...):
-                aerr(e->loc,
+                aerr(env->fenv, e->loc,
                      "attempt to dereference an alias-free that has already "
                      "been copied");
                 break;
               default:
-                aerr(e->loc, "dereference of possibly uninitialized pointer");
+                aerr(env->fenv, e->loc, "dereference of possibly uninitialized pointer");
                 break;
             }
           }
@@ -1828,7 +1822,7 @@ static $(flow_t, absLval_t) anal_Lexp_rec(analenv_t env, flow_t inflow, bool exp
       switch (f) {
         case {.ReachableFL = d2}:
           if (initlevel(fenv, d2, rvals->tl->hd) == NoneIL)
-            aerr(e2->loc, "expression may not be initialized");
+            aerr(env->fenv, e2->loc, "expression may not be initialized");
           f2 = ReachableFL(d2);
           break;
         default:
@@ -1872,7 +1866,8 @@ static flow_t expand_unique_places(analenv_t env, flow_t inflow, list_t<exp_t> e
     DEBUG_PRINT("exp=|%s|, type=|%s|\n", Absynpp::exp2string(x->hd),
                 Absynpp::typ2string(x->hd->topt));
     if (is_local_var_rooted_path(x->hd, true) &&
-        Tcutil::is_noalias_pointer_or_aggr(env->aquals_bounds, (type_t)x->hd->topt)) {
+        Tcutil::is_noalias_pointer_or_aggr(env->fenv->sess, env->aquals_bounds,
+                                           (type_t)x->hd->topt)) {
       DEBUG_PRINT("expanding it\n");
       let $(f, _) = anal_Lexp(env, inflow, true, false, x->hd);
       inflow      = f;
@@ -1903,9 +1898,9 @@ static $(flow_t, flow_t)
       let e1 = es->hd;
       let e2 = es->tl->hd;
       if (initlevel(env->fenv, d, r1) == NoneIL && !is_init_pointer(r1))
-        aerr(es->hd->loc, "expression may not be initialized");
+        aerr(env->fenv, es->hd->loc, "expression may not be initialized");
       if (initlevel(env->fenv, d, r2) == NoneIL && !is_init_pointer(r1))
-        aerr(es->tl->hd->loc, "expression may not be initialized");
+        aerr(env->fenv, es->tl->hd->loc, "expression may not be initialized");
 
       let ft = f;
       let ff = f;
@@ -2021,7 +2016,7 @@ static $(flow_t, flow_t) anal_test(analenv_t env, flow_t inflow, exp_t e) {
             case &UnknownR(NoneIL):
             case &Esc(NoneIL):
             case &Consumed(...):
-              aerr(e->loc, "expression may not be initialized");
+              aerr(env->fenv, e->loc, "expression may not be initialized");
               return $(BottomFL(), BottomFL());
             case &UnknownR(il):
               return splitzero(env, inflow, f, e, il, names);
@@ -2036,10 +2031,11 @@ static $(flow_t, flow_t) anal_test(analenv_t env, flow_t inflow, exp_t e) {
 
 static void check_for_unused_unique($(seg_t, analenv_t, flowdict_t) @ckenv, root_t root,
                                     absRval_t rval) {
+  let sess = (*ckenv)[1]->fenv->sess;
   let &$(loc, env, fd) = ckenv;
   switch (root) {
     case &VarRoot(vd):
-      if (Tcutil::is_noalias_pointer_or_aggr(env->aquals_bounds, vd->type)) {
+      if (Tcutil::is_noalias_pointer_or_aggr(sess, env->aquals_bounds, vd->type)) {
         let $(rval, _) = unname_rval(rval);
         switch (rval) {
           case &Consumed(...):
@@ -2047,7 +2043,8 @@ static void check_for_unused_unique($(seg_t, analenv_t, flowdict_t) @ckenv, root
           case &UnknownR(NoneIL):
             break;
           default:
-            Warn::warn(loc, "unique pointers reachable from %s may become unreachable",
+            Warn::warning(sess->diag, Warn::WLoseUnique, loc,
+                       "unique pointers reachable from %s may become unreachable",
                        qvar2string(vd->name));
             break;
         }
@@ -2065,10 +2062,10 @@ static void check_init_params(seg_t loc, analenv_t env, flow_t flow) {
     case {.ReachableFL = d}:
       for (let inits = env->param_roots; inits != NULL; inits = inits->tl)
         if (initlevel(env->fenv, d, lookup_place(d, inits->hd)) != AllIL)
-          aerr(loc,
+          aerr(env->fenv, loc,
                "function may not initialize all the parameters "
                "with attribute 'initializes'");
-      if (Flags::warn_lose_unique) {
+      if (Warn::enabled(Warn::WLoseUnique)) {
         let check_env = $(loc, env, d);
         Dict::iter_c(check_for_unused_unique, &check_env, d);
       }
@@ -2130,18 +2127,18 @@ static $(bool, absRval_opt_t) noconsume_place_ok(analenv_t env, place_t place, b
           if (vd == n) {
             rval = r;
             // if a unique pointer, make sure not consumed
-            if (Tcutil::is_noalias_pointer_or_aggr(env->aquals_bounds, vd->type)) {
+            if (Tcutil::is_noalias_pointer_or_aggr(env->fenv->sess, env->aquals_bounds, vd->type)) {
               // see if I consumed the variable directly
               if (is_unique_consumed(bogus_exp, bogus_int, rval, &bogus_bool)) {
                 if (!do_unconsume)
-                  aerr(loc,
+                  aerr(env->fenv, loc,
                        "function consumes parameter %s"
                        " which is does not have the 'consume' attribute",
                        Absynpp::qvar2string(vd->name));
               }
               // see if I consumed something it points to
               else if (initlevel(env->fenv, d, rval) != AllIL && !do_unconsume)
-                aerr(loc,
+                aerr(env->fenv, loc,
                      "function consumes value pointed to by "
                      "parameter %s, which does not have the 'consume' attribute",
                      Absynpp::qvar2string(vd->name));
@@ -2159,10 +2156,10 @@ static $(bool, absRval_opt_t) noconsume_place_ok(analenv_t env, place_t place, b
           break;
 
         default:
-          if (!Tcutil::is_noalias_pointer_or_aggr(env->aquals_bounds, vd->type))
+          if (!Tcutil::is_noalias_pointer_or_aggr(env->fenv->sess, env->aquals_bounds, vd->type))
             varok = true;
           else if (!do_unconsume)
-            aerr(loc,
+            aerr(env->fenv, loc,
                  "function parameter %s without 'consume' attribute "
                  "no longer set to its original value",
                  Absynpp::qvar2string(vd->name));
@@ -2272,9 +2269,10 @@ static flow_t unconsume_exp(analenv_t env, exp_t unconsume_exp, vardecl_t vd, bo
               DEBUG_PRINT("  will NOT unconsume it---access exp changed\n");
               // if this is an alias expression, then overwriting the
               // original is an error (for now)
-              if (ropt != NULL &&
-                  !Tcutil::is_noalias_pointer_or_aggr(env->aquals_bounds, vd->type)) {
-                aerr(loc, "aliased expression %s was overwritten", exp2string(unconsume_exp));
+              if (ropt != NULL && !Tcutil::is_noalias_pointer_or_aggr(
+                                      env->fenv->sess, env->aquals_bounds, vd->type)) {
+                aerr(env->fenv, loc, "aliased expression %s was overwritten",
+                     exp2string(unconsume_exp));
                 // CODE SAVED FROM OLD ALIAS STUFF BELOW
                 // create an approximate version of the old rvalue, to restore
                 // after analyzing the statement; using an approximate value
@@ -2387,9 +2385,10 @@ static flow_t anal_scs(analenv_t env, flow_t inflow, list_t<switch_clause_t> scs
           // if the next case has pattern variables, we need an explicit
           // fallthru else just issue a warning
           if (scs->tl->hd->pat_vars->v != NULL)
-            aerr(body->loc, "switch clause may implicitly fallthru");
+            aerr(env->fenv, body->loc, "switch clause may implicitly fallthru");
           else
-            Warn::warn(body->loc, "switch clause may implicitly fallthru");
+            Warn::warning(env->fenv->sess->diag, Warn::WFallthru, body->loc,
+                          "switch clause may implicitly fallthru");
           // in any case, we must update the flow there!
           update_flow(env, scs->tl->hd->body, clause_outflow);
         }
@@ -2402,8 +2401,9 @@ static flow_t anal_scs(analenv_t env, flow_t inflow, list_t<switch_clause_t> scs
 // the variables defined by vd are about to go out of scope -- check
 // that there aren't hidden unique pointers in them.
 static void check_dropped_unique_vd($(analenv_t, flowdict_t, seg_t) @vdenv, Absyn::vardecl_t vd) {
+  let sess = (*vdenv)[0]->fenv->sess;
   let &$(env, fd, loc) = vdenv;
-  if (Tcutil::is_noalias_pointer_or_aggr(env->aquals_bounds, vd->type)) {
+  if (Tcutil::is_noalias_pointer_or_aggr(sess, env->aquals_bounds, vd->type)) {
     // FIX: avoid allocation of var-root
     datatype Root.VarRoot vdroot = VarRoot(vd);
     let $(rval, _)               = unname_rval(Dict::lookup_other(fd, root_cmp, new vdroot));
@@ -2413,7 +2413,7 @@ static void check_dropped_unique_vd($(analenv_t, flowdict_t, seg_t) @vdenv, Absy
       case &UnknownR(NoneIL):
         break;
       default:
-        Warn::warn(loc,
+        Warn::warning(sess->diag, Warn::WLoseUnique, loc,
                    "unique pointers may still exist after variable %s goes out "
                    "of scope",
                    qvar2string(vd->name));
@@ -2482,13 +2482,13 @@ static flow_t anal_stmt(analenv_t env, flow_t inflow, stmt_t s, $(absRval_t, boo
 
     case &Return_s(NULL):
       if (env->noreturn)
-        aerr(s->loc, "`noreturn' function might return");
+        aerr(env->fenv, s->loc, "`noreturn' function might return");
       check_init_params(s->loc, env, inflow);
       unconsume_params(env, env->noconsume_params, NULL, false, inflow, s->loc);
       return BottomFL();
     case &Return_s(e):
       if (env->noreturn)
-        aerr(s->loc, "`noreturn' function might return");
+        aerr(env->fenv, s->loc, "`noreturn' function might return");
       let $(f, r) = anal_Rexp(env, true, inflow, (exp_t)e, false);
       f           = use_Rval(env, e->loc, f, r);
       check_init_params(s->loc, env, f);
@@ -2580,16 +2580,17 @@ static flow_t anal_stmt(analenv_t env, flow_t inflow, stmt_t s, $(absRval_t, boo
             if (!Tcutil::is_void_type(env->return_type)) {
               if (Tcutil::is_any_float_type(env->return_type) ||
                   Tcutil::is_any_int_type(env->return_type))
-                Warn::warn(s->loc, "break may cause function not to return a value");
+                Warn::warning(env->fenv->sess->diag, Warn::WReturnValue, s->loc,
+                           "break may cause function not to return a value");
               else
-                aerr(s->loc, "break may cause function not to return a value");
+                aerr(env->fenv, s->loc, "break may cause function not to return a value");
             }
             break;
           default:
             break;
         }
         if (env->noreturn)
-          aerr(s->loc, "`noreturn' function might return");
+          aerr(env->fenv, s->loc, "`noreturn' function might return");
         check_init_params(s->loc, env, inflow);
         unconsume_params(env, env->noconsume_params, NULL, false, inflow, s->loc);
         return BottomFL();
@@ -2601,7 +2602,7 @@ static flow_t anal_stmt(analenv_t env, flow_t inflow, stmt_t s, $(absRval_t, boo
       //  just update the dest's flow
       let dest = Hashtable::lookup(env->succ_table, s);
       if (dest == NULL)
-        aerr(s->loc, "jump has no target (should be impossible)");
+        aerr(env->fenv, s->loc, "jump has no target (should be impossible)");
       inflow = unconsume_pat_vars(env, s, inflow, (stmt_t)dest);
       DEBUG_PRINT("in Rexp:Break/Continue/Goto; updating flow\n");
       update_flow(env, (stmt_t)dest, inflow);
@@ -2634,7 +2635,7 @@ static flow_t anal_stmt(analenv_t env, flow_t inflow, stmt_t s, $(absRval_t, boo
         case {.BottomFL = _}:
           break;
         default:
-          aerr(s->loc, "last catch clause may implicitly fallthru");
+          aerr(env->fenv, s->loc, "last catch clause may implicitly fallthru");
       }
       outflow = s1_outflow;  // really join with scs_outflow, but it's BottomFL
       DEBUG_PRINT("leaving anal_stmt:TryCatch_e\n");
@@ -2743,7 +2744,7 @@ static flow_t anal_stmt(analenv_t env, flow_t inflow, stmt_t s, $(absRval_t, boo
 
     case &Decl_s(d, s):
       outflow = anal_stmt(env, anal_decl(env, inflow, d), s, rval_opt);
-      if (Flags::warn_lose_unique)
+      if (Warn::enabled(Warn::WLoseUnique))
         check_dropped_unique(env, outflow, d);
       return outflow;
 
@@ -2809,15 +2810,15 @@ static flow_t anal_decl(analenv_t env, flow_t inflow, decl_t decl) {
 
 // TO DO: account for init qualifier (add ThisIL for those params and
 //        check them on return and on fall off void)
-static void check_fun(JumpAnalysis::jump_anal_res_t tables, fndecl_t fd) {
+static void check_fun(Session::session_t sess, JumpAnalysis::jump_anal_res_t tables, fndecl_t fd) {
   try {
-    flow_env_t fenv = new_flow_env();
+    flow_env_t fenv = new_flow_env(sess);
     check_nested_fun(tables, fenv, ReachableFL(fenv->mt_flowdict), fd);
   } catch {
     // this can happen due to cascading errors -- but be sure we found
     // an error first.
     case &Dict::Absent:
-      if (Warn::num_errors > 0)
+      if (Warn::num_errors(sess->diag) > 0)
         break;
       else
         Core::rethrow(new Dict::Absent);
@@ -2933,7 +2934,7 @@ static void check_nested_fun(JumpAnalysis::jump_anal_res_t tables, flow_env_t fe
                               inflow, noreturn, fd->i.ret_type, NULL, param_roots, noconsume_roots,
                               flow_table, aquals_bounds);
   flow_t outflow = inflow;
-  while (env->iterate_again && !anal_error) {
+  while (env->iterate_again && !env->fenv->anal_error) {
     ++(env->iteration_num);
     DEBUG_PRINT("\n  ITERATION %d, inflow = {", env->iteration_num);
     DEBUG_PRINT_F(print_flow, inflow);
@@ -2950,24 +2951,24 @@ static void check_nested_fun(JumpAnalysis::jump_anal_res_t tables, flow_env_t fe
 
       // this is the case when the function "falls off the end"
       if (noreturn)
-        aerr(loc, "`noreturn' function might (implicitly) return");
+        aerr(fenv, loc, "`noreturn' function might (implicitly) return");
       else if (!Tcutil::is_void_type(fd->i.ret_type)) {
         if (Tcutil::is_any_float_type(fd->i.ret_type) || Tcutil::is_any_int_type(fd->i.ret_type))
-          Warn::warn(loc, "function may not return a value");
+          Warn::warning(fenv->sess->diag, Warn::WReturnValue, loc,
+                        "function may not return a value");
         else
-          aerr(loc, "function may not return a value");
+          aerr(fenv, loc, "function may not return a value");
         break;
       }
       break;
   }
 }
 
-void cf_check(JumpAnalysis::jump_anal_res_t tables, list_t<decl_t> ds) {
+void cf_check(Session::session_t sess, JumpAnalysis::jump_anal_res_t tables, list_t<decl_t> ds) {
   for (; ds != NULL; ds = ds->tl) {
-    anal_error = false;
     switch (ds->hd->r) {
       case &Fn_d(fd):
-        check_fun(tables, fd);
+        check_fun(sess, tables, fd);
         break;
       // MWH: why are we checking externC decls but not externCinclude?
       case &ExternC_d(ds2):
@@ -2975,7 +2976,7 @@ void cf_check(JumpAnalysis::jump_anal_res_t tables, list_t<decl_t> ds) {
       case &Using_d(_, ds2):
         fallthru(ds2);
       case &Namespace_d(_, ds2):
-        cf_check(tables, ds2);
+        cf_check(sess, tables, ds2);
         break;
       case &ExternCinclude_d(...):
         break;

@@ -29,7 +29,7 @@ namespace Array {
 
   typedef int(@cmpfn_t<`a,`r1::E,`r2::E>)(`a @`r1, `a @`r2);
 
-extern void qsort<`a::B,`r::E>(cmpfn_t<`a,`r,`r>, `a ?`r x, int len);
+extern void qsort<`a::P,`r::E>(cmpfn_t<`a,`r,`r>, `a ?`r x, size_t len);
 /** [qsort(cmp,x,len)] sorts the first [len] elements of array [x]
     into ascending order (according to the comparison function
     [cmp]) by the QuickSort algorithm.  [cmp(a,b)] should return a
@@ -39,7 +39,7 @@ extern void qsort<`a::B,`r::E>(cmpfn_t<`a,`r,`r>, `a ?`r x, int len);
     negative or specifies a segment outside the bounds of [x].
 
     [qsort] is not a stable sort. */
-extern void msort(cmpfn_t<`a::B,`H,`H>, `a ?`H x, int len);
+extern void msort(cmpfn_t<`a::P,`H,`H>, `a ?`H x, size_t len);
 /** [msort(cmp,x,len)] sorts the first [len] elements of array [x]
     into ascending order (according to the comparison function
     [cmp]), by the MergeSort algorithm.  [msort] throws
@@ -56,7 +56,7 @@ extern List::list_t<`a> to_list(`a ? x);
 /** [to_list(x)] returns a new heap-allocated list with the same
     elements as the array [x]. */
 
-extern `a ? copy(`a::B ? x);
+extern `a ? copy(`a::P ? x);
 /** [copy(x)] returns a fresh copy of array [x], allocated on the
     heap. */
 
@@ -128,10 +128,10 @@ extern `b fold_right_c(`b f(`c,`a,`b),`c env,`a ? x,`b accum);
 /** [fold_right_c] is a version of [fold_right] where the function
     argument requires a closure as its first argument. */
 
-extern `a ? rev_copy(`a::B ? x);
+extern `a ? rev_copy(`a::P ? x);
 /** [rev_copy(x)] returns a new heap-allocated array whose elements
     are the elements of [x] in reverse order. */
-extern void imp_rev(`a::B ? x);
+extern void imp_rev(`a::P ? x);
 /** [imp_rev(x)] reverses the elements of array [x]. */
 
 extern bool forall(bool pred(`a),`a ? x);
@@ -170,7 +170,7 @@ extern bool mem(int cmp(`a,`a), `a ?l, `a x);
     [cmp(a,b)] should return 0 if [a] is equal to [b], and return a
     non-zero number otherwise. */
 
-extern `a ? extract(`a::B ? x, int start, int *len_opt);
+extern `a ? extract(`a::P ? x, int start, int *len_opt);
 /** [extract(x,start,len_opt)] returns a new array whose elements
     are the elements of [x] beginning at index [start], and
     continuing to the end of [x] if [len_opt] is NULL; if [len_opt]

@@ -20,12 +20,13 @@
 #define _ABSYNDUMP_H_
 
 #include "absynpp.h"
+#include "lex.h"
 
-// not re-entrant.
 namespace Absyndump {
-  void set_params(struct Absynpp::Params @`r fs);
-  void dumpdecllist2file(List::list_t<Absyn::decl_t> tdl, FILE @`H f);
-  void dump_interface(List::list_t<Absyn::decl_t> ds, FILE @`H f);
+  // The line directives in the output come from the line table.
+  void dumpdecllist2file(struct Absynpp::Params @, Lex::lines_t, List::list_t<Absyn::decl_t> tdl,
+                         FILE @`H f);
+  void dump_interface(struct Absynpp::Params @, List::list_t<Absyn::decl_t> ds, FILE @`H f);
 }  // namespace Absyndump
 
 #endif

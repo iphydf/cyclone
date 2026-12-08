@@ -1,5 +1,5 @@
 load("//cyclone:build_defs.bzl", "buildlib")
-load(":libc.bzl", "LIBC_HEADERS")
+load(":libc.bzl", "libc_headers")
 
 exports_files(
     srcs = ["libc.cys"],
@@ -9,7 +9,7 @@ exports_files(
 buildlib(
     name = "libc",
     src = "libc.cys",
-    hdrs = LIBC_HEADERS,
+    hdrs = libc_headers(),
     stage = 2,
     visibility = ["//visibility:public"],
 )

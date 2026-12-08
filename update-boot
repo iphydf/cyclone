@@ -11,5 +11,7 @@ bin=$(bazel info execution_root)/bazel-out/k8-fastbuild/bin
 
 for i in $(find cyclone/stage0 -type f | grep -o '.*/' | sort -u); do
   echo "cp $bin/$(echo $i | sed -e 's|/stage0/|/|')*.c $i"
-  cp "$bin/$(echo $i | sed -e 's|/stage0/|/|')"*.c $i
+  # The outputs are read-only: new files get a normal mode, and old ones that
+  # were copied before that are replaced.
+  cp -f --no-preserve=mode "$bin/$(echo $i | sed -e 's|/stage0/|/|')"*.c $i
 done

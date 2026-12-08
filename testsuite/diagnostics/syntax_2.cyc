@@ -1,0 +1,126 @@
+// Syntax errors, with the fragments of `parse_errors.err.cyc`.
+// The parser goes on after a syntax error: at the top level with the next
+// declaration, in a block after the end of the block.
+
+typedef T t;  // expect-error {{undeclared type or missing comma (found t instead)}}
+struct Foo {int x};  // expect-error {{missing ';' (found '}' instead)}}
+void f(int x { return; }  // expect-error {{missing ')' on parameter list (found '{' instead)}}
+int foo() { let = 3; }  // expect-error {{expecting PATTERN (found '=' instead)}}
+int f() __attribute__;  // expect-error {{expecting '((' ATTRIBUTE_LIST '))' (found ';' instead)}}
+void f() { region; }  // expect-error {{expecting '<' or IDENTIFIER (found ';' instead)}}
+void f() { let $x,y = $(1,2); }  // expect-error {{expecting '(' (found x instead)}}
+void f() { let *_ = 1; }  // expect-error {{expecting IDENTIFIER (found '_' instead)}}
+void f() { let &int = 1; }  // expect-error {{expecting PATTERN (found INT instead)}}
+void f() { let x,y,; }  // expect-error {{expecting IDENTIFIER or extra ',' (found ';' instead)}}
+int *{int} x;  // expect-error {{expecting EXPRESSION (found INT instead)}}
+int x = ;  // expect-error {{expecting EXPRESSION (found ';' instead)}}
+int x = 3,;  // expect-error {{expecting DECLARATION (found ';' instead)}}
+int x[int];  // expect-error {{expecting ']' or EXPRESSION (found INT instead)}}
+void f(int [int]);  // expect-error {{expecting EXPRESSION (found INT instead)}}
+int* @region(x) y;  // expect-error {{expecting TYPE (found x instead)}}
+int* @region(`r y;  // expect-error {{missing ')' (found y instead)}}
+int* @numelts(int) y;  // expect-error {{expecting EXPRESSION (found INT instead)}}
+int* @numelts(3 y;  // expect-error {{missing ')' (found y instead)}}
+struct List<;  // expect-error {{expecting TYPE (found ';' instead)}}
+enum Foo { x = ; }  // expect-error {{expecting EXPRESSION (found ';' instead)}}
+enum Foo {;  // expect-error {{missing '}' (found ';' instead)}}
+void foo() { let x<int> = 3; }  // expect-error {{expecting TYPE_VARIABLE or '_' (found INT instead)}}
+int x = sizeof;  // expect-error {{expecting '(' EXPRESSION ')' or '( TYPE ')' (found ';' instead)}}
+int x = sizeof(3;  // expect-error {{missing ')' (found ';' instead)}}
+void foo() { throw; }  // expect-error {{expecting EXPRESSION (found ';' instead)}}
+void foo() { malloc; }  // expect-error {{expecting '(' EXPRESSION ') (found ';' instead)}}
+void foo() { malloc(; }  // expect-error {{expecting EXPRESSION ') (found ';' instead)}}
+void foo() { malloc(3; }  // expect-error {{missing ') (found ';' instead)}}
+void foo() { rmalloc; }  // expect-error {{expecting '(' EXPRESSION ',' EXPRESSION ') (found ';' instead)}}
+void foo() { rmalloc(; }  // expect-error {{expecting EXPRESSION ',' EXPRESSION ') (found ';' instead)}}
+void foo() { rmalloc(3; }  // expect-error {{expecting ',' EXPRESSION ') (found ';' instead)}}
+void foo() { rmalloc(3,; }  // expect-error {{missing ')' (found ';' instead)}}
+void foo() { calloc; }  // expect-error {{expecting '(' (found ';' instead)}}
+void foo() { calloc(; }  // expect-error {{expecting EXPRESSION (found ';' instead)}}
+void foo() { calloc(3; }  // expect-error {{expecting ',' (found ';' instead)}}
+void foo() { calloc(3,; }  // expect-error {{expecting 'sizeof(' TYPE ')' (found ';' instead)}}
+void foo() { calloc(3,sizeof(3)); }  // expect-error {{expecting TYPE (found INTEGER_CONSTANT instead)}}
+void foo() { calloc(3,sizeof(int);}  // expect-error {{missing ')' (found ';' instead)}}
+void foo() { rcalloc; }  // expect-error {{expecting '(' (found ';' instead)}}
+void foo() { rcalloc(; }  // expect-error {{expecting EXPRESSION (found ';' instead)}}
+void foo() { rcalloc(3; }  // expect-error {{expecting ',' (found ';' instead)}}
+void foo() { rcalloc(3,; }  // expect-error {{expecting EXPRESSION (found ';' instead)}}
+void foo() {rcalloc(3,3; }  // expect-error {{expecting ',' (found ';' instead)}}
+void foo() { rcalloc(3,3,3; }  // expect-error {{expecting 'sizeof' (found INTEGER_CONSTANT instead)}}
+void foo() { rcalloc(3,3,sizeof;}  // expect-error {{expecting '(' (found ';' instead)}}
+void foo() { rcalloc(3,3,sizeof(;}  // expect-error {{expecting TYPE (found ';' instead)}}
+void foo() { rcalloc(3,3,sizeof(int;}}}  // expect-error {{missing ')' (found ';' instead)}}
+void foo() { rnew 3; }  // expect-error {{expecting '(' REGION_EXPRESSION ')' (found INTEGER_CONSTANT instead)}}
+void foo() { rnew (3; }  // expect-error {{missing ')' (found ';' instead)}}
+void foo() { rnew (3); }  // expect-error {{expecting INITIALIZER or EXPRESSION (found ';' instead)}}
+void foo() { numelts; }  // expect-error {{expecting '(' EXPRESSION ')' (found ';' instead)}}
+void foo() { numelts(; }  // expect-error {{expecting EXPRESSION ')' (found ';' instead)}}
+void foo() { numelts(3; }  // expect-error {{missing ')' (found ';' instead)}}
+void foo() { valueof; }  // expect-error {{expecting '(' TYPE ')' (found ';' instead)}}
+void foo() { valueof(; }  // expect-error {{expecting TYPE ')' (found ';' instead)}}
+void foo() { valueof(int; }  // expect-error {{missing ')' (found ';' instead)}}
+void foo() { tagcheck; }  // expect-error {{expecting '(' (found ';' instead)}}
+void foo() { tagcheck(; }  // expect-error {{expecting EXPRESSION (found ';' instead)}}
+void foo() { tagcheck(3; }  // expect-error {{expecting '.' IDENTIFIER or missing ')' (found ';' instead)}}
+void foo() { tagcheck(x.); }  // expect-error {{expecting IDENTIFIER (found ')' instead)}}
+void foo() { $(; }  // expect-error {{expecting TYPE_LIST, EXPRESSION_LIST, or ')' (found ';' instead)}}
+void foo() { $(x; }  // expect-error {{expecting ')' (found ';' instead)}}
+void foo() { 3 ? 42; }  // expect-error {{missing ':' EXPRESSION (found ';' instead)}}
+void foo() { 3 ?; }  // expect-error {{missing EXPRESSION or extra '?' (found ';' instead)}}
+void foo() { 3 + ; }  // expect-error {{missing EXPRESSION or extra operator (found ';' instead)}}
+void foo() { 3 * ; }  // expect-error {{missing EXPRESSION or extra operator (found ';' instead)}}
+void foo() { 3 | ; }  // expect-error {{missing EXPRESSION or extra '|' (found ';' instead)}}
+void foo() { 3 & ; }  // expect-error {{missing EXPRESSION or extra '&' (found ';' instead)}}
+void foo() { 3 ^ ; }  // expect-error {{missing EXPRESSION or extra '^' (found ';' instead)}}
+void foo() { &; }  // expect-error {{missing EXPRESSION or extra '&' (found ';' instead)}}
+void foo() { 3 ==; }  // expect-error {{missing EXPRESSION or extra operator (found ';' instead)}}
+void foo() { 3 <; }  // expect-error {{missing EXPRESSION or extra operator (found ';' instead)}}
+void foo() { 3 >>; }  // expect-error {{missing EXPRESSION or extra '>>' (found ';' instead)}}
+void foo() { 3 <<; }  // expect-error {{missing EXPRESSION or extra '<<' (found ';' instead)}}
+void foo() { f(x,) }  // expect-error {{extra ',' or missing argument (found ')' instead)}}
+void foo() { f(x; }  // expect-error {{missing ')' (found ';' instead)}}
+void foo() { f.int }  // expect-error {{expecting IDENTIFIER (found INT instead)}}
+void foo() { f->int }  // expect-error {{expecting IDENTIFIER (found INT instead)}}
+void foo() { f@< >}  // expect-error {{extra space not allowed in empty instantiation (found '>' instead)}}
+void foo() { f@int }  // expect-error {{expecting '<>' or '<' TYPE_LIST '>' (found INT instead)}}
+
+// The parser stays quiet after an error until it has read three tokens
+// without one, so a good declaration comes before each of these.
+int pad;
+x y;  // expect-error {{type has not been declared (found y instead)}}
+int pad;
+struct ;  // expect-error {{expecting IDENTIFIER or '{' (found ';' instead)}}
+int pad;
+enum ;  // expect-error {{expecting IDENTIFIER or '{' (found ';' instead)}}
+int pad;
+using ;  // expect-error {{expecting IDENTIFIER (found ';' instead)}}
+int pad;
+namespace;  // expect-error {{expecting IDENTIFIER (found ';' instead)}}
+int pad;
+valueof_t x;  // expect-error {{expecting '(' EXPRESSION ')' (found x instead)}}
+int pad;
+@tagged int x;  // expect-error {{expecting 'union' (found INT instead)}}
+int pad;
+@extensible int x;  // expect-error {{expecting 'datatype' (found INT instead)}}
+int pad;
+typedef $int x;  // expect-error {{expecting '(' PARAMETER_LIST ')' (found INT instead)}}
+int pad;
+`a:: int;  // expect-error {{expecting KIND (found INT instead)}} expect-error {{missing declarator}}
+int pad;
+_:: int;  // expect-error {{expecting KIND (found INT instead)}} expect-error {{missing declarator}}
+int pad;
+namespace Foo int x;  // expect-error {{expecting ';' or '{' (found INT instead)}}
+int pad;
+datatype ;  // expect-error {{expecting IDENTIFIER (found ';' instead)}}
+namespace Foo { int x; }
+using Foo int y;  // expect-error {{expecting ';' or '{' (found INT instead)}}
+int pad;
+char bad_escape = '\q';  // expect-error {{expecting EXPRESSION (found $undefined. instead)}}
+int pad;
+const char ?runaway_string = "abc;  // expect-error {{string ends in newline}}
+int pad;  // expect-error {{missing ';' (found INT instead)}}
+int pad;
+int runaway_wide_char = L'a;  // expect-error {{wide character ends in newline}}
+int pad;  // expect-error {{missing ';' (found INT instead)}}
+int pad;
+void f() {  // expect-error@+1 {{missing '}' (found end-of-file instead)}}

@@ -1,0 +1,693 @@
+/* Inference of the bounds of pointers.
+   Copyright (C) 2004 Nikhil Swamy
+   This file is part of the Cyclone compiler.
+
+   The Cyclone compiler is free software; you can redistribute it
+   and/or modify it under the terms of the GNU General Public License
+   as published by the Free Software Foundation; either version 2 of
+   the License, or (at your option) any later version.
+
+   The Cyclone compiler is distributed in the hope that it will be
+   useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+   of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+
+   You should have received a copy of the GNU General Public License
+   along with the Cyclone compiler; see the file COPYING. If not,
+   write to the Free Software Foundation, Inc., 59 Temple Place -
+   Suite 330, Boston, MA 02111-1307, USA. */
+
+#include "bounds.h"
+#include "session.h"
+
+#include "absyn.h"
+#include "absynpp.h"
+#include "tcutil.h"
+#include "warn.h"
+
+#include "cyclone/library/std/buffer.h"
+#include "cyclone/library/std/hashtable.h"
+#include "cyclone/library/std/list.h"
+#include "cyclone/library/std/position.h"
+#include "cyclone/library/std/xarray.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <string.h>
+
+using Absyn;
+using Core;
+using List;
+
+namespace Bounds;
+
+datatype Constraint {
+  // The two bounds are the same.
+  EqualityConstraint(cvartype_t, cvartype_t);
+  // A coercion of the first pointer to the second.
+  FlowConstraint(cvartype_t, cvartype_t);
+  // The pointer may point to more than one element.
+  ManyConstraint(cvartype_t);
+};
+
+// note that these are simply constructors.
+// adding a constraint requires a separate call to
+// add_constraint
+constraint_t equality_constraint(cvartype_t t1, cvartype_t t2) {
+  return new EqualityConstraint(t1, t2);
+}
+
+constraint_t flow_constraint(cvartype_t from, cvartype_t to) {
+  return new FlowConstraint(from, to);
+}
+
+constraint_t many_constraint(cvartype_t t) { return new ManyConstraint(t); }
+
+static bool is_constant(type_t t) { return t == fatconst() || t == thinconst(); }
+
+extern struct Node;
+typedef struct Node @node_t;
+
+// A class of variables that have the same bound. A variable points to its
+// node, and a node that joined a bigger class points to the node of that
+// class. The constraints that say two bounds are the same, or that a bound
+// is thin or fat, make the classes and their bounds as they come, so the
+// type checker sees a bound at once.
+struct Node {
+  struct Node *parent;
+  // How many variables the class has. The smaller class joins the bigger
+  // one, so that a variable moves to another list a few times at most.
+  unsigned size;
+  // The bound of the class: `thinconst()`, `fatconst()`, or `NULL` until a
+  // constraint decides.
+  type_opt_t bound;
+  // The variables of a class without a bound.
+  list_t<cvartype_t> members;
+  // For the end of the inference: whether the variables may point to more
+  // than one element, whether they had better be fat, and the flows of the
+  // class.
+  bool many;
+  bool fat;
+  list_t<node_t> sources;
+  list_t<node_t> targets;
+  // Whether a shared variable flows into the class, and whether the class
+  // flows into one. A summary numbers the classes on the flows between shared
+  // variables, and the others have -1.
+  bool from_shared;
+  bool to_shared;
+  int id;
+};
+
+static node_t find(node_t n) {
+  node_t root = n;
+  while (root->parent != NULL)
+    root = (node_t)root->parent;
+  // The nodes on the way point to the root now, so the next search is short.
+  while (n->parent != NULL) {
+    let next  = (node_t)n->parent;
+    n->parent = root;
+    n         = next;
+  }
+  return root;
+}
+
+static node_t new_node(list_t<cvartype_t, `H> members) {
+  return new Node{.parent      = NULL,
+                  .size        = 1,
+                  .bound       = NULL,
+                  .members     = members,
+                  .many        = false,
+                  .fat         = false,
+                  .sources     = NULL,
+                  .targets     = NULL,
+                  .from_shared = false,
+                  .to_shared   = false,
+                  .id          = -1};
+}
+
+// The class of a variable. A variable gets a node at its first constraint.
+static node_t class_of(cvartype_t cv) {
+  switch (cv) {
+    case &Cvar(_, _, _, *bv, ...):
+      if (*bv == NULL)
+        *bv = new_node(list(cv));
+      return find((node_t)*bv);
+    default:
+      Warn::impos2("not a constraint variable: ", cv);
+  }
+}
+
+// Give each variable of a class a bound as its type.
+static void set_bound(node_t c, type_t bound) {
+  c->bound = bound;
+  for (let m = c->members; m != NULL; m = m->tl)
+    switch (m->hd) {
+      case &Cvar(_, *topt, ...):
+        *topt = bound;
+        break;
+      default:
+        break;
+    }
+  c->members = NULL;
+}
+
+static bool decide(node_t c, type_t bound) {
+  if (c->bound != NULL)
+    return c->bound == (type_opt_t)bound;
+  set_bound(c, bound);
+  return true;
+}
+
+static bool merge(node_t a, node_t b) {
+  if (a == b)
+    return true;
+  if (a->bound != NULL && b->bound != NULL)
+    return a->bound == b->bound;
+  if (a->size < b->size) {
+    let t = a;
+    a     = b;
+    b     = t;
+  }
+  b->parent = a;
+  a->size += b->size;
+  if (a->bound != NULL)
+    set_bound(b, (type_t)a->bound);
+  else if (b->bound != NULL)
+    set_bound(a, (type_t)b->bound);
+  else
+    a->members = imp_append(b->members, a->members);
+  b->members = NULL;
+  return true;
+}
+
+static bool equate(cvartype_t t1, cvartype_t t2) {
+  if (is_constant(t1) && is_constant(t2))
+    return t1 == t2;
+  if (is_constant(t1))
+    return decide(class_of(t2), t1);
+  if (is_constant(t2))
+    return decide(class_of(t1), t2);
+  return merge(class_of(t1), class_of(t2));
+}
+
+bool add_constraint(Session::session_t sess, seg_t loc, constraint_t c) {
+  switch (c) {
+    case &EqualityConstraint(t1, t2):
+      return equate(t1, t2);
+    // The end of the inference uses the flows and the pointers that may
+    // point to several elements.
+    case &FlowConstraint(...):
+      fallthru;
+    case &ManyConstraint(...):
+      sess->bound_flows = new List(c, sess->bound_flows);
+      return true;
+  }
+}
+
+bool add_constraints(Session::session_t sess, seg_t loc, list_t<constraint_t> cs) {
+  for (; cs != NULL; cs = cs->tl)
+    if (!add_constraint(sess, loc, cs->hd))
+      return false;
+  return true;
+}
+
+// The flows between classes, and the classes that start "many" or fat.
+static $(list_t<node_t>, list_t<node_t>) link_flows(Session::session_t sess) {
+  let fat                  = fatconst();
+  list_t<node_t> many_work = NULL;
+  list_t<node_t> fat_work  = NULL;
+  for (let fs = sess->bound_flows; fs != NULL; fs = fs->tl)
+    switch (fs->hd) {
+      case &ManyConstraint(t):
+        if (!is_constant(t))
+          many_work = new List(class_of(t), many_work);
+        break;
+      case &FlowConstraint(from, to):
+        if (is_constant(from) && is_constant(to))
+          break;
+        if (is_constant(from)) {
+          if (from == fat)
+            many_work = new List(class_of(to), many_work);
+          break;
+        }
+        // A class that flows into a fat one directly, or that is fat, starts
+        // the fatness that goes backwards.
+        if (is_constant(to)) {
+          if (to == fat)
+            fat_work = new List(class_of(from), fat_work);
+          break;
+        }
+        let src      = class_of(from);
+        let dst      = class_of(to);
+        src->targets = new List(dst, src->targets);
+        dst->sources = new List(src, dst->sources);
+        break;
+      default:
+        break;
+    }
+  // A class that a constraint made fat may be in flows from before, so the
+  // variables of decided classes count too.
+  for (let vs = sess->bound_vars; vs != NULL; vs = vs->tl) {
+    let c = class_of(vs->hd);
+    if (c->bound == (type_opt_t)fat) {
+      many_work = new List(c, many_work);
+      fat_work  = new List(c, fat_work);
+    }
+  }
+  return $(many_work, fat_work);
+}
+
+// "Many" goes forwards along the flows.
+static void spread_many(list_t<node_t, `H> work) {
+  while (work != NULL) {
+    let c = find(work->hd);
+    work  = work->tl;
+    if (c->many)
+      continue;
+    c->many = true;
+    for (let ts = c->targets; ts != NULL; ts = ts->tl)
+      work = new List(ts->hd, work);
+  }
+}
+
+// Fatness goes backwards along the flows, but not through a class that a
+// constraint made thin. With `need_many`, it goes only through the classes
+// that may point to several elements.
+static void spread_fat(list_t<node_t, `H> work, bool need_many) {
+  let thin = thinconst();
+  while (work != NULL) {
+    let c = find(work->hd);
+    work  = work->tl;
+    if (c->fat)
+      continue;
+    if (c->bound == (type_opt_t)thin || (need_many && c->bound == NULL && !c->many))
+      continue;
+    c->fat = true;
+    for (let ss = c->sources; ss != NULL; ss = ss->tl)
+      work = new List(ss->hd, work);
+  }
+}
+
+// Fatness that a flow passes on is a preference. A pointer that may point to
+// several elements had better be fat when it flows into a fat pointer, so the
+// target keeps the bound. When a constraint makes it thin, it coerces to the
+// target with a bound of one, which is safe too.
+void resolve_all(Session::session_t sess) {
+  let $(many_work, fat_work) = link_flows(sess);
+  spread_many(many_work);
+  // A class that may point to several elements and flows into a fat class
+  // had better be fat, unless a constraint made it thin.
+  spread_fat(fat_work, true);
+  let fat  = fatconst();
+  let thin = thinconst();
+  for (let vs = sess->bound_vars; vs != NULL; vs = vs->tl)
+    if (Tcutil::is_cvar_type(vs->hd)) {
+      let c = class_of(vs->hd);
+      set_bound(c, c->fat ? fat : thin);
+    }
+}
+
+// The variables of the bounds in the types of the declarations, with the
+// place of each one.
+typedef list_t<$(string_t, cvartype_t) @> places_t;
+
+static places_t bound_var(string_t<`H> place, type_t b, places_t acc) {
+  switch (b) {
+    case &Evar(_, t, _, _):
+      return t == NULL ? acc : bound_var(place, (type_t)t, acc);
+    case &Cvar(...):
+      return new List(new $((string_t)place, b), acc);
+    default:
+      return acc;
+  }
+}
+
+static places_t type_places(string_t<`H>, type_t, places_t);
+
+static places_t fn_places(string_t<`H> place, fn_info_t i, places_t acc) {
+  acc   = type_places(aprintf("%s.r", place), i.ret_type, acc);
+  int n = 0;
+  for (let as = i.args; as != NULL; as = as->tl, ++n) {
+    let &$(_, _, t) = as->hd;
+    acc             = type_places(aprintf("%s.p%d", place, n), t, acc);
+  }
+  return acc;
+}
+
+static places_t field_places(string_t<`H> place, list_t<aggrfield_t> fs, places_t acc) {
+  for (; fs != NULL; fs = fs->tl)
+    acc = type_places(aprintf("%s.f%s", place, *fs->hd->name), fs->hd->type, acc);
+  return acc;
+}
+
+// A bound has the place of its pointer. A place starts with the name of a
+// declaration, and each step into its type adds to it: `.e` for the element of
+// a pointer or an array, `.r` for the result of a function, `.pN` for
+// parameter `N` and `.fN` for field `N`. A struct with a name has places of
+// its own.
+static places_t type_places(string_t<`H> place, type_t t, places_t acc) {
+  switch (t) {
+    case &Evar(_, t2, _, _):
+      return t2 == NULL ? acc : type_places(place, (type_t)t2, acc);
+    case &TypedefType(_, _, _, def):
+      return def == NULL ? acc : type_places(place, (type_t)def, acc);
+    case &PointerType(PtrInfo{elt, _, PtrAtts{.bounds = b, ...}}):
+      return type_places(aprintf("%s.e", place), elt, bound_var(place, b, acc));
+    case &ArrayType(ArrayInfo{.elt_type = elt, ...}):
+      return type_places(aprintf("%s.e", place), elt, acc);
+    case &FnType(i):
+      return fn_places(place, i, acc);
+    case &AnonAggrType(_, _, fs):
+      return field_places(place, fs, acc);
+    default:
+      return acc;
+  }
+}
+
+// The name of a declaration, with its namespaces.
+static string_t decl_name(qvar_t q) {
+  list_t<var_t> ns = NULL;
+  switch ((*q)[0]) {
+    case {.Rel_n = x}:
+      ns = x;
+      break;
+    case {.Abs_n = x}:
+      ns = x;
+      break;
+    default:
+      break;
+  }
+  return str_sepstr(append(ns, new List((*q)[1], NULL)), "::");
+}
+
+// The declarations that other files may see: the functions and the variables
+// that aren't static, and the structs, unions and datatypes.
+static list_t<decl_t> shared_decls(list_t<decl_t> ds, list_t<decl_t, `H> acc) {
+  for (; ds != NULL; ds = ds->tl)
+    switch (ds->hd->r) {
+      case &Var_d(vd):
+        if (vd->sc != Static)
+          acc = new List(ds->hd, acc);
+        break;
+      case &Fn_d(fd):
+        if (fd->sc != Static)
+          acc = new List(ds->hd, acc);
+        break;
+      case &Aggr_d(ad):
+        if (ad->sc != Static && ad->impl != NULL)
+          acc = new List(ds->hd, acc);
+        break;
+      case &Datatype_d(dd):
+        if (dd->sc != Static && dd->fields != NULL)
+          acc = new List(ds->hd, acc);
+        break;
+      case &Namespace_d(_, ds2):
+        acc = shared_decls(ds2, acc);
+        break;
+      case &Using_d(_, ds2):
+        acc = shared_decls(ds2, acc);
+        break;
+      case &ExternC_d(ds2):
+        acc = shared_decls(ds2, acc);
+        break;
+      case &ExternCinclude_d(ds2, ...):
+        acc = shared_decls(ds2, acc);
+        break;
+      default:
+        break;
+    }
+  return acc;
+}
+
+static places_t decl_places(decl_t d, places_t acc) {
+  switch (d->r) {
+    case &Var_d(vd):
+      return type_places(decl_name(vd->name), vd->type, acc);
+    case &Fn_d(fd):
+      return fn_places(decl_name(fd->name), fd->i, acc);
+    case &Aggr_d(ad):
+      if (ad->impl == NULL)
+        return acc;
+      string_t kind = ad->kind == StructA ? "struct" : "union";
+      let name      = aprintf("%s %s", kind, decl_name(ad->name));
+      return field_places(name, ad->impl->fields, acc);
+    case &Datatype_d(dd):
+      if (dd->fields == NULL)
+        return acc;
+      for (let fs = dd->fields->v; fs != NULL; fs = fs->tl) {
+        let name = aprintf("datatype %s", decl_name(fs->hd->name));
+        int n    = 0;
+        for (let ts = fs->hd->typs; ts != NULL; ts = ts->tl, ++n)
+          acc = type_places(aprintf("%s.%d", name, n), (*ts->hd)[1], acc);
+      }
+      return acc;
+    default:
+      return acc;
+  }
+}
+
+// The places of the shared declarations, in the order of the source.
+static places_t shared_places(list_t<decl_t> tds) {
+  places_t acc = NULL;
+  for (let ds = imp_rev(shared_decls(tds, NULL)); ds != NULL; ds = ds->tl)
+    acc = decl_places(ds->hd, acc);
+  return imp_rev(acc);
+}
+
+// Mark the classes that a shared variable flows into, forwards, or the ones
+// that flow into one, backwards.
+static void mark_shared(list_t<node_t, `H> work, bool forwards) {
+  while (work != NULL) {
+    let c = find(work->hd);
+    work  = work->tl;
+    if (forwards ? c->from_shared : c->to_shared)
+      continue;
+    if (forwards)
+      c->from_shared = true;
+    else
+      c->to_shared = true;
+    for (let ns = forwards ? c->targets : c->sources; ns != NULL; ns = ns->tl)
+      work = new List(ns->hd, work);
+  }
+}
+
+void write_summary(Session::session_t sess, list_t<decl_t> tds, FILE @out) {
+  let places                 = shared_places(tds);
+  let $(many_work, fat_work) = link_flows(sess);
+  spread_many(many_work);
+  // A class may point to several elements only because of another file, so
+  // fatness goes back through all the classes here.
+  spread_fat(fat_work, false);
+  list_t<node_t> shared = NULL;
+  for (let ps = places; ps != NULL; ps = ps->tl)
+    shared = new List(class_of((*ps->hd)[1]), shared);
+  mark_shared(shared, true);
+  mark_shared(shared, false);
+  // First come the classes of the shared variables, in the order of the
+  // places, then the classes on the flows between them.
+  int n                      = 0;
+  struct List<node_t> *order = NULL;
+  struct List<node_t> *last  = NULL;
+  for (let ps = places; ps != NULL; ps = ps->tl) {
+    let c = class_of((*ps->hd)[1]);
+    if (c->id >= 0)
+      continue;
+    c->id    = n++;
+    let cell = new List(c, NULL);
+    if (last == NULL)
+      order = cell;
+    else
+      last->tl = cell;
+    last = cell;
+  }
+  for (let os = order; os != NULL; os = os->tl)
+    for (let ts = os->hd->targets; ts != NULL; ts = ts->tl) {
+      let c = find(ts->hd);
+      if (c->id >= 0 || !c->from_shared || !c->to_shared)
+        continue;
+      c->id    = n++;
+      let cell = new List(c, NULL);
+      ((struct List<node_t> @)last)->tl = cell;
+      last                              = cell;
+    }
+  for (let ps = places; ps != NULL; ps = ps->tl) {
+    let &$(place, cv) = ps->hd;
+    fprintf(out, "n %d %s\n", class_of(cv)->id, place);
+  }
+  for (let os = order; os != NULL; os = os->tl) {
+    let c = os->hd;
+    if (c->bound != NULL)
+      fprintf(out, "b %d %s\n", c->id, c->bound == (type_opt_t)fatconst() ? "fat" : "thin");
+    if (c->many)
+      fprintf(out, "m %d\n", c->id);
+    if (c->fat)
+      fprintf(out, "f %d\n", c->id);
+    for (let ts = c->targets; ts != NULL; ts = ts->tl) {
+      let t = find(ts->hd);
+      if (t->id >= 0)
+        fprintf(out, "e %d %d\n", c->id, t->id);
+    }
+  }
+}
+
+// A line of a file without its newline, or `NULL` at the end of the file.
+static string_t *read_line(Buffer::T b, FILE @f) {
+  Buffer::clear(b);
+  int c = fgetc(f);
+  if (c == EOF)
+    return NULL;
+  for (; c != EOF && c != '\n'; c = fgetc(f))
+    Buffer::add_char(b, (char)c);
+  string_t line = Buffer::contents(b);
+  return new line;
+}
+
+// The number after the space at `*i` in a line, and `*i` after it.
+static int line_number(string_t line, unsigned @i) {
+  let len = strlen(line);
+  if (*i < len && line[*i] == ' ')
+    ++*i;
+  int n = 0;
+  for (; *i < len && isdigit(line[*i]); ++*i)
+    n = n * 10 + (line[*i] - '0');
+  return n;
+}
+
+// The text after the space at `i` in a line.
+static string_t line_rest(string_t line, unsigned i) {
+  let len = strlen(line);
+  if (i < len && line[i] == ' ')
+    ++i;
+  return substring(line, i, len - i);
+}
+
+bool read_solution(Session::session_t sess, FILE @f) {
+  if (sess->bound_solution == NULL)
+    sess->bound_solution = Hashtable::create(101, strptrcmp, Hashtable::hash_stringptr);
+  let table = (struct Hashtable::Table<stringptr_t, type_t> @)sess->bound_solution;
+  let b     = Buffer::create(80);
+  for (let line = read_line(b, f); line != NULL; line = read_line(b, f)) {
+    type_t bound;
+    unsigned i;
+    if (strncmp(*line, "fat ", 4) == 0) {
+      bound = fatconst();
+      i     = 3;
+    } else if (strncmp(*line, "thin ", 5) == 0) {
+      bound = thinconst();
+      i     = 4;
+    } else
+      return false;
+    Hashtable::insert(table, new line_rest(*line, i), bound);
+  }
+  return true;
+}
+
+void apply_solution(Session::session_t sess, list_t<decl_t> tds) {
+  if (sess->bound_solution == NULL)
+    return;
+  let table = (struct Hashtable::Table<stringptr_t, type_t> @)sess->bound_solution;
+  for (let ds = imp_rev(shared_decls(tds, NULL)); ds != NULL; ds = ds->tl)
+    for (let ps = imp_rev(decl_places(ds->hd, NULL)); ps != NULL; ps = ps->tl) {
+      let &$(place, cv) = ps->hd;
+      let bound         = Hashtable::lookup_opt(table, new place);
+      if (bound != NULL && !equate(cv, *bound))
+        Warn::error(sess->diag, ds->hd->loc,
+                    "the bound of %s doesn't match the solution of its library", place);
+    }
+}
+
+// Find the node of class `id` of a summary, and make the nodes up to it.
+static node_t summary_node(Xarray::xarray_t<node_t> nodes, int id) {
+  while (Xarray::length(nodes) <= id)
+    Xarray::add(nodes, new_node(NULL));
+  return Xarray::get(nodes, id);
+}
+
+bool solve_summaries(list_t<stringptr_t> files, FILE @out) {
+  let places = Hashtable::create(101, strptrcmp, Hashtable::hash_stringptr);
+  list_t<$(stringptr_t, node_t) @> named = NULL;
+  list_t<$(node_t, type_t) @> bounds     = NULL;
+  list_t<$(node_t, node_t) @> flows      = NULL;
+  list_t<node_t> many_work               = NULL;
+  list_t<node_t> fat_work                = NULL;
+  let b                                  = Buffer::create(80);
+  for (; files != NULL; files = files->tl) {
+    let f = fopen((const char @)*files->hd, "rb");
+    if (f == NULL) {
+      fprintf(stderr, "error: can't read the summary %s\n", *files->hd);
+      return false;
+    }
+    let nodes = Xarray::create_empty();
+    for (let line = read_line(b, (FILE @)f); line != NULL; line = read_line(b, (FILE @)f)) {
+      unsigned i = 1;
+      let id     = line_number(*line, &i);
+      let node   = summary_node(nodes, id);
+      switch ((*line)[0]) {
+        case 'n':
+          let place = new line_rest(*line, i);
+          let other = Hashtable::lookup_opt(places, place);
+          if (other != NULL)
+            merge(find(*other), find(node));
+          else
+            Hashtable::insert(places, place, node);
+          named = new List(new $(place, node), named);
+          break;
+        case 'b':
+          let bound = strcmp(line_rest(*line, i), "fat") == 0 ? fatconst() : thinconst();
+          bounds    = new List(new $(node, bound), bounds);
+          break;
+        case 'm':
+          many_work = new List(node, many_work);
+          break;
+        case 'f':
+          fat_work = new List(node, fat_work);
+          break;
+        case 'e':
+          let target = summary_node(nodes, line_number(*line, &i));
+          flows      = new List(new $(node, target), flows);
+          break;
+        default:
+          fprintf(stderr, "error: %s: not a line of a summary: %s\n", *files->hd, *line);
+          fclose((FILE @)f);
+          return false;
+      }
+    }
+    fclose((FILE @)f);
+  }
+  // The classes of the files are the same where they share a place.
+  for (let bs = bounds; bs != NULL; bs = bs->tl) {
+    let &$(node, bound) = bs->hd;
+    if (decide(find(node), bound))
+      continue;
+    for (let ns = named; ns != NULL; ns = ns->tl)
+      if (find((*ns->hd)[1]) == find(node)) {
+        fprintf(stderr, "error: the files give %s both bounds\n", *(*ns->hd)[0]);
+        break;
+      }
+    return false;
+  }
+  for (let fs = flows; fs != NULL; fs = fs->tl) {
+    let src      = find((*fs->hd)[0]);
+    let dst      = find((*fs->hd)[1]);
+    src->targets = new List(dst, src->targets);
+    dst->sources = new List(src, dst->sources);
+  }
+  // The rules are the ones of `resolve_all`, and a summary has the classes
+  // that flow into a fat one whether they may point to several elements or
+  // not.
+  spread_many(many_work);
+  spread_fat(fat_work, false);
+  let fat    = fatconst();
+  let sorted = merge_sort(strptrcmp, map(fst, named));
+  string_t last = "";
+  for (; sorted != NULL; sorted = sorted->tl) {
+    let place = *sorted->hd;
+    if (strcmp(place, last) == 0)
+      continue;
+    last       = place;
+    let c      = find(Hashtable::lookup(places, sorted->hd));
+    let is_fat = c->bound != NULL ? c->bound == (type_opt_t)fat : c->many && c->fat;
+    fprintf(out, "%s %s\n", is_fat ? "fat" : "thin", place);
+  }
+  return true;
+}

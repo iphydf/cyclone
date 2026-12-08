@@ -33,6 +33,7 @@
 */
 
 #include "jump_analysis.h"
+#include "session.h"
 
 #include "flags.h"
 #include "tcpat.h"
@@ -68,6 +69,7 @@ static struct SaveEnv {
 typedef struct SaveEnv save_env_t;
 
 static struct FnEnv {
+  Session::session_t sess;
   jump_anal_res_t tables;  // only for inner functions
   table_t<stmt_t, save_env_t @> stmt_info;
   list_t<$(stmt_t, jumpee_t) @> jumpers;
@@ -85,7 +87,7 @@ typedef struct StmtEnv senv_t;
 
 static void anal_exp(senv_t, exp_t);
 static void anal_stmt(senv_t, stmt_t);
-static void anal_fd(jump_anal_res_t, fndecl_t);
+static void anal_fd(Session::session_t, jump_anal_res_t, fndecl_t);
 
 static int hash_ptr(`a s) { return (int)s; }
 
@@ -204,7 +206,7 @@ static void anal_stmt(senv_t env, stmt_t s) {
     case &Label_s(lab, s1):
       try {
         Hashtable::lookup(env.fenv->labels, lab);
-        Warn::err2(s->loc, "repated label");
+        Warn::error2(env.fenv->sess->diag, s->loc, "repated label");
       } catch {
         case &Core::Not_found:
           break;
@@ -251,7 +253,7 @@ static void anal_stmt(senv_t env, stmt_t s) {
             anal_exp(env, eo);
           break;
         case &Fn_d(fd):  // no jumping out of inner functions
-          anal_fd(env.fenv->tables, fd);
+          anal_fd(env.fenv->sess, env.fenv->tables, fd);
           break;
         case &Let_d(_, _, e,
                     _):  // assume pattern always has vars (so can't jump in)
@@ -279,9 +281,12 @@ static void anal_stmt(senv_t env, stmt_t s) {
   }
 }
 
-static void anal_fd(jump_anal_res_t tables, fndecl_t fd) {
-  let fenv = new FnEnv{
-      .tables = tables, .stmt_info = make_ptr_table(), .jumpers = NULL, .labels = make_var_table()};
+static void anal_fd(Session::session_t sess, jump_anal_res_t tables, fndecl_t fd) {
+  let fenv = new FnEnv{.sess      = sess,
+                       .tables    = tables,
+                       .stmt_info = make_ptr_table(),
+                       .jumpers   = NULL,
+                       .labels    = make_var_table()};
   let senv = StmtEnv{.fenv          = fenv,
                      .continue_stmt = &NotLoop_j_val,
                      .break_stmt    = &NotLoop_j_val,
@@ -290,9 +295,9 @@ static void anal_fd(jump_anal_res_t tables, fndecl_t fd) {
 
   anal_stmt(senv, fd->body);
 
-  table_t<stmt_t, intptr_t> pop_table         = make_ptr_table();
+  table_t<stmt_t, int> pop_table         = make_ptr_table();
   table_t<stmt_t, stmt_opt_t> succ_table = make_ptr_table();
-  table_t<stmt_t, intptr_t> pat_pop_table     = make_ptr_table();
+  table_t<stmt_t, int> pat_pop_table     = make_ptr_table();
 
   let stmt_info = fenv->stmt_info;
   for (let jumpers = fenv->jumpers; jumpers != NULL; jumpers = jumpers->tl) {
@@ -302,10 +307,10 @@ static void anal_fd(jump_anal_res_t tables, fndecl_t fd) {
         Hashtable::lookup(stmt_info, src_stmt);
     switch (dest) {
       case &NotLoop_j:
-        Warn::err2(src_stmt->loc, "jump has no target");
+        Warn::error2(sess->diag, src_stmt->loc, "jump has no target");
         break;
       case &CaseEnd_j:
-        Warn::err2(src_stmt->loc, "break causes outer switch to implicitly fallthru");
+        Warn::error2(sess->diag, src_stmt->loc, "break causes outer switch to implicitly fallthru");
         break;
       case &FnEnd_j:
         Hashtable::insert(succ_table, src_stmt, NULL);
@@ -320,7 +325,7 @@ static void anal_fd(jump_anal_res_t tables, fndecl_t fd) {
           dest_stmt = Hashtable::lookup(fenv->labels, lab);
         catch {
           case &Core::Not_found:
-            Warn::err2(src_stmt->loc, "label ", *lab, " undefined");
+            Warn::error2(sess->diag, src_stmt->loc, "label ", *lab, " undefined");
             goto L;
         }
         let &SaveEnv{.enclosers = dest_enclose, ...} = Hashtable::lookup(stmt_info, dest_stmt);
@@ -331,7 +336,7 @@ static void anal_fd(jump_anal_res_t tables, fndecl_t fd) {
             if (src_enclose->hd == dest_scope)
               break;
           if (src_enclose == NULL) {
-            Warn::err2(src_stmt->loc, "goto enters local scope or exception handler");
+            Warn::error2(sess->diag, src_stmt->loc, "goto enters local scope or exception handler");
             break;
           }
         }
@@ -363,7 +368,8 @@ L:
   Hashtable::insert(tables->pat_pop_tables, fd, pat_pop_table);
 }
 
-static void jump_analysis_iter(jump_anal_res_t tables, list_t<decl_t, `H> tds) {
+static void jump_analysis_iter(Session::session_t sess, jump_anal_res_t tables,
+                               list_t<decl_t, `H> tds) {
   // everything is intraprocedural, so we just find the functions,
   // skipping anything extern "C" -- hope that's right
   for (; tds != NULL; tds = tds->tl)
@@ -387,20 +393,20 @@ static void jump_analysis_iter(jump_anal_res_t tables, list_t<decl_t, `H> tds) {
       case &Namespace_d(_, tds2):
         fallthru(tds2);
       case &Using_d(_, tds2):
-        jump_analysis_iter(tables, tds2);
+        jump_analysis_iter(sess, tables, tds2);
         break;
 
       case &Fn_d(fd):
-        anal_fd(tables, fd);
+        anal_fd(sess, tables, fd);
         break;
     }
 }
 
-jump_anal_res_t jump_analysis(list_t<decl_t, `H> tds) {
+jump_anal_res_t jump_analysis(Session::session_t sess, list_t<decl_t, `H> tds) {
   let tables = new Jump_Anal_Result{.pop_tables     = make_ptr_table(),
                                     .succ_tables    = make_ptr_table(),
                                     .pat_pop_tables = make_ptr_table()};
 
-  jump_analysis_iter(tables, tds);
+  jump_analysis_iter(sess, tables, tds);
   return tables;
 }

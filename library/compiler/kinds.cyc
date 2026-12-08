@@ -17,6 +17,7 @@
    write to the Free Software Foundation, Inc., 59 Temple Place -
    Suite 330, Boston, MA 02111-1307, USA. */
 #include "kinds.h"
+#include "session.h"
 
 #include "warn.h"
 
@@ -32,6 +33,7 @@ struct Kind rk          = Kind (RgnKind   , NoHint        );
 #endif
 struct Kind ak    = Kind(AnyKind, NoHint);
 struct Kind bk    = Kind(BoxKind, NoHint);
+struct Kind wk    = Kind(WordKind, NoHint);
 struct Kind mk    = Kind(MemKind, NoHint);
 struct Kind ik    = Kind(IntKind, NoHint);
 struct Kind ek    = Kind(EffKind, NoHint);
@@ -67,6 +69,9 @@ struct Opt<kind_t> ako = {
 };
 struct Opt<kind_t> bko = {
   &bk
+};
+struct Opt<kind_t> wko = {
+  &wk
 };
 struct Opt<kind_t> mko = {
   &mk
@@ -139,6 +144,8 @@ opt_t<kind_t> kind_to_opt(kind_t kh) {
         return &mko;
       case BoxKind:
         return &bko;
+      case WordKind:
+        return &wko;
 #if 0
         case RgnKind:    return &rko;
 #endif
@@ -195,7 +202,7 @@ kindbound_t kind_to_bound(kind_t k) { return new Eq_kb(k); }
 opt_t<kindbound_t> kind_to_bound_opt(kind_t k) { return new Opt(kind_to_bound(k)); }
 
 // Convert an identifier to a kind
-kind_t id_to_kind(string_t<`H> s, seg_t loc) {
+kind_t id_to_kind(Session::session_t sess, string_t<`H> s, seg_t loc) {
   if (strlen(s) == 1 || strlen(s) == 2) {
     switch (s[0]) {
       case 'A':
@@ -204,8 +211,11 @@ kind_t id_to_kind(string_t<`H> s, seg_t loc) {
         return &mk;
       case 'B':
         return &bk;
+      case 'P':
+        return &wk;
       case 'R':
-        Warn::warn(loc, "Region kind ::R is deprecated; use effect kind ::E instead");
+        Warn::warning(sess->diag, Warn::WDeprecated, loc,
+                   "Region kind ::R is deprecated; use effect kind ::E instead");
         return &ek;
       case 'E':
         return &ek;
@@ -215,7 +225,7 @@ kind_t id_to_kind(string_t<`H> s, seg_t loc) {
         return &aqk;
       default:
         if (strlen(s) == 2) {
-          Warn::warn2(loc, "Usage of deprecated kind: ", s);
+          Warn::warning2(sess->diag, Warn::WDeprecated, loc, "Usage of deprecated kind: ", s);
           if (s[1] == 'B') {
             switch (s[0]) {
               case 'U':
@@ -253,14 +263,15 @@ kind_t id_to_kind(string_t<`H> s, seg_t loc) {
             }
           }
           if (s[1] == 'R') {
-            Warn::warn(loc, "Region kind ::R is deprecated; use effect kind ::E instead");
+            Warn::warning(sess->diag, Warn::WDeprecated, loc,
+                       "Region kind ::R is deprecated; use effect kind ::E instead");
             return &ek;
           }
         }
         break;
     }
   }
-  Warn::err2(loc, "bad kind: ", s, " strlen=", strlen(s));
+  Warn::error2(sess->diag, loc, "bad kind: ", s, " strlen=", (int)strlen(s));
   return &bk;
 }
 
@@ -275,6 +286,8 @@ string_t kind2string(kind_t kh) {
         return "M";
       case BoxKind:
         return "B";
+      case WordKind:
+        return "P";
 #if 0
         case RgnKind:   return "R";
 #endif
@@ -372,6 +385,8 @@ kindbound_t copy_kindbound(kindbound_t kb) {
 //          MemType
 //             V
 //          BoxType
+//             V
+//          WordType
 // Only used during unification -- we can constrain an Evar or VarType
 // as long as we move down in the lattice.
 bool kind_leq(kind_t ka1, kind_t ka2) {
@@ -381,6 +396,9 @@ bool kind_leq(kind_t ka1, kind_t ka2) {
   // check the kind part
   if (k1 != k2)
     switch ($(k1, k2)) {
+      case $(WordKind, BoxKind):
+      case $(WordKind, MemKind):
+      case $(WordKind, AnyKind):
       case $(BoxKind, MemKind):
       case $(BoxKind, AnyKind):
       case $(MemKind, AnyKind):
@@ -487,7 +505,7 @@ bool constrain_kinds(kindbound_t c1, kindbound_t c2) {
   }
 }
 
-type_opt_t consistent_aliashint(seg_t loc, kindbound_t kb, type_opt_t aq) {
+type_opt_t consistent_aliashint(Session::session_t sess, seg_t loc, kindbound_t kb, type_opt_t aq) {
   switch (kb) {
     case &Eq_kb(&Kind(_, ah)):
       switch (ah) {
@@ -496,20 +514,20 @@ type_opt_t consistent_aliashint(seg_t loc, kindbound_t kb, type_opt_t aq) {
         case RestrictedHint:
           if (aq == NULL || aq == rtd_qual_type)
             return rtd_qual_type;
-          Warn::err2(loc, "Inconsistent qualifier bounds");
+          Warn::error2(sess->diag, loc, "Inconsistent qualifier bounds");
           break;
         case UniqueHint:
           if (aq == NULL || aq == un_qual_type)
             return un_qual_type;
-          Warn::err2(loc, "Inconsistent qualifier bounds");
+          Warn::error2(sess->diag, loc, "Inconsistent qualifier bounds");
           break;
         case RefcntHint:
           if (aq == NULL || aq == rc_qual_type)
             return rc_qual_type;
-          Warn::err2(loc, "Inconsistent qualifier bounds");
+          Warn::error2(sess->diag, loc, "Inconsistent qualifier bounds");
           break;
         default:
-          Warn::err2(loc, "Inconsistent qualifier bounds");
+          Warn::error2(sess->diag, loc, "Inconsistent qualifier bounds");
       }
       break;
     default:

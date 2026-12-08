@@ -37,6 +37,7 @@
 
 #include <string.h>
 #include "absynpp.h"
+#include "session.h"
 #include "attributes.h"
 #include "cyclone/library/std/dict.h"
 #include "cyclone/library/std/set.h"
@@ -76,7 +77,9 @@ static `a toc_impos(... inject Warn::warg_t ap) __attribute__((noreturn)) {
   Warn::vimpos2(args);
 }
 
-static int get_npop(toc_context_t ctxt, stmt_t s) { return (int)Hashtable::lookup(*ctxt->fn_pop_table, s); }
+static int get_npop(toc_context_t ctxt, stmt_t s) {
+  return Hashtable::lookup(*ctxt->fn_pop_table, s);
+}
 
 // for gensymming, etc.
 static int qvar_tag_cmp($(qvar_t, qvar_t) @x, $(qvar_t, qvar_t) @y) {
@@ -123,14 +126,29 @@ static `res use_toc_state(toc_context_t ctxt, `a arg,
 
 static type_t aggrdecl_type_body<`r2,`d,`r>(region_t<`d> d,
                                             $(struct TocState<`d> @`d,
-                                              $(qvar_t q, type_t(@`H)(qvar_t)) @`r2) @`r env) {
-  let $(s, &$(q, type_maker))     = *env;
+                                              $(toc_context_t, aggr_kind_t, qvar_t) @`r2) @`r env) {
+  let $(s, &$(ctxt, kind, q))     = *env;
   $(aggrdecl_t, type_t) @`d *`d v = Dict::lookup_opt(*s->aggrs_so_far, q);
-  return v == NULL ? type_maker(q) : (**v)[1];
+  if (v != NULL)
+    return (**v)[1];
+  // Declare a struct that no declaration has named yet, like the one in
+  // `typedef struct S *s_t;`. C would otherwise first see the struct in a
+  // prototype, which declares it for that prototype only.
+  let t  = kind == UnionA ? unionq_type(q) : strctq(q);
+  let ad = new Aggrdecl{.kind              = kind,
+                        .sc                = Public,
+                        .name              = q,
+                        .tvs               = NULL,
+                        .impl              = NULL,
+                        .attributes        = NULL,
+                        .expected_mem_kind = false};
+  *s->aggrs_so_far   = Dict::insert(*s->aggrs_so_far, q, rnew(d) $(ad, t));
+  ctxt->result_decls = new List(new_decl(new Aggr_d(ad), DL), ctxt->result_decls);
+  return t;
 }
 
-static type_t aggrdecl_type(toc_context_t ctxt, qvar_t q, type_t(@`H type_maker)(qvar_t)) {
-  _ env = $(q, type_maker);
+static type_t aggrdecl_type(toc_context_t ctxt, aggr_kind_t kind, qvar_t q) {
+  _ env = $(ctxt, kind, q);
   return use_toc_state(ctxt, &env, (aggrdecl_type_body @<`aggrdecl_type>)<>);
 }
 
@@ -297,8 +315,8 @@ exp_t get_exn_thrown_expression(toc_context_t ctxt) {
   binding_t bnd       = new Unresolved_b(qv);
   exp_t fnname        = new Exp(NULL, new Var_e(bnd), 0, &EmptyAnnot_val);
   raw_exp_t fncall_re = new FnCall_e(fnname, NULL, NULL, false);
-  fnname->topt = cstar_type(function_type(NULL, NULL, mt_tq, void_star_type(ctxt), NULL, false, NULL,
-                                          NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+  fnname->topt = cstar_type(function_type(ctxt->sess, NULL, NULL, mt_tq, void_star_type(ctxt), NULL,
+                                          false, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
                             mt_tq);
   ctxt->get_exn_thrown_exp_cache       = new Exp(NULL, fncall_re, 0, &EmptyAnnot_val);
   ctxt->get_exn_thrown_exp_cache->topt = void_star_type(ctxt);
@@ -355,17 +373,17 @@ static bool isCharStar(exp_t e) {
   }
 }
 
-#define sizeoftype_exp(e, i) (set_type(sizeoftype_exp(e, i), uint_type))
+#define sizeoftype_exp(e, i) (set_type(sizeoftype_exp(e, i), size_type))
 
 ///////////////////////////// Various Utilities /////////////////////////////
 
 // more lenient than the function in Tcutil
-static bool is_zero(exp_t e) {
+static bool is_zero(Session::session_t sess, exp_t e) {
   switch (e->r) {
     case &Const_e({.Null_c = _}):
       return true;
     case &Cast_e(_, e1, _, _):
-      return is_zero(e1);
+      return is_zero(sess, e1);
     case &Array_e(dles):
       fallthru(dles);
     case &AnonStruct_e(_, _, dles):
@@ -376,11 +394,11 @@ static bool is_zero(exp_t e) {
       fallthru(dles);
     case &UnresolvedMem_e(_, dles):
       for (; dles != NULL; dles = dles->tl)
-        if (!is_zero((*dles->hd)[1]))
+        if (!is_zero(sess, (*dles->hd)[1]))
           return false;
       return true;
     default:
-      return Tcutil::is_zero(e);
+      return Tcutil::is_zero(sess, e);
   }
 }
 
@@ -454,7 +472,7 @@ static type_t add_tuple_type_body(region_t<`d> d, $(struct TocState<`d> @`d,
     let &$(x, ts) = tts->hd;
     let tqs       = tqs0;
     for (; tqs != NULL && ts != NULL; tqs = tqs->tl, ts = ts->tl)
-      if (!Unify::unify((*tqs->hd)[1], ts->hd))
+      if (!Unify::unify(ctxt->sess, (*tqs->hd)[1], ts->hd))
         break;
     if (tqs == NULL && ts == NULL)
       return x;
@@ -483,6 +501,15 @@ static type_t add_tuple_type(toc_context_t ctxt, list_t<$(tqual_t, type_t) @`H,`
 
 // similar to add_tuple_type, but for anonymous aggregates (should try to share)
 static type_t trans_type(toc_context_t ctxt, type_t);
+static void trans_exptypes(toc_context_t ctxt, exp_t);
+
+// The width of a field in C, with the types in it translated.
+static exp_opt_t width_to_c(toc_context_t ctxt, exp_opt_t width) {
+  if (width != NULL)
+    trans_exptypes(ctxt, (exp_t)width);
+  return width;
+}
+
 static type_t add_anon_aggr_type_body(region_t<`d> d,
                                       $(struct TocState<`d> @`d,
                                         $(toc_context_t, aggr_kind_t, list_t<aggrfield_t,`H>) @`H) @`r env) {
@@ -529,13 +556,14 @@ static type_t add_struct_type_body<`r2,`d,`r>(
       for (let ts = type_args; ts != NULL; ts = ts->tl, ts2 = ts2->tl) {
         let t  = ts->hd;
         let t2 = ts2->hd;
-        switch (type_kind(t)) {
+        switch (type_kind(ctxt->sess, t)) {
           case &Kind{.kind = EffKind, _}:
             continue;  // Effects/regions won't appear in C types
             //        case &Kind{.kind = RgnKind, _}:
           default:
             // Check if they're the same before translating them to C
-            if (Unify::unify(t, t2) || Unify::unify(trans_type(ctxt, t), trans_type(ctxt, t2)))
+            if (Unify::unify(ctxt->sess, t, t2) ||
+                Unify::unify(ctxt->sess, trans_type(ctxt, t), trans_type(ctxt, t2)))
               continue;
             okay = false;
             break;
@@ -564,15 +592,16 @@ static type_t add_struct_type_body<`r2,`d,`r>(
     // to be aligned.
     // DJG: FIX I think this is broken for an array with element-type
     //     of abstract mem kind
-    if (fields->tl == NULL && Kinds::kind_leq(&Kinds::ak, type_kind(t)) && !is_array_type(t))
+    if (fields->tl == NULL && Kinds::kind_leq(&Kinds::ak, type_kind(ctxt->sess, t)) &&
+        !is_array_type(t))
       atts = new List(new Aligned_att(NULL), atts);
-    t = trans_type(ctxt, rsubstitute(r, inst, t));
+    t = trans_type(ctxt, rsubstitute(ctxt->sess, r, inst, t));
     // still could be abstract and end up void -- if so, make it
     // a zero-sized array of void*'s and force it to be aligned.
-    if (Unify::unify(t, void_type))
+    if (Unify::unify(ctxt->sess, t, void_type))
       t = new ArrayType(
           ArrayInfo(void_star_type(ctxt), mt_tq, set_type(uint_exp(0, DL), uint_type), false_type, DL));
-    fs = new List(new Aggrfield{f->name, mt_tq, t, f->width, atts, NULL}, fs);
+    fs = new List(new Aggrfield{f->name, mt_tq, t, width_to_c(ctxt, f->width), atts, NULL}, fs);
   }
   fs           = List::imp_rev(fs);
   let sd       = make_c_struct_defn(xname, fs);
@@ -625,7 +654,6 @@ static type_t trans_type(toc_context_t ctxt, type_t);
 static void trans_enumdecl(toc_context_t ctxt, enumdecl_t);
 static void trans_aggrdecl(toc_context_t ctxt, aggrdecl_t);
 static void trans_datatypedecl(toc_context_t ctxt, datatypedecl_t);
-static void trans_exptypes(toc_context_t ctxt, exp_t);
 static void trans_stmttypes(toc_context_t ctxt, stmt_t);
 
 // wrappers for backward compatibility (using global_ctxt)
@@ -665,10 +693,11 @@ static type_t trans_type_array(toc_context_t ctxt, type_t t) {
 }
 static type_t typ_to_c_array(toc_context_t ctxt, type_t t) { return trans_type_array(ctxt, t); }
 
-static aggrfield_t aggrfield_to_c(aggrfield_t f, type_t new_type) {
+static aggrfield_t aggrfield_to_c(toc_context_t ctxt, aggrfield_t f, type_t new_type) {
   // JGM: I'm making the qualifiers non-const here to allow initialization
   let ans              = new *f;
   ans->type            = new_type;
+  ans->width           = width_to_c(ctxt, f->width);
   ans->requires_clause = NULL;
   ans->tq              = mt_tq;
   return ans;
@@ -678,16 +707,16 @@ static void enumfields_to_c(list_t<enumfield_t> fs) {
   return;  // FIX: assumes all constant expressions are fine as C expressions
 }
 
-static bool is_boxed_tvar(type_t t) {
+static bool is_boxed_tvar(Session::session_t sess, type_t t) {
   switch (compress(t)) {
     case &VarType(tv):
-      return Kinds::kind_leq(type_kind(t), &Kinds::bk);
+      return Kinds::kind_leq(type_kind(sess, t), &Kinds::bk);
     default:
       return false;
   }
 }
-static bool is_abstract_type(type_t t) {
-  switch (type_kind(t)) {
+static bool is_abstract_type(Session::session_t sess, type_t t) {
+  switch (type_kind(sess, t)) {
     case &Kind{.kind = AnyKind, ...}:
       return true;
     default:
@@ -702,8 +731,12 @@ static bool is_void_star(type_t t) {
       return false;
   }
 }
-static bool is_void_star_or_boxed_tvar(type_t t) { return is_void_star(t) || is_boxed_tvar(t); }
-static bool is_pointer_or_boxed_tvar(type_t t) { return is_pointer_type(t) || is_boxed_tvar(t); }
+static bool is_void_star_or_boxed_tvar(Session::session_t sess, type_t t) {
+  return is_void_star(t) || is_boxed_tvar(sess, t);
+}
+static bool is_pointer_or_boxed_tvar(Session::session_t sess, type_t t) {
+  return is_pointer_type(t) || is_boxed_tvar(sess, t);
+}
 
 type_t typ_to_c(toc_context_t ctxt, type_t t) {
   return trans_type(ctxt, t);
@@ -742,7 +775,7 @@ static type_t trans_type(toc_context_t ctxt, type_t t) {
       // t2? maps to struct fat_ptr.
       // t2* and t2@ map to t2*.  Regions and zero-term are irrelevant.
       t2 = trans_type(ctxt, t2);
-      if (get_bounds_exp_constrain(bounds_one(), bnds, true) == NULL)
+      if (get_bounds_exp_constrain(ctxt->sess, bounds_one(), bnds, true) == NULL)
         return fat_ptr_type(ctxt);
       return star_type(t2, heap_rgn_type, al_qual_type, tq, false_type, false_type);
     case &AppType(&IntCon(_, _), _):
@@ -770,7 +803,7 @@ static type_t trans_type(toc_context_t ctxt, type_t t) {
       // but we have full aggrfields to deal with
       let fs2 = NULL;
       for (; fs != NULL; fs = fs->tl)
-        fs2 = new List(aggrfield_to_c(fs->hd, trans_type(ctxt, fs->hd->type)), fs2);
+        fs2 = new List(aggrfield_to_c(ctxt, fs->hd, trans_type(ctxt, fs->hd->type)), fs2);
       return add_anon_aggr_type(ctxt, k, imp_rev(fs2));
     case &AppType(c as & AggrCon(info), ts):
       // If we are in C code, the implementation may not be set here.
@@ -781,33 +814,26 @@ static type_t trans_type(toc_context_t ctxt, type_t t) {
           break;
       }
       let ad = get_known_aggrdecl(info);
-      // check that it turned out to be a mem!
-      if (ad->expected_mem_kind && ad->impl == NULL)
-        Warn::warn2(0, ad, " was never defined.");
       // Have to watch out for flaky gcc ...
       if (ad->kind == UnionA)
-        return aggrdecl_type(ctxt, ad->name, unionq_type);
+        return aggrdecl_type(ctxt, UnionA, ad->name);
       let fs = (ad->impl == NULL) ? NULL : ad->impl->fields;
       if (fs == NULL)
-        return aggrdecl_type(ctxt, ad->name, strctq);
+        return aggrdecl_type(ctxt, StructA, ad->name);
       for (; fs->tl != NULL; fs = fs->tl)
         ;
       let last_type = fs->hd->type;
-      if (Kinds::kind_leq(&Kinds::ak, type_kind(last_type))) {
-        if (ad->expected_mem_kind)
-          Warn::warn2(0, ad, " ended up being abstract.");
+      if (Kinds::kind_leq(&Kinds::ak, type_kind(ctxt->sess, last_type))) {
         // To avoid looping, make sure the instantiation of the last type
         // is not still abstract.  If it is, we can just return the struct type.
         region r;
         let inst = rzip(r, r, ad->tvs, ts);
-        let t    = rsubstitute(r, inst, last_type);
-        if (is_abstract_type(t))
-          return aggrdecl_type(ctxt, ad->name, strctq);
-        let res = add_struct_type(ctxt, ad->name, ad->tvs, ts, ad->impl->fields);
-        if (is_void_star(res)) Warn::warn(DL, "add_struct_type returned void* for %s", *(*ad->name)[1]);
-        return res;
+        let t    = rsubstitute(ctxt->sess, r, inst, last_type);
+        if (is_abstract_type(ctxt->sess, t))
+          return aggrdecl_type(ctxt, StructA, ad->name);
+        return add_struct_type(ctxt, ad->name, ad->tvs, ts, ad->impl->fields);
       }
-      return aggrdecl_type(ctxt, ad->name, strctq);
+      return aggrdecl_type(ctxt, StructA, ad->name);
     case &AppType(&EnumCon(tdn, _), _):
       return t;
     case &AppType(&AnonEnumCon(fs), _):
@@ -820,14 +846,10 @@ static type_t trans_type(toc_context_t ctxt, type_t t) {
         return (ts == NULL) ? t : new TypedefType(tdn, NULL, td, NULL);
       {
         type_t res = trans_type(ctxt, topt);
-        if (strcmp(*(*tdn)[1], "iter_t") == 0) {
-           if (is_void_star(res)) Warn::warn(DL, "iter_t translated to void*");
-           else Warn::warn(DL, "iter_t translated to non-void*");
-        }
         return new TypedefType(tdn, NULL, td, res);
       }
     case &AppType(&TagCon, _):
-      return uint_type;  // must be unsigned!
+      return size_type;  // must be unsigned!
     case &AppType(&RgnHandleCon, _):
       return rgn_type(ctxt);
     case &AppType(&AqualHandleCon, _):
@@ -854,7 +876,7 @@ static type_t trans_type(toc_context_t ctxt, type_t t) {
       return (e->topt == NULL) ? t : trans_type(ctxt, (type_t)e->topt);
     case &TypeDeclType(&{.r = &Aggr_td(ad), ...}, _):
       trans_aggrdecl(ctxt, ad);
-      return aggrdecl_type(ctxt, ad->name, ((ad->kind == UnionA) ? unionq_type : strctq));
+      return aggrdecl_type(ctxt, ad->kind, ad->name);
     case &TypeDeclType(&{.r = &Enum_td(ed), ...}, _):
       trans_enumdecl(ctxt, ed);
       return t;
@@ -938,7 +960,7 @@ static bool atomic_type(type_t t) {
 }
 
 // returns true when field f of the struct/union t has type void*.
-static bool is_poly_field(type_t t, field_name_t f) {
+static bool is_poly_field(Session::session_t sess, type_t t, field_name_t f) {
 loop:
   switch (compress(t)) {
     case &SubsetType(vd, ...):
@@ -953,7 +975,7 @@ loop:
       let field = lookup_field(fs, f);
       if (field == NULL)
         toc_impos("is_poly_field: bad field ", *f);
-      return is_void_star_or_boxed_tvar(field->type);
+      return is_void_star_or_boxed_tvar(sess, field->type);
     default:
       toc_impos("is_poly_field: bad type ", t);
   }
@@ -962,14 +984,15 @@ loop:
 // returns true when e is projection of a field in a struct that has a
 // variable type before instantiation.  For instance, the field hd has
 // type `a before instantiation in struct List.
-static bool is_poly_project(exp_t e) {
+static bool is_poly_project(Session::session_t sess, exp_t e) {
   switch (e->r) {
     case &AggrMember_e(e1, f, _, _):
-      return is_poly_field((type_t)e1->topt, f) && !is_void_star_or_boxed_tvar((type_t)e->topt);
+      return is_poly_field(sess, (type_t)e1->topt, f) &&
+             !is_void_star_or_boxed_tvar(sess, (type_t)e->topt);
     case &AggrArrow_e(e1, f, _, _):
       switch (compress((type_t)e1->topt)) {
         case &PointerType(PtrInfo{t, _, _}):
-          return is_poly_field(t, f) && !is_void_star_or_boxed_tvar((type_t)e->topt);
+          return is_poly_field(sess, t, f) && !is_void_star_or_boxed_tvar(sess, (type_t)e->topt);
         default:
           toc_impos("is_poly_project: bad type ", (type_t)e1->topt);
       }
@@ -1171,7 +1194,7 @@ static enum PTR_ANS ptr_use_to_c(env_t nv, exp_t ptr, absyn_annot_t annot, exp_o
     case &PointerType(PtrInfo{ta, tq, PtrAtts(_, _, b, zt, ...)}):
       switch (annot) {
         case &InsertChecks::NoCheck:
-          if (!get_bounds_exp_constrain(bounds_one(), b, true)) {
+          if (!get_bounds_exp_constrain(nv->ctxt->sess, bounds_one(), b, true)) {
             // must make sure to update the type on any modified expression
             // so that toseq knows how to deal with it.
             let newt  = cstar_type(typ_to_c(nv->ctxt, ta), tq);
@@ -1181,7 +1204,7 @@ static enum PTR_ANS ptr_use_to_c(env_t nv, exp_t ptr, absyn_annot_t annot, exp_o
           ans = LEAVE_SUBSCRIPT;
           break;
         case &InsertChecks::NullOnly:
-          if (!get_bounds_exp_constrain(bounds_one(), b, true)) {
+          if (!get_bounds_exp_constrain(nv->ctxt->sess, bounds_one(), b, true)) {
             // rewrite e to be e.curr
             let newt  = cstar_type(typ_to_c(nv->ctxt, ta), tq);
             ptr->r    = cast_it_r(newt, get_curr(deep_copy(ptr)));
@@ -1220,8 +1243,8 @@ static enum PTR_ANS ptr_use_to_c(env_t nv, exp_t ptr, absyn_annot_t annot, exp_o
 
           // requiring the bound to be 1 is a hack, but avoids strange
           // performance degradation (surprising searches for 0)
-          let $(i, valid) = Evexp::eval_const_uint_exp(bd);
-          if (!valid || i != 1 || !is_zeroterm_pointer_type((type_t)ptr->topt)) {
+          let $(i, valid) = Evexp::eval_const_uint_exp(nv->ctxt->sess, bd);
+          if (!valid || i != 1 || !is_zeroterm_pointer_type(nv->ctxt->sess, (type_t)ptr->topt)) {
             // ((ta1*)_fn_e(e1, esz, sizeof(ta1), ind)
             // JGM: must do something different when ta1 is an array type.
             let newp = deep_copy(ptr);
@@ -1234,7 +1257,7 @@ static enum PTR_ANS ptr_use_to_c(env_t nv, exp_t ptr, absyn_annot_t annot, exp_o
                         fncall_exp_dl(fn_e, newp, bd,
                                       set_type(times_exp((exp_t)ainfo.num_elts,
                                                          sizeoftype_exp(ainfo.elt_type, DL), 0),
-                                               uint_type),
+                                               size_type),
                                       ind),
                         cstar_type(char_type, tq)));
                 ans = DROP_SUBSCRIPT;
@@ -1250,7 +1273,7 @@ static enum PTR_ANS ptr_use_to_c(env_t nv, exp_t ptr, absyn_annot_t annot, exp_o
             }
           } else {
             // special case: null-check suffices when ind is zero
-            if (is_zero(bd)) {
+            if (is_zero(nv->ctxt->sess, bd)) {
               if (fn_e == _check_known_subscript_null_e)
                 // _check_null(e))
                 ptr->r = fncall_exp_dl(_check_null_e, deep_copy(ptr))->r;
@@ -1299,7 +1322,7 @@ static exp_opt_t array_length_exp(exp_t e) {
       fallthru(bd, zt);
     case &ComprehensionNoinit_e(bd, _, zt):
       bd = deep_copy(bd);
-      return zt ? set_type(add_exp(bd, set_type(uint_exp(1, DL), uint_type), DL), uint_type) : bd;
+      return zt ? set_type(add_exp(bd, set_type(uint_exp(1, DL), uint_type), DL), size_type) : bd;
     default:
       return NULL;
   }
@@ -1308,7 +1331,7 @@ static exp_opt_t array_length_exp(exp_t e) {
 // while tempting to say "keep track of this when you translate the expression"
 // in all we are seeing if it is simpler not to keep track of when we are
 // "directly under a new" (see New_e case of exp_to_c)
-static exp_opt_t get_varsizeexp(exp_t e) {
+static exp_opt_t get_varsizeexp(Session::session_t sess, exp_t e) {
   // * we just need to detect struct-hacks, where we have a zero-length array
   //   because the initializer has unknown length
   // * few cases because we have already translated e to C and we are
@@ -1345,13 +1368,13 @@ static exp_opt_t get_varsizeexp(exp_t e) {
     let &$(ds, e2) = dles->hd;
     let f          = designatorlist_to_fieldname(ds);
     if (!strptrcmp(f, last_type_field->name)) {
-      let nested_ans = get_varsizeexp(e2);
+      let nested_ans = get_varsizeexp(sess, e2);
       if (nested_ans != NULL)
         return nested_ans;
       switch (compress(last_type_field->type)) {
         case &ArrayType(ArrayInfo{.elt_type = elt_type, .num_elts = type_bd, ...}):
           // key invariant: zero-length array means struct hack
-          if (type_bd == NULL || !is_zero(type_bd))
+          if (type_bd == NULL || !is_zero(sess, type_bd))
             return NULL;
           // DJG: not sure these pad bytes are necessary, but the old
           //      version had them
@@ -1360,9 +1383,9 @@ static exp_opt_t get_varsizeexp(exp_t e) {
           return set_type(
               add_exp(set_type(fncall_exp_dl(_check_times_e, (exp_t)array_length_exp(e2),
                                              sizeoftype_exp(elt_type, DL)),
-                               uint_type),
-                      set_type(signed_int_exp(PAD_BYTES, DL), sint_type), DL),
-              uint_type);
+                               size_type),
+                      set_type(signed_int_exp((int)PAD_BYTES, DL), sint_type), DL),
+              size_type);
         default:
           return NULL;
       }
@@ -1585,7 +1608,7 @@ static void zero_ptr_assign_to_c(env_t nv, exp_t e, exp_t e1, primop_opt_t popt,
     let oneexp = set_type(uint_exp(1, DL), uint_type);
     exp_t xsize;
     xsize =
-        prim2_exp(Eq, set_type(fncall_exp(_get_fat_size_e, xsizeargs, DL), uint_type), oneexp, DL);
+        prim2_exp(Eq, set_type(fncall_exp(_get_fat_size_e, xsizeargs, DL), size_type), oneexp, DL);
     // start assembling the statement
     let comp_exp    = and_exp(xsize, and_exp(comp1_exp, comp2_exp, DL), DL);
     let thr_stmt    = exp_stmt(set_type(fncall_exp_dl(_throw_arraybounds_e), void_star_type(nv->ctxt)), DL);
@@ -1725,13 +1748,13 @@ static raw_exp_t tagged_union_assignop(toc_context_t ctxt, exp_t e1, type_t e1_c
 }
 
 // Convert `e` from one C type to another where one of them is erased (a type
-// variable is `void *` in C). An `int` goes through `long`, so it has the width
+// variable is `void *` in C). An `int` goes through `intptr_t`, so it has the width
 // of a pointer and keeps its value both ways.
 static exp_t erasure_cast(type_t to, type_t from, exp_t e) {
   if (Tcutil::typecmp(to, from) == 0)
     return e;
   if (Tcutil::is_integral_type(to) != Tcutil::is_integral_type(from))
-    e = set_type(cast_exp(slong_type, e, false, No_coercion, DL), slong_type);
+    e = set_type(cast_exp(sintptr_type, e, false, No_coercion, DL), sintptr_type);
   return set_type(cast_exp(to, e, false, No_coercion, DL), to);
 }
 
@@ -1898,17 +1921,17 @@ static type_t universal_type(toc_context_t ctxt, type_t t) {
     case &PointerType(_):
       return void_star_type(ctxt);
     case &AppType(&IntCon(_, sz), _):
-      return Tcutil::is_word_size(sz) ? void_star_type(ctxt) : t;
+      return Tcutil::is_box_size(sz) ? void_star_type(ctxt) : t;
     default:
       return t;
   }
 }
 
 // `void (*)(void)`, the type the members of a descriptor are stored as.
-static type_t code_ptr_type() {
+static type_t code_ptr_type(Session::session_t sess) {
   list_t<$(var_opt_t, tqual_t, type_t) @> args = new List(new $(NULL, empty_tqual(0), void_type), NULL);
-  return cstar_type(function_type(NULL, NULL, empty_tqual(0), void_type, args, false, NULL, NULL, NULL,
-                                  NULL, NULL, NULL, NULL, NULL),
+  return cstar_type(function_type(sess, NULL, NULL, empty_tqual(0), void_type, args, false, NULL,
+                                  NULL, NULL, NULL, NULL, NULL, NULL, NULL),
                     empty_tqual(0));
 }
 
@@ -1921,8 +1944,8 @@ static type_t entry_type(toc_context_t ctxt, type_t fn_c) {
   for (; params != NULL; params = params->tl)
     args = new List(new $((*params->hd)[0], empty_tqual(0), universal_type(ctxt, (*params->hd)[2])), args);
   let u_ret = is_void_type(ret) ? ret : universal_type(ctxt, ret);
-  return function_type(NULL, NULL, empty_tqual(0), u_ret, imp_rev(args), false, NULL, NULL, NULL, NULL,
-                       NULL, NULL, NULL, NULL);
+  return function_type(ctxt->sess, NULL, NULL, empty_tqual(0), u_ret, imp_rev(args), false, NULL,
+                       NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 }
 
 static qvar_t suffixed(qvar_t q, string_t suffix) {
@@ -1960,7 +1983,7 @@ static void declare_fn_value(toc_context_t ctxt, qvar_t name, scope_t sc, type_t
     if (is_c_fn_ptr(p_type))
       // A C function taking a function pointer gets the function itself.
       arg = cast_it(p_type, set_type(aggrarrow_exp(cast_it(fn_value_type(ctxt), arg), code_sp, 0),
-                                     code_ptr_type()));
+                                     code_ptr_type(ctxt->sess)));
     else
       arg = erasure_cast(p_type, u_type, arg);
     args = new List(arg, args);
@@ -1985,9 +2008,10 @@ static void declare_fn_value(toc_context_t ctxt, qvar_t name, scope_t sc, type_t
   // The descriptor.
   let entry_ptr = set_type(var_exp(entry_name, 0), cstar_type(entry_c, empty_tqual(0)));
   let code_ptr  = set_type(var_exp(name, 0), cstar_type(fn_c, empty_tqual(0)));
-  let init      = unresolvedmem_exp(NULL, list(new $(NULL, cast_it(code_ptr_type(), entry_ptr)),
-                                               new $(NULL, cast_it(code_ptr_type(), code_ptr))),
-                                    0);
+  let init = unresolvedmem_exp(NULL,
+                               list(new $(NULL, cast_it(code_ptr_type(ctxt->sess), entry_ptr)),
+                                    new $(NULL, cast_it(code_ptr_type(ctxt->sess), code_ptr))),
+                               0);
   let desc        = new_vardecl(0, suffixed(name, "__fn"), strct(_CycFn_sp), init, NULL);
   desc->sc        = pub_sc;
   desc->tq        = const_tqual(0);
@@ -2045,7 +2069,7 @@ static exp_t call_fn_value(toc_context_t ctxt, exp_t f, list_t<exp_t> args, type
     u_params = u_params->tl;
   }
   let entry = cast_it(cstar_type(entry_c, empty_tqual(0)),
-                      set_type(aggrarrow_exp(self, call_sp, 0), code_ptr_type()));
+                      set_type(aggrarrow_exp(self, call_sp, 0), code_ptr_type(ctxt->sess)));
   let call  = set_type(fncall_exp(entry, new List(deep_copy(self), imp_rev(u_args)), 0), u_ret);
   exp_t res = is_void_type(result_type) ? call : erasure_cast(result_type, u_ret, call);
   if (tmp == NULL)
@@ -2087,7 +2111,8 @@ static void args_to_c(env_t nv, list_t<exp_t> args, type_t fn_ptr_c) {
         direct_callee_to_c(nv->ctxt, arg, is_c);
       } else {
         exp_to_c(nv, arg);
-        let code = set_type(aggrarrow_exp(deep_copy(arg), code_sp, 0), code_ptr_type());
+        let code =
+            set_type(aggrarrow_exp(deep_copy(arg), code_sp, 0), code_ptr_type(nv->ctxt->sess));
         arg->r   = code->r;
         arg->topt = code->topt;
       }
@@ -2128,7 +2153,9 @@ void exp_to_c(env_t nv, exp_t e) {
       // note: we don't need the element type b/c the length is 0 (so we lie)
       let zero = set_type(signed_int_exp(0, DL), void_star_type(nv->ctxt));
 
-      if (get_bounds_exp_constrain(bounds_one(), get_pointer_bounds(old_typ), true) == NULL) {
+      // `NULL` has a pointer type, so there are bounds.
+      let null_bounds = (ptrbound_t)get_pointer_bounds(old_typ);
+      if (get_bounds_exp_constrain(nv->ctxt->sess, bounds_one(), null_bounds, true) == NULL) {
         if (is_toplevel(nv))
           e->r = make_toplevel_dyn_arr(nv->ctxt, old_typ, zero, zero)->r;
         else
@@ -2182,12 +2209,12 @@ void exp_to_c(env_t nv, exp_t e) {
           exp_t arg = es->hd;
           switch (compress(old_types->hd)) {
             case &PointerType(PtrInfo(elt_type, _, PtrAtts(_, nbl, bound, zt, ...))):
-              let eopt = get_bounds_exp_constrain(bounds_one(), bound, true);
+              let eopt = get_bounds_exp_constrain(nv->ctxt->sess, bounds_one(), bound, true);
               if (eopt == NULL)
                 // retrieve (last_plus_one - curr) via runtime call
                 e->r =
                     fncall_exp_r(_get_fat_size_e, es->hd, sizeoftype_exp(typ_to_c(nv->ctxt, elt_type), DL));
-              else if (force_type2bool(false, zt)) {
+              else if (force_type2bool(nv->ctxt->sess, false, zt)) {
                 // when zero-terminated, we have to call "strlen"
                 if (isCharStar(es->hd))
                   e->r = fncall_exp_r(_get_zero_arr_size_char_e, es->hd, eopt);
@@ -2195,11 +2222,11 @@ void exp_to_c(env_t nv, exp_t e) {
                   e->r = fncall_exp_r(_get_zero_arr_size_other_e,
                                       sizeoftype_exp(typ_to_c(nv->ctxt, pointer_elt_type(old_types->hd)), DL),
                                       es->hd, eopt);
-              } else if (force_type2bool(false, nbl)) {
-                if (!Evexp::c_can_eval(eopt))
-                  Warn::err2(e->loc, "can't calculate numelts");
+              } else if (force_type2bool(nv->ctxt->sess, false, nbl)) {
+                if (!Evexp::c_can_eval(nv->ctxt->sess, eopt))
+                  Warn::error2(nv->ctxt->sess->diag, e->loc, "can't calculate numelts");
                 // careful! when this is a nullable pointer, the size might be 0
-                e->r = conditional_exp_r(arg, eopt, set_type(uint_exp(0, DL), uint_type));
+                e->r = conditional_exp_r(arg, eopt, set_type(uint_exp(0, DL), size_type));
               } else
                 e->r = eopt->r;  // compile-time evaluation
               break;
@@ -2215,13 +2242,13 @@ void exp_to_c(env_t nv, exp_t e) {
               // FIX: allow arithmetic on t ? types at top-level!
               if (is_toplevel(nv))
                 unimp("can't do pointer arithmetic at top-level");
-              let eopt = get_bounds_exp_constrain(bounds_one(), b, true);
+              let eopt = get_bounds_exp_constrain(nv->ctxt->sess, bounds_one(), b, true);
               exp_t e1 = es->hd;
               exp_t e2 = es->tl->hd;
               if (eopt == NULL)
                 e->r =
                     fncall_exp_r(_fat_ptr_plus_e, e1, sizeoftype_exp(typ_to_c(nv->ctxt, elt_type), DL), e2);
-              else if (force_type2bool(false, zt)) {
+              else if (force_type2bool(nv->ctxt->sess, false, zt)) {
                 if (isCharStar(e1))
                   e->r = fncall_exp_r(_zero_arr_plus_char_e, e1, eopt, e2);
                 else
@@ -2239,17 +2266,17 @@ void exp_to_c(env_t nv, exp_t e) {
           // if e2 is not a fat array, do just like plus of negation,
           // else result type is unsigned int, so subtract curr fields
           type_t elt_type = void_type;
-          if (is_fat_pointer_type_elt(old_types->hd, &elt_type)) {
+          if (is_fat_pointer_type_elt(nv->ctxt->sess, old_types->hd, &elt_type)) {
             exp_t e1 = es->hd;
             exp_t e2 = es->tl->hd;
-            if (is_fat_pointer_type(old_types->tl->hd)) {
+            if (is_fat_pointer_type(nv->ctxt->sess, old_types->tl->hd)) {
               e1->r    = aggrmember_exp_r(deep_copy(e1), curr_sp);
               e2->r    = aggrmember_exp_r(deep_copy(e2), curr_sp);
               e1->topt = e2->topt = cstar_type(uchar_type, mt_tq);
               e->r = divide_exp(deep_copy(e), sizeoftype_exp(typ_to_c(nv->ctxt, elt_type), DL), DL)->r;
             } else
               e->r = fncall_exp_r(_fat_ptr_plus_e, e1, sizeoftype_exp(typ_to_c(nv->ctxt, elt_type), DL),
-                                  set_type(prim1_exp(Minus, e2, DL), sint_type));
+                                  set_type(prim1_exp(Minus, e2, DL), ptrdiff_type));
           }
           break;
         case Eq:
@@ -2268,12 +2295,12 @@ void exp_to_c(env_t nv, exp_t e) {
           type_t t1       = old_types->hd;
           type_t t2       = old_types->tl->hd;
           type_t elt_type = void_type;  // set in next call
-          if (is_fat_pointer_type_elt(t1, &elt_type)) {
+          if (is_fat_pointer_type_elt(nv->ctxt->sess, t1, &elt_type)) {
             let t    = cstar_type(typ_to_c(nv->ctxt, elt_type), mt_tq);
             e1->r    = cast_it_r(t, get_curr(deep_copy(e1)));
             e1->topt = t;
           }
-          if (is_fat_pointer_type(t2)) {
+          if (is_fat_pointer_type(nv->ctxt->sess, t2)) {
             let t    = cstar_type(typ_to_c(nv->ctxt, elt_type), mt_tq);
             e2->r    = cast_it_r(t, get_curr(deep_copy(e2)));
             e2->topt = t;
@@ -2327,7 +2354,7 @@ void exp_to_c(env_t nv, exp_t e) {
       // only t ? or zero-terminated types are translated funny,
       // note that e2 is an lvalue!
       type_t elt_typ = void_type;
-      if (is_fat_pointer_type_elt(old_typ, &elt_typ)) {
+      if (is_fat_pointer_type_elt(nv->ctxt->sess, old_typ, &elt_typ)) {
         int change = 1;
         let fn_e   = (incr == PostInc || incr == PostDec) ? _fat_ptr_inplace_plus_post_e
                                                         : _fat_ptr_inplace_plus_e;
@@ -2368,9 +2395,11 @@ void exp_to_c(env_t nv, exp_t e) {
           else
             e->r = cast_it_r(
                 typ_to_c(nv->ctxt, e2_cyc_typ),
-                fncall_exp_dl(_zero_arr_inplace_plus_post_other_e,
-                              sizeoftype_exp(pointer_elt_type(typ_to_c(nv->ctxt, e2_cyc_typ)), DL),
-                              push_address_exp(e2), set_type(signed_int_exp(1, DL), sint_type)));
+                set_type(fncall_exp_dl(
+                             _zero_arr_inplace_plus_post_other_e,
+                             sizeoftype_exp(pointer_elt_type(typ_to_c(nv->ctxt, e2_cyc_typ)), DL),
+                             push_address_exp(e2), set_type(signed_int_exp(1, DL), sint_type)),
+                         void_star_type(nv->ctxt)));
         }
       } else if (elt_typ == void_type && !is_lvalue(e2)) {
         lvalue_assign(e2, NULL, incr_lvalue, new(incr));
@@ -2418,7 +2447,7 @@ void exp_to_c(env_t nv, exp_t e) {
       }
       // See if e1 is a polymorphic field (i.e., is an instantiated type
       // variable) -- if so, coerce e2 to void*.
-      bool e1_poly = is_poly_project(e1);
+      bool e1_poly = is_poly_project(nv->ctxt->sess, e1);
       set_lhs(nv, true);
       exp_to_c(nv, e1);
       set_lhs(nv, false);
@@ -2427,14 +2456,14 @@ void exp_to_c(env_t nv, exp_t e) {
       bool done = false;
       if (popt != NULL) {
         type_t elt_typ = void_type;
-        if (is_fat_pointer_type_elt(old_typ, &elt_typ)) {
+        if (is_fat_pointer_type_elt(nv->ctxt->sess, old_typ, &elt_typ)) {
           _ change;
           switch (popt->v) {
             case Plus:
               change = e2;
               break;
             case Minus:
-              change = set_type(prim1_exp(Minus, e2, DL), sint_type);
+              change = set_type(prim1_exp(Minus, e2, DL), ptrdiff_type);
               break;
             default:
               toc_impos("bad t ? pointer arithmetic");
@@ -2466,7 +2495,7 @@ void exp_to_c(env_t nv, exp_t e) {
       if (!done) {
         // this cast is necessary to avoid gcc warnings
         if (e1_poly) {
-          e2->r    = cast_it_r(void_star_type(nv->ctxt), deep_copy(e2));
+          e2->r    = erasure_cast(void_star_type(nv->ctxt), (type_t)e2->topt, deep_copy(e2))->r;
           e2->topt = void_star_type(nv->ctxt);
         }
         // The typechecker guarantees that e1 starts out as an lvalue, but
@@ -2545,7 +2574,7 @@ void exp_to_c(env_t nv, exp_t e) {
             set_type(
                 fncall_exp_dl(_tag_fat_e,
                               set_type((num_varargs == 0 ? uint_exp(0, DL) : argvexp), uint_type),
-                              set_type(sizeoftype_exp(cva_type, DL), uint_type), num_varargs_exp),
+                              set_type(sizeoftype_exp(cva_type, DL), size_type), num_varargs_exp),
                 fat_ptr_type(nv->ctxt)),
             new_args);
         new_args = imp_rev(new_args);
@@ -2619,8 +2648,8 @@ void exp_to_c(env_t nv, exp_t e) {
             type_t field_typ                   = (type_t)vs[i].f1;
             let &Datatypefield{qv, tqts, _, _} = injectors->hd;
             exp_to_c(nv, arg);
-            if (is_void_star_or_boxed_tvar(field_typ))
-              arg = cast_it(field_typ, arg);
+            if (is_void_star_or_boxed_tvar(nv->ctxt->sess, field_typ))
+              arg = erasure_cast(field_typ, (type_t)arg->topt, arg);
             // just make an Aggregate_e and pass the buck to RemoveAggrs
             let tdn = collapse_qvars(nv->ctxt, qv, tud->name);
             let dles =
@@ -2691,10 +2720,10 @@ void exp_to_c(env_t nv, exp_t e) {
       // a few Cyclone casts are translated into C effects other than casts:
       switch ($(compress(old_t2), compress(new_typ))) {
         case $(&PointerType(p1), &PointerType(p2)):
-          let b1  = get_bounds_exp_constrain(bounds_one(), p1.ptr_atts.bounds, true);
-          let b2  = get_bounds_exp_constrain(bounds_one(), p2.ptr_atts.bounds, true);
-          let zt1 = force_type2bool(false, p1.ptr_atts.zero_term);
-          let zt2 = force_type2bool(false, p2.ptr_atts.zero_term);
+          let b1 = get_bounds_exp_constrain(nv->ctxt->sess, bounds_one(), p1.ptr_atts.bounds, true);
+          let b2 = get_bounds_exp_constrain(nv->ctxt->sess, bounds_one(), p2.ptr_atts.bounds, true);
+          let zt1 = force_type2bool(nv->ctxt->sess, false, p1.ptr_atts.zero_term);
+          let zt2 = force_type2bool(nv->ctxt->sess, false, p2.ptr_atts.zero_term);
           switch ($(b1, b2)) {
             case $(&_, &_):
               // neither fat -- bound guaranteed in type-checker, so just check
@@ -2702,7 +2731,7 @@ void exp_to_c(env_t nv, exp_t e) {
               did_inserted_checks = true;
               if (do_null_check(e))
                 e->r = fncall_exp_dl(_check_null_e, e1)->r;
-              else if (Unify::unify(old_t2_c, new_typ_c))
+              else if (Unify::unify(nv->ctxt->sess, old_t2_c, new_typ_c))
                 *e = *e1;  // Must copy over annot in case of New_e!!!
               // FIX: the type-checker doesn't currently allow the case
               // where b1 > b2, but this can be allowed for zero-terminated
@@ -2711,7 +2740,7 @@ void exp_to_c(env_t nv, exp_t e) {
               break;
             case $(&_, NULL):  // InsertChecks ensures bound is known
               let e2          = (exp_t)b1;
-              let $(i, valid) = Evexp::eval_const_uint_exp(e2);
+              let $(i, valid) = Evexp::eval_const_uint_exp(nv->ctxt->sess, e2);
               if (is_toplevel(nv)) {
                 // can't use a function at top-level and don't want macros
                 // If p2 is not zero-terminated and not const, then we subtract
@@ -2757,7 +2786,7 @@ void exp_to_c(env_t nv, exp_t e) {
                       arg3 = fncall_exp_dl(
                           _get_zero_arr_size_other_e,
                           set_type(sizeoftype_exp(pointer_elt_type(typ_to_c(nv->ctxt, old_t2)), DL),
-                                   uint_type),
+                                   size_type),
                           x_exp, e2);
                     arg3->topt = uint_type;
                     break;
@@ -2795,7 +2824,7 @@ void exp_to_c(env_t nv, exp_t e) {
               // that the size is at least 2+1=3.
               let new_e2 = (exp_t)b2;
               if (zt1 && !zt2)
-                new_e2 = set_type(add_exp(b2, set_type(uint_exp(1, DL), uint_type), DL), uint_type);
+                new_e2 = set_type(add_exp(b2, set_type(uint_exp(1, DL), uint_type), DL), size_type);
               let ptr_exp = e1;
 
               // ?`RC to *`RC requires current to be at base, else arraybounds
@@ -2851,7 +2880,8 @@ void exp_to_c(env_t nv, exp_t e) {
           }
           break;
         case $(&PointerType(p1), &AppType(&IntCon(_, _), _)):
-          switch (get_bounds_exp_constrain(bounds_one(), p1.ptr_atts.bounds, true)) {
+          switch (
+              get_bounds_exp_constrain(nv->ctxt->sess, bounds_one(), p1.ptr_atts.bounds, true)) {
             case NULL:  // cast t? to char *
               e1->r    = aggrmember_exp_r(deep_copy(e1), curr_sp);
               e1->topt = cstar_type(uchar_type, mt_tq);
@@ -2861,8 +2891,12 @@ void exp_to_c(env_t nv, exp_t e) {
           }
           break;
         default:
-          if (Unify::unify(old_t2_c, new_typ_c))
+          if (Unify::unify(nv->ctxt->sess, old_t2_c, new_typ_c))
             *e = *e1;
+          // A boxed type variable is a void * in C, and an integer goes
+          // through intptr_t to or from it.
+          else if (is_boxed_tvar(nv->ctxt->sess, old_t2) != is_boxed_tvar(nv->ctxt->sess, new_typ))
+            e->r = erasure_cast(new_typ_c, old_t2_c, e1)->r;
           break;
       }
       break;
@@ -2881,7 +2915,7 @@ void exp_to_c(env_t nv, exp_t e) {
         lvalue_assign(e1, NULL, address_lvalue, true);
         // the wrong cast got pushed out, so as a kludge, just re-cast
         e->r = cast_it_r(typ_to_c(nv->ctxt, (type_t)old_typ), e1);
-      } else if (Kinds::kind_leq(&Kinds::ak, type_kind((type_t)e1->topt)))
+      } else if (Kinds::kind_leq(&Kinds::ak, type_kind(nv->ctxt->sess, (type_t)e1->topt)))
         // we could be taking the address of an abstract member, so insert a
         // cast
         e->r = cast_it_r(typ_to_c(nv->ctxt, (type_t)old_typ),
@@ -2909,7 +2943,7 @@ void exp_to_c(env_t nv, exp_t e) {
       exp_t mexp;
       if (array_len != NULL) {
         lenvar = temp_var(nv->ctxt);
-        lenexp = set_type(var_exp((qvar_t)lenvar, DL), uint_type);
+        lenexp = set_type(var_exp((qvar_t)lenvar, DL), size_type);
         mexp   = fncall_exp_dl(_check_times_e, lenexp, sizeoftype_exp(elt_typ, DL));
         // e1 could be a comprehension -- in which case, we're duplicating
         // the bounds expression here (which could have effects.)  So we
@@ -2921,7 +2955,8 @@ void exp_to_c(env_t nv, exp_t e) {
             *bd = deep_copy(lenexp);
             // For a zero-terminated array, lenvar also counts the terminator.
             if (zt)
-              *bd = set_type(prim2_exp(Minus, *bd, set_type(uint_exp(1, DL), uint_type), DL), uint_type);
+              *bd = set_type(prim2_exp(Minus, *bd, set_type(uint_exp(1, DL), uint_type), DL),
+                             size_type);
             break;
           default:
             break;
@@ -2931,9 +2966,9 @@ void exp_to_c(env_t nv, exp_t e) {
       mexp->topt = uint_type;
       // deal with the struct hack (executing the bound twice and suffering
       // an unnecessary copy of the data)
-      let vse = get_varsizeexp(e1);
+      let vse = get_varsizeexp(nv->ctxt->sess, e1);
       if (vse != NULL)
-        mexp = set_type(add_exp(mexp, vse, DL), uint_type);
+        mexp = set_type(add_exp(mexp, vse, DL), size_type);
 
       if ((rgnopt == NULL && qual == NULL) || Flags::no_regions)
         mexp = malloc_exp(nv->ctxt, elt_typ, mexp);
@@ -2949,7 +2984,7 @@ void exp_to_c(env_t nv, exp_t e) {
       }
       set_type(mexp, cstar_type(elt_typ, mt_tq));
       e->annot = new NewInfo(mexp, cstar_type(elt_typ, mt_tq));
-      if (is_fat_ptr(old_typ)) {
+      if (is_fat_ptr(nv->ctxt->sess, old_typ)) {
         let e2 = set_type(deep_copy(e), cstar_type(elt_typ, mt_tq));
         e->r   = fncall_exp_dl(_tag_fat_e, e2, sizeoftype_exp(elt_typ, DL),
                              (lenexp ? lenexp : set_type(uint_exp(1, DL), uint_type)))
@@ -2958,7 +2993,7 @@ void exp_to_c(env_t nv, exp_t e) {
       if (vse != NULL)  // in case of the struct hack, types do not line up
         e->r = cast_it_r(typ_to_c(nv->ctxt, old_typ), deep_copy(e));
       if (array_len) {
-        let s = declare_stmt((qvar_t)lenvar, uint_type, (exp_t)array_len,
+        let s = declare_stmt((qvar_t)lenvar, size_type, (exp_t)array_len,
                              exp_stmt(deep_copy(e), DL), DL);
         e->r  = stmt_exp_r(s);
       }
@@ -2975,7 +3010,7 @@ void exp_to_c(env_t nv, exp_t e) {
       e->r = new Offsetof_e(typ_to_c(nv->ctxt, t), fs);
       break;
     case &AggrMember_e(e1, f, is_tagged, is_read):
-      bool is_poly       = is_poly_project(e);
+      bool is_poly       = is_poly_project(nv->ctxt->sess, e);
       type_t e1_cyc_type = (type_t)e1->topt;
       type_t t           = typ_to_c_array(nv->ctxt, old_typ);
       type_t res_type    = is_poly ? void_star_type(nv->ctxt) : t;
@@ -2988,12 +3023,12 @@ void exp_to_c(env_t nv, exp_t e) {
       if (is_poly) {
         let e2   = deep_copy(e);
         e2->topt = void_star_type(nv->ctxt);
-        e->r     = cast_it_r(t, e2);
+        e->r     = erasure_cast(t, void_star_type(nv->ctxt), e2)->r;
         e->topt  = t;
       }
       break;
     case &AggrArrow_e(e1, f, is_tagged, is_read):
-      bool is_poly = is_poly_project(e);  // decide before mutating e
+      bool is_poly = is_poly_project(nv->ctxt->sess, e);  // decide before mutating e
       type_t e1typ = (type_t)e1->topt;
       type_t ta;
       type_t t        = typ_to_c_array(nv->ctxt, old_typ);
@@ -3015,7 +3050,7 @@ void exp_to_c(env_t nv, exp_t e) {
       if (is_poly && is_read) {
         let e2   = deep_copy(e);
         e2->topt = void_star_type(nv->ctxt);
-        e->r     = cast_it_r(t, e2);
+        e->r     = erasure_cast(t, void_star_type(nv->ctxt), e2)->r;
         e->topt  = t;
       } else if (is_poly) {
         e->topt = void_star_type(nv->ctxt);
@@ -3050,14 +3085,14 @@ void exp_to_c(env_t nv, exp_t e) {
       exp_to_c(nv, e1);
       exp_to_c(nv, e2);
       if (is_toplevel(nv)) {
-        let $(sz, known)                            = Evexp::eval_const_uint_exp(e1);
+        let $(sz, known) = Evexp::eval_const_uint_exp(nv->ctxt->sess, e1);
         let elt_typ                                 = typ_to_c(nv->ctxt, (type_t)e2->topt);
         list_t<$(list_t<designator_t>, exp_t) @> es = NULL;
         // if e2 is 0, generate an "empty" array intializer to avoid giant
         // arrays
-        if (!is_zero(e2)) {
+        if (!is_zero(nv->ctxt->sess, e2)) {
           if (!known)  // FIX: type-checker should do the same test
-            Warn::err2(e1->loc, "cannot determine value of constant");
+            Warn::error2(nv->ctxt->sess->diag, e1->loc, "cannot determine value of constant");
           for (unsigned int i = 0; i < sz; i++)
             es = new List(new $(NULL, e2), es);
           // for a zero-terminated comprehension, add in an implicit 0 to the
@@ -3125,8 +3160,8 @@ void exp_to_c(env_t nv, exp_t e) {
       for (; typ_fields->tl != NULL; typ_fields = typ_fields->tl)
         ;
       let last_typ_field = typ_fields->hd;
-      let fields =
-          resolve_aggregate_designators(heap_region, e->loc, dles, sd->kind, sd->impl->fields);
+      let fields = resolve_aggregate_designators(nv->ctxt->sess, heap_region, e->loc, dles,
+                                                 sd->kind, sd->impl->fields);
       if (!is_toplevel(nv)) {
       loop:
         switch (compress(old_typ)) {
@@ -3140,10 +3175,10 @@ void exp_to_c(env_t nv, exp_t e) {
               let old_field_typ           = fieldexp->topt;  // for kludge below
               exp_to_c(nv, fieldexp);
               // warning avoidance
-              if (is_void_star_or_boxed_tvar(aggrfield->type) &&
-                  !is_pointer_or_boxed_tvar((type_t)fieldexp->topt)) {
+              if (is_void_star_or_boxed_tvar(nv->ctxt->sess, aggrfield->type) &&
+                  !is_pointer_or_boxed_tvar(nv->ctxt->sess, (type_t)fieldexp->topt)) {
                 let t          = typ_to_c(nv->ctxt, aggrfield->type);
-                fieldexp->r    = cast_it(t, deep_copy(fieldexp))->r;
+                fieldexp->r    = erasure_cast(t, (type_t)fieldexp->topt, deep_copy(fieldexp))->r;
                 fieldexp->topt = t;
               }
               // tagged unions: have to add the tag field
@@ -3163,13 +3198,14 @@ void exp_to_c(env_t nv, exp_t e) {
               // the type-parameters), we have to generate a type here.
               // (If the instantiation is concrete, typ_to_c handles it)
               // Note: unions cannot have abstract mem-kind fields
-              if (is_abstract_type(old_typ) && last_typ_field == aggrfield) {
+              if (is_abstract_type(nv->ctxt->sess, old_typ) && last_typ_field == aggrfield) {
                 let inst = append(zip(sd->impl->exist_vars, exist_ts), zip(sd->tvs, param_ts));
                 list_t<aggrfield_t> new_fields = NULL;
                 for (let fs = sd->impl->fields; fs != NULL; fs = fs->tl) {
                   let old_f    = fs->hd;
-                  let old_ftyp = substitute(inst, old_f->type);
-                  let new_f    = aggrfield_to_c(old_f, typ_to_c(nv->ctxt, substitute(inst, old_ftyp)));
+                  let old_ftyp = substitute(nv->ctxt->sess, inst, old_f->type);
+                  let new_ftyp = typ_to_c(nv->ctxt, substitute(nv->ctxt->sess, inst, old_ftyp));
+                  let new_f    = aggrfield_to_c(nv->ctxt, old_f, new_ftyp);
                   new_fields   = new List(new_f, new_fields);
                   // if we do not know the last field's size, we must
                   // use a struct hack (in coordination with the New_e case,
@@ -3179,7 +3215,7 @@ void exp_to_c(env_t nv, exp_t e) {
                   if (fs->tl == NULL) {
                     switch (compress(new_f->type)) {
                       case &ArrayType(ai):
-                        if (!Evexp::c_can_eval((exp_t)(ai.num_elts))) {
+                        if (!Evexp::c_can_eval(nv->ctxt->sess, (exp_t)(ai.num_elts))) {
                           let ai2      = ai;
                           ai2.num_elts = set_type(uint_exp(0, DL),
                                                   uint_type);  // zero-length array type
@@ -3204,7 +3240,7 @@ void exp_to_c(env_t nv, exp_t e) {
                     // element-type
                     //     of abstract mem kind
                     if (!is_array_type(old_f->type) &&
-                        Kinds::kind_leq(&Kinds::ak, type_kind(old_f->type)))
+                        Kinds::kind_leq(&Kinds::ak, type_kind(nv->ctxt->sess, old_f->type)))
                       new_f->attributes = new List(new Aligned_att(NULL), new_f->attributes);
                   }
                 }
@@ -3234,8 +3270,10 @@ void exp_to_c(env_t nv, exp_t e) {
           let fieldexp_type       = (type_t)fieldexp->topt;
           let fieldtyp            = field->type;
           exp_to_c(nv, fieldexp);
-          if (is_void_star_or_boxed_tvar(fieldtyp) && !is_void_star_or_boxed_tvar(fieldexp_type))
-            fieldexp->r = cast_it_r(void_star_type(nv->ctxt), deep_copy(fieldexp));
+          if (is_void_star_or_boxed_tvar(nv->ctxt->sess, fieldtyp) &&
+              !is_void_star_or_boxed_tvar(nv->ctxt->sess, fieldexp_type))
+            fieldexp->r =
+                erasure_cast(void_star_type(nv->ctxt), fieldexp_type, deep_copy(fieldexp))->r;
           // for tagged unions, must insert tag here
           int i               = get_member_offset(sd, field->name);
           exp_t field_tag_exp = set_type(signed_int_exp(i, 0), sint_type);
@@ -3256,7 +3294,8 @@ void exp_to_c(env_t nv, exp_t e) {
                 // must cast when the types don't match up -- except when
                 // the last type is of abstract kind, for then we should've
                 // generated a specialized struct...
-                if (!Unify::unify(fieldtyp, void_type) && !Unify::unify(fieldtyp, fieldexp_typ))
+                if (!Unify::unify(nv->ctxt->sess, fieldtyp, void_type) &&
+                    !Unify::unify(nv->ctxt->sess, fieldtyp, fieldexp_typ))
                   // unless they are both arithmetic types -- C can handle this.
                   if (!is_arithmetic_type(fieldtyp) || !is_arithmetic_type(fieldexp_typ))
                     fieldexp = cast_it(fieldtyp, deep_copy(fieldexp));
@@ -3277,8 +3316,9 @@ void exp_to_c(env_t nv, exp_t e) {
         let cur_e_typ    = (type_t)cur_e->topt;
         type_t field_typ = typ_to_c(nv->ctxt, (*tqts->hd)[1]);
         exp_to_c(nv, cur_e);
-        if (is_void_star_or_boxed_tvar(field_typ) && !is_pointer_or_boxed_tvar(cur_e_typ))
-          cur_e->r = cast_it(field_typ, deep_copy(cur_e))->r;
+        if (is_void_star_or_boxed_tvar(nv->ctxt->sess, field_typ) &&
+            !is_pointer_or_boxed_tvar(nv->ctxt->sess, cur_e_typ))
+          cur_e->r = erasure_cast(field_typ, cur_e_typ, deep_copy(cur_e))->r;
       }
       // create the tag initializer
       let tag_exp = tud->is_extensible
@@ -3358,7 +3398,7 @@ void exp_to_c(env_t nv, exp_t e) {
             (mknd == Calloc ? sizeoftype_exp(t_c, DL) : set_type(uint_exp(1, DL), uint_type));
         exp_t rexp = fncall_exp_dl(_tag_fat_e, pexp, elt_sz, num_elts2);
         rexp->topt = fat_ptr_type(nv->ctxt);
-        stmt_t s   = declare_stmt((qvar_t)x, uint_type, num_elts, exp_stmt(rexp, DL), DL);
+        stmt_t s   = declare_stmt((qvar_t)x, size_type, num_elts, exp_stmt(rexp, DL), DL);
         e->r       = stmt_exp_r(s);
       } else
         e->r = cast_it_r(typ_to_c(nv->ctxt, old_typ), pexp);
@@ -3378,7 +3418,8 @@ void exp_to_c(env_t nv, exp_t e) {
       // out, e.g. to handle tagged unions.
       type_t e1_old_typ = (type_t)e1->topt;
       type_t e2_old_typ = (type_t)e2->topt;
-      if (!is_boxed(e1_old_typ) && !is_pointer_type(e1_old_typ) && !is_integral_type(e1_old_typ))
+      if (!is_boxed(nv->ctxt->sess, e1_old_typ) && !is_pointer_type(e1_old_typ) &&
+          !is_integral_type(e1_old_typ))
         toc_impos("Swap_e: is_pointer_or_boxed: not a pointer or boxed type");
 
       // create the Cyclone expression for the swap.  Need to deep copy the
@@ -3855,8 +3896,8 @@ static stmt_opt_t extract_pattern_vars(toc_context_t ctxt, region_t<`rgn> rgn, e
         let larrow_exp = aggrarrow_exp(deep_copy(lpath), fieldname(cnt), DL);
         set_type(rarrow_exp, t2c);
         set_type(larrow_exp, t2c);
-        if (is_void_star_or_boxed_tvar(typ_to_c(ctxt, tuf_typ))) {
-          rarrow_exp = cast_it(t2c, rarrow_exp);
+        if (is_void_star_or_boxed_tvar(ctxt->sess, typ_to_c(ctxt, tuf_typ))) {
+          rarrow_exp = erasure_cast(t2c, void_star_type(ctxt), rarrow_exp);
           larrow_exp = cast_it(t2c, larrow_exp);
         }
         s = seq_stmt_opt(
@@ -3921,12 +3962,13 @@ static stmt_opt_t extract_pattern_vars(toc_context_t ctxt, region_t<`rgn> rgn, e
         }
         lmemexp->topt = typ_to_c_array(ctxt, ftype);
         rmemexp->topt = typ_to_c_array(ctxt, ftype);
-        if (is_void_star_or_boxed_tvar(ftype)) {
+        if (is_void_star_or_boxed_tvar(ctxt->sess, ftype)) {
           lmemexp = cast_it(t2c, lmemexp);
-          rmemexp = cast_it(t2c, rmemexp);
+          rmemexp = erasure_cast(t2c, void_star_type(ctxt), rmemexp);
         } else if (is_array_type(ftype)) {
           rmemexp = deep_copy(lmemexp);
-        } else if (!is_array_type(ftype) && Kinds::kind_leq(&Kinds::ak, type_kind(ftype))) {
+        } else if (!is_array_type(ftype) &&
+                   Kinds::kind_leq(&Kinds::ak, type_kind(ctxt->sess, ftype))) {
           // for abstract members, we have to convert to the right
           // pointer type...
           let ct        = cstar_type(t2c, mt_tq);
@@ -4670,7 +4712,7 @@ static stmt_t outline_try(toc_context_t ctxt, stmt_t body, stmt_t handler) {
   let void_name = new (string_t)"env_void";
   let void_exp  = set_type(var_exp(new $(Loc_n(), void_name), DL), void_star_type(ctxt));
   let fbody     = declare_stmt(env_name, env_ptr_type, cast_it(env_ptr_type, void_exp), body, DL);
-  let ftype     = function_type(NULL, NULL, empty_tqual(0), void_type,
+  let ftype     = function_type(ctxt->sess, NULL, NULL, empty_tqual(0), void_type,
                                 list(new $((var_opt_t)void_name, mt_tq, void_star_type(ctxt))), false, NULL,
                                 NULL, NULL, NULL, NULL, NULL, NULL, NULL);
   let fname     = new $(Abs_n(NULL, true), new (string_t)aprintf("_try_body%X", n));
@@ -4990,7 +5032,7 @@ static scope_t scope_to_c(scope_t s) {
 //   ...
 //   struct _union_Foo_mn { int tag; Tn val; };
 //   union Foo { struct _union_Foo_m1 m1; ... struct _union_Foo_mn mn; };
-static intptr_t aggrdecl_to_c_body<`d,`r>(region_t<`d> d,
+static int aggrdecl_to_c_body<`d,`r>(region_t<`d> d,
                                         $(struct TocState<`d> @`d, $(toc_context_t, aggrdecl_t) @`H) @`r env) {
   let $(s, &$(ctxt, ad))                              = *env;
   let n                                               = ad->name;
@@ -5031,7 +5073,7 @@ static intptr_t aggrdecl_to_c_body<`d,`r>(region_t<`d> d,
       let old_field = fields->hd;
       let old_type  = old_field->type;
       let old_atts  = old_field->attributes;
-      if (Kinds::kind_leq(&Kinds::ak, type_kind(old_type)) &&
+      if (Kinds::kind_leq(&Kinds::ak, type_kind(ctxt->sess, old_type)) &&
           ((ad->kind == StructA && fields->tl == NULL) || ad->kind == UnionA)) {
         // HACK ALERT:
         // If the last member is abstract we have to do more work:
@@ -5057,7 +5099,7 @@ static intptr_t aggrdecl_to_c_body<`d,`r>(region_t<`d> d,
           new Aggrfield{.name       = old_field->name,
                         .tq         = mt_tq,
                         .type       = trans_type(ctxt, old_type),
-                        .width      = old_field->width,
+                        .width      = width_to_c(ctxt, old_field->width),
                         .attributes = Atts::atts2c(old_atts),  // NKS added conversion to C atts
                         .requires_clause = NULL};
 
@@ -5112,7 +5154,7 @@ static void trans_aggrdecl(toc_context_t ctxt, aggrdecl_t ad) {
 //     of what we've seen so far.  And we make the globals static so that
 //     extern and what not is only a link-checker thing.  Unfortunately,
 //     the static trick doesn't work for xdatatype, which uses the addresses.
-static intptr_t datatypedecl_to_c_body<`d,`r>(region_t<`d> d,
+static int datatypedecl_to_c_body<`d,`r>(region_t<`d> d,
                                          $(struct TocState<`d> @`d, $(toc_context_t, datatypedecl_t) @`H) @`r env) {
   let $(&TocState{.datatypes_so_far = datatypes_so_far, ...}, &$(ctxt, tud)) = *env;
   let n                                                            = tud->name;
@@ -5154,7 +5196,7 @@ static void trans_datatypedecl(toc_context_t ctxt, datatypedecl_t tud) { use_toc
 //   t;})
 // true if already seen & initialized, false if seen but non initialized
 // (extern)
-static intptr_t xdatatypedecl_to_c_body<`d,`r>(region_t<`d> d,
+static int xdatatypedecl_to_c_body<`d,`r>(region_t<`d> d,
                                           $(struct TocState<`d> @`d, $(toc_context_t, datatypedecl_t) @`H) @`r env) {
   let $(s, &$(ctxt, xd)) = *env;
   if (xd->fields == NULL)
@@ -5164,44 +5206,36 @@ static intptr_t xdatatypedecl_to_c_body<`d,`r>(region_t<`d> d,
   for (let fs = xd->fields->v; fs != NULL; fs = fs->tl) {
     datatypefield_t f = fs->hd;
     stringptr_t fn    = (*f->name)[1];
-    let sz_exp        = set_type(uint_exp(numelts(*fn), DL), uint_type);
+    let sz_exp        = set_type(uint_exp((unsigned int)numelts(*fn), DL), uint_type);
     let tag_typ       = array_type(char_type, mt_tq, sz_exp, false_type, DL);
-    // FIX: making bad alignment and pointer-size assumptions!
-    switch (Dict::lookup_opt(*xdatatypes_so_far, f->name)) {
-      case NULL:
-        exp_opt_t initopt = NULL;
-        if (f->sc != Extern)
-          initopt = string_exp(*fn, DL);
-        let tag_decl               = new_vardecl(0, f->name, tag_typ, initopt, NULL);
-        tag_decl->sc               = f->sc;
-        ctxt->result_decls         = new List(new_decl(new Var_d(tag_decl), DL), ctxt->result_decls);
-        *xdatatypes_so_far         = Dict::insert(*xdatatypes_so_far, f->name, f->sc != Extern);
-        list_t<aggrfield_t> fields = NULL;
-        int i                      = 1;
-        for (let tqts = f->typs; tqts != NULL; tqts = tqts->tl, i++) {
-          let field_n = fieldname(i);
-          let newf =
-              new Aggrfield(field_n, (*tqts->hd)[0], trans_type(ctxt, (*tqts->hd)[1]), NULL, NULL, NULL);
-          fields = new List(newf, fields);
-        }
-        fields =
-            new List(new Aggrfield(tag_sp, mt_tq, cstar_type(char_type, mt_tq), NULL, NULL, NULL),
-                     List::imp_rev(fields));
-        let strct_decl   = make_c_struct_defn(new "", fields);
-        strct_decl->name = collapse_qvars(ctxt, f->name, xd->name);
-        ctxt->result_decls     = new List(new_decl(new Aggr_d(strct_decl), DL), ctxt->result_decls);
-        break;
-      case & false:
-        if (f->sc != Extern) {
-          let initopt        = string_exp(*fn, DL);
-          let tag_decl       = new_vardecl(0, f->name, tag_typ, initopt, NULL);
-          tag_decl->sc       = f->sc;
-          ctxt->result_decls       = new List(new_decl(new Var_d(tag_decl), DL), ctxt->result_decls);
-          *xdatatypes_so_far = Dict::insert(*xdatatypes_so_far, f->name, true);
-        }
-        break;
-      default:
-        break;
+    if (!Dict::member(*xdatatypes_so_far, f->name)) {
+      exp_opt_t initopt = NULL;
+      if (f->sc != Extern)
+        initopt = string_exp(*fn, DL);
+      let tag_decl               = new_vardecl(0, f->name, tag_typ, initopt, NULL);
+      tag_decl->sc               = f->sc;
+      ctxt->result_decls         = new List(new_decl(new Var_d(tag_decl), DL), ctxt->result_decls);
+      *xdatatypes_so_far         = Dict::insert(*xdatatypes_so_far, f->name, f->sc != Extern);
+      list_t<aggrfield_t> fields = NULL;
+      int i                      = 1;
+      for (let tqts = f->typs; tqts != NULL; tqts = tqts->tl, i++) {
+        let field_n = fieldname(i);
+        let newf    = new Aggrfield(field_n, (*tqts->hd)[0], trans_type(ctxt, (*tqts->hd)[1]),
+                                    NULL, NULL, NULL);
+        fields = new List(newf, fields);
+      }
+      fields =
+          new List(new Aggrfield(tag_sp, mt_tq, cstar_type(char_type, mt_tq), NULL, NULL, NULL),
+                   List::imp_rev(fields));
+      let strct_decl   = make_c_struct_defn(new "", fields);
+      strct_decl->name = collapse_qvars(ctxt, f->name, xd->name);
+      ctxt->result_decls     = new List(new_decl(new Aggr_d(strct_decl), DL), ctxt->result_decls);
+    } else if (!Dict::lookup(*xdatatypes_so_far, f->name) && f->sc != Extern) {
+      let initopt        = string_exp(*fn, DL);
+      let tag_decl       = new_vardecl(0, f->name, tag_typ, initopt, NULL);
+      tag_decl->sc       = f->sc;
+      ctxt->result_decls       = new List(new_decl(new Var_d(tag_decl), DL), ctxt->result_decls);
+      *xdatatypes_so_far = Dict::insert(*xdatatypes_so_far, f->name, true);
     }
   }
   return 0;
@@ -5219,7 +5253,7 @@ static void local_decl_to_c(env_t nv, vardecl_t vd, stmt_t s) {
   type_t old_typ = vd->type;
   vd->type       = typ_to_c(nv->ctxt, old_typ);
   // Fat pointers can't be declared with "register" scope
-  if (vd->sc == Register && is_fat_pointer_type(old_typ))
+  if (vd->sc == Register && is_fat_pointer_type(nv->ctxt->sess, old_typ))
     vd->sc = Public;
   stmt_to_c(nv, s);
   if (vd->initializer != NULL) {
@@ -5238,7 +5272,7 @@ static void local_decl_to_c(env_t nv, vardecl_t vd, stmt_t s) {
     // must put in zero for zero-terminated arrays
     switch (compress(old_typ)) {
       case &ArrayType(ArrayInfo{et, _, num_elts_opt, zt, _}):
-        if (force_type2bool(false, zt)) {
+        if (force_type2bool(nv->ctxt->sess, false, zt)) {
           if (num_elts_opt == NULL)
             toc_impos("can't initialize zero-terminated array -- size unknown");
           let lhs = subscript_exp(
@@ -5478,7 +5512,7 @@ static void decls_to_c(env_t nv, list_t<decl_t> ds, bool cinclude) {
               break;
           }
         } else  // abstract typedef; use void or void* depending on kind
-          td->defn = (td->kind->v->kind == BoxKind) ? void_star_type(ctxt) : void_type;
+          td->defn = Kinds::kind_leq(td->kind->v, &Kinds::bk) ? void_star_type(ctxt) : void_type;
         // for non-anonymous-aggregates, this is wasteful b/c the printer
         // will skip any use of the typedef
         // DJG: anonymous aggregates are now hoisted
@@ -5506,14 +5540,16 @@ static void decls_to_c(env_t nv, list_t<decl_t> ds, bool cinclude) {
 
 // initialize all globals
 // static
-toc_context_t Toc_Ctx_create() {
+toc_context_t Toc_Ctx_create(Session::session_t sess) {
   toc_context_t ctxt = new TocContext{
+    .sess = sess,
     .result_decls = NULL,
     .pop_tables = NULL,
     .fn_pop_table = NULL,
     .tuple_type_counter = 0,
     .temp_var_counter = 0,
     .fresh_label_counter = 0,
+    .lower_labels = 0,
     .toc_state = NULL,
     .tagged_union_cache = NULL,
     .void_star_type_cache = NULL,
@@ -5653,7 +5689,8 @@ void Toc_Ctx_destroy(toc_context_t ctxt) {
 
 // The entry point:  translate the list of Cyclone declarations to
 // a list of C declarations.
-list_t<decl_t> toc(toc_context_t ctxt, table_t<fndecl_t, table_t<stmt_t, intptr_t>> pop_tables, list_t<decl_t> ds) {
+list_t<decl_t> toc(toc_context_t ctxt, table_t<fndecl_t, table_t<stmt_t, int>> pop_tables,
+                   list_t<decl_t> ds) {
   ctxt->result_decls = NULL;
   ctxt->pop_tables = new pop_tables;
   ctxt->fn_pop_table = NULL;

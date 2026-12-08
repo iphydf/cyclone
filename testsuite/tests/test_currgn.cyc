@@ -52,11 +52,11 @@ int f5() {
 
 int * @autoreleased `C auto_alloc_int(int x) {
   let res = qnew (refcnt_qual) 1;
-  return autorelease(res);
+  return (int *@autoreleased `C)autorelease(res);
 }
 
 int * @autoreleased `C ? @autoreleased `C auto_alloc_array(int n) {
-  let arr = qnew (refcnt_qual) { for i < n : auto_alloc_int(i) };
+  let arr = qnew (refcnt_qual) { for i < n : auto_alloc_int((int)i) };
   for (int i = 0; i<n; i++) *arr[i] += 5;
   return autorelease(arr);
 }
@@ -68,7 +68,7 @@ int f6() {
     let arr1 = auto_alloc_array(50);
     { region<`r2> r2;
       int *? arr2 = auto_alloc_array(60);
-      p = inc_refptr(arr2[1]);
+      p = (int *`RC)inc_refptr(arr2[1]);
 //     fprintf(stderr,"ending inner pool\n\n");
     }
 //   fprintf(stderr,"ending outer pool\n\n");

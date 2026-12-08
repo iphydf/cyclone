@@ -1,0 +1,7 @@
+// A parser error that ends the parse: old-style parameter list with a `struct`.
+int old_style(a)
+  struct NotVariable { int x; };  // expect-error {{nonvariable declaration in parameter type}}
+{
+  return 0;
+}
+int not_reached = ;

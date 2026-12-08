@@ -19,7 +19,6 @@ the Free Software Foundation, 675 Mass Ave, Cambridge, MA 02139, USA.  */
 
 #if defined(VMS) & !defined(__VMS_POSIX)
 #include <ssdef.h>
-#define unlink delete
 #endif
 
 #include <stdio.h>
@@ -52,10 +51,6 @@ char ?attrsfile;
 char ?attrs0file;
 char ?guardfile;
 char ?actfile;
-char ?tmpattrsfile;
-char ?tmpattrs0file;
-char ?tmptabfile;
-char ?tmpdefsfile;
 
 extern int noparserflag;
 /*the following three functions should be in stdio.h or stdlib.h*/
@@ -95,6 +90,18 @@ char ?stringappend(const char ?string1, int end1, const char ?string2) {
   return ostring;
 }
 
+/* Open a temporary file without a name, which goes away when it's closed.
+   Every run of bison gets a different one.  */
+static FILE @open_tmpfile() {
+  FILE *ptr = tmpfile();
+  if (ptr == NULL) {
+    fprintf(stderr, "%s: ", program_name);
+    perror("tmpfile");
+    done(2);
+  }
+  return (FILE @)ptr;
+}
+
 /* JF this has been hacked to death.  Nowadays it sets up the file names for
    the output files, and opens the tmp files and the parser */
 void openfiles() {
@@ -102,21 +109,9 @@ void openfiles() {
   int base_length;
   int short_base_length;
 
-#if defined(VMS) & !defined(__VMS_POSIX)
-  const char ?tmp_base = "sys$scratch:b_";
-#else
-  const char ?tmp_base = "/tmp/b.";
-#endif
-  int tmp_len;
-
 #ifdef MSDOS
-  tmp_base = getenv("TMP");
-  if (tmp_base == 0)
-    tmp_base = "";
   strlwr(infile);
 #endif /* MSDOS */
-
-  tmp_len = strlen(tmp_base);
 
   if (spec_outfile) {
     /* -o was specified.  The precise -o name will be used for ftable.
@@ -126,7 +121,7 @@ void openfiles() {
     strlwr(name_base);
 #endif /* MSDOS */
     /* BASE_LENGTH includes "_tab" but not ".cyc".  */
-    base_length = strlen(name_base);
+    base_length = (int)strlen(name_base);
     if (!strcmp(name_base + (base_length - 4), ".cyc"))
       base_length -= 4;
     /* SHORT_BASE_LENGTH includes neither "_tab" nor ".cyc".  */
@@ -136,7 +131,7 @@ void openfiles() {
   } else if (spec_file_prefix) {
     /* -b was specified.  Construct names from it.  */
     /* SHORT_BASE_LENGTH includes neither "_tab" nor ".cyc".  */
-    short_base_length = strlen(spec_file_prefix);
+    short_base_length = (int)strlen(spec_file_prefix);
     /* Count room for `_tab'.  */
     base_length = short_base_length + 4;
 
@@ -156,7 +151,7 @@ void openfiles() {
 
     /* BASE_LENGTH gets length of NAME_BASE, sans ".y" suffix if any.  */
 
-    base_length = strlen(name_base);
+    base_length = (int)strlen(name_base);
     if (!strcmp(name_base + (base_length - 2), ".y"))
       base_length -= 2;
     short_base_length = base_length;
@@ -184,43 +179,16 @@ void openfiles() {
     faction = tryopen(actfile, "w");
   }
 
-#ifdef MSDOS
   if (!noparserflag)
-    actfile = stringappend(tmp_base, tmp_len, "acXXXXXX");
-  tmpattrsfile = stringappend(tmp_base, tmp_len, "atXXXXXX");
-  tmpattrs0file = stringappend(tmp_base, tmp_len, "at0XXXXXX");
-  tmptabfile = stringappend(tmp_base, tmp_len, "taXXXXXX");
-  tmpdefsfile = stringappend(tmp_base, tmp_len, "deXXXXXX");
-#else
-  if (!noparserflag)
-    actfile = stringappend(tmp_base, tmp_len, "act.XXXXXX");
-  tmpattrsfile = stringappend(tmp_base, tmp_len, "attrs.XXXXXX");
-  tmpattrs0file = stringappend(tmp_base, tmp_len, "attrs0.XXXXXX");
-  tmptabfile = stringappend(tmp_base, tmp_len, "tab.XXXXXX");
-  tmpdefsfile = stringappend(tmp_base, tmp_len, "defs.XXXXXX");
-
-#endif /* not MSDOS */
-
-  if (!noparserflag)
-    faction = tryopen(actfile, "w+");
-  fattrs = tryopen(tmpattrsfile, "w+");
-  fattrs0 = tryopen(tmpattrs0file, "w+");
-  ftable = tryopen(tmptabfile, "w+");
+    faction = open_tmpfile();
+  fattrs  = open_tmpfile();
+  fattrs0 = open_tmpfile();
+  ftable  = open_tmpfile();
 
   if (definesflag) {
     defsfile = stringappend(name_base, base_length, ".h");
-    fdefines = tryopen(tmpdefsfile, "w+");
+    fdefines = open_tmpfile();
   }
-
-#ifndef MSDOS
-  /*fix:: unlink not supported yet*/
-  if (!noparserflag)
-    unlink((const char @)actfile);
-  unlink((const char @)tmpattrsfile);
-  unlink((const char @)tmpattrs0file);
-  unlink((const char @)tmptabfile);
-  unlink((const char @)tmpdefsfile);
-#endif
 
   /* These are opened by `done' or `open_extra_files', if at all */
   if (spec_outfile)
@@ -272,7 +240,7 @@ FILE @tryopen(const char? name, const char@mode)
   ptr = fopen((const char @)name, mode);
   if (ptr == NULL) {
     fprintf(stderr, "%s: ", program_name);
-    perror(name);
+    perror((const char *)name);
     done(2);
   }
   return (FILE @)ptr;
@@ -321,30 +289,10 @@ void done(int k) {
   }
 
 #if defined(VMS) & !defined(__VMS_POSIX)
-  if (faction && !noparserflag)
-    delete (actfile);
-  if (fattrs)
-    delete (tmpattrsfile);
-  if (fattrs0)
-    delete (tmpattrs0file);
-  if (ftable)
-    delete (tmptabfile);
   if (k == 0)
     sys$exit(SS$_NORMAL);
   sys$exit(SS$_ABORT);
 #else
-#ifdef MSDOS
-  if (actfile && !noparserflag)
-    unlink(actfile);
-  if (tmpattrsfile)
-    unlink(tmpattrsfile);
-  if (tmpattrs0file)
-    unlink(tmpattrs0file);
-  if (tmptabfile)
-    unlink(tmptabfile);
-  if (tmpdefsfile)
-    unlink(tmpdefsfile);
-#endif /* MSDOS */
   exit(k);
 #endif /* not VMS, or __VMS_POSIX */
 }

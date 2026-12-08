@@ -1,5 +1,5 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
-load("//cyclone:build_defs.bzl", "CYC_COPTS", "MACHINE")
+load("//cyclone:build_defs.bzl", "CYC_COPTS")
 
 cc_library(
     name = "std",
@@ -10,8 +10,8 @@ cc_library(
     copts = [
         "-D_POSIX_C_SOURCE=199309L",
     ] + CYC_COPTS,
-    linkopts = [MACHINE],
-    tags = ["no-cross"],
+    # This C was generated with the C library headers of Linux.
+    target_compatible_with = ["@platforms//os:linux"],
     visibility = ["//cyclone/stage0:__subpackages__"],
     deps = [
         "//cyclone/library/runtime",

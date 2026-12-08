@@ -1,0 +1,5 @@
+// A parser error that ends the parse: a body after a variable.
+int not_function {  // expect-error {{declarator is not a function prototype}}
+  return 0;
+}
+int not_reached = ;

@@ -41,7 +41,7 @@ static struct Lexer_entry {
 typedef struct Lexer_entry @ lexer_entry_t;
 
 // From shallow to deep syntax
-static list_t<list_t<intptr_t>>          chars         = NULL;
+static list_t<list_t<int>>          chars         = NULL;
 static int                      chars_count   = 0;
 static list_t<$(int,location_t)@> actions       = NULL;
 static int                      actions_count = 0;
@@ -73,7 +73,7 @@ static regexp_t encode_casedef(list_t<acase_t> casedef) {
 }
 
 static
-$(list_t<intptr_t>?, list_t<lexer_entry_t>)@ encode_lexdef(lexer_definition_t def) {
+$(list_t<int>?, list_t<lexer_entry_t>)@ encode_lexdef(lexer_definition_t def) {
   chars       = NULL;
   chars_count = 0;
   list_t<lexer_entry_t> entry_list_rev = NULL;
@@ -89,7 +89,7 @@ $(list_t<intptr_t>?, list_t<lexer_entry_t>)@ encode_lexdef(lexer_definition_t de
 					      rev(actions)),
                               entry_list_rev);
   }
-  list_t<intptr_t> ?chr = to_array(rev(chars));
+  list_t<int> ?chr = to_array(rev(chars));
   chars   = NULL;
   actions = NULL;
   return new $(chr, imp_rev(entry_list_rev));
@@ -187,24 +187,24 @@ static set_t<transition_t> ?followpos(int sz, list_t<lexer_entry_t> entry_list) 
 // Ocaml uses MAX_INT, but this should be large enough
 #define NO_ACTION (1u << 29)
 
-static $(int,list_t<intptr_t>)@ split_trans(transition_t      trans,
-				     $(int,list_t<intptr_t,`H>)@`H act_pos_set) {
+static $(int,list_t<int>)@ split_trans(transition_t      trans,
+				     $(int,list_t<int,`H>)@`H act_pos_set) {
   let &$(act, pos_set) = act_pos_set;
   switch (trans) {
   case &OnChars(pos):
-    list_t<intptr_t> l = new List(pos,pos_set); return new $(act, l);
+    list_t<int> l = new List(pos,pos_set); return new $(act, l);
   case &ToAction(act1):
     return (act1 < act) ? (new $(act1,pos_set)) : act_pos_set;
   }
 }
 
-static $(int, list_t<intptr_t>)@ split_trans_set(set_t<transition_t,`H> trans_set) {
+static $(int, list_t<int>)@ split_trans_set(set_t<transition_t,`H> trans_set) {
   return Set::fold(split_trans, trans_set, new $(NO_ACTION,NULL));
 }
 
 // The Ocaml I'm porting from isn't functional (re-entrant) here either:
 // (It doesn't look too hard to pass the state around functionally.)
-static dict_t<set_t<transition_t>, intptr_t> *state_map      = NULL;
+static dict_t<set_t<transition_t>, int> *state_map      = NULL;
 static list_t<$(set_t<transition_t>,int)@>     todo           = NULL;
 static int                                 next_state_num = 0;
 
@@ -231,14 +231,14 @@ static automata_move_t goto_state(set_t<transition_t,`H> st) {
     return new Goto(get_state(st));
 }
 
-static automata_move_t ?transition_from(list_t<intptr_t>         ?chars,
+static automata_move_t ?transition_from(list_t<int>         ?chars,
 					set_t<transition_t,`H> ?follow,
-					list_t<intptr_t>         pos_set) {
+					list_t<int>         pos_set) {
   set_t<transition_t> ?tr    = new {for i < 257 : Set::empty(transition_cmp)};
   automata_move_t   ?shift = new {for i < 257 : (automata_move_t)&Backtrack_val};
   for(; pos_set != NULL; pos_set = pos_set->tl) {
     int pos = pos_set->hd;
-    for(list_t<intptr_t> cs_pos = chars[pos]; cs_pos != NULL; cs_pos = cs_pos->tl) {
+    for(list_t<int> cs_pos = chars[pos]; cs_pos != NULL; cs_pos = cs_pos->tl) {
       int c = cs_pos->hd;
       tr[c] = Set::union_two(tr[c], follow[pos]);
     }
@@ -248,7 +248,7 @@ static automata_move_t ?transition_from(list_t<intptr_t>         ?chars,
   return shift;
 }
 
-static automata_t translate_state(list_t<intptr_t>         ?chars,
+static automata_t translate_state(list_t<int>         ?chars,
 				  set_t<transition_t,`H> ?follow,
 				  set_t<transition_t,`H> state) {
   switch (split_trans_set(state)) {
@@ -263,7 +263,7 @@ static automata_t translate_state(list_t<intptr_t>         ?chars,
 $(list_t<automata_entry_t>,automata_t?)@
 make_dfa(Syntax::lexer_definition_t lexdef) {
   let &$(chars, entry_list) = encode_lexdef(lexdef);
-  set_t<transition_t> ?follow = followpos(numelts(chars), entry_list);
+  set_t<transition_t> ?follow = followpos((int)numelts(chars), entry_list);
   reset_state_mem();
   list_t<automata_entry_t> initial_states = NULL;
   for(; entry_list != NULL; entry_list = entry_list->tl) {

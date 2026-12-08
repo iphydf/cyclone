@@ -20,8 +20,8 @@
 // we define ABSYN_CYC to avoid redeclaring the abstract syntax -- see absyn.h
 #define ABSYN_CYC
 #include "absyn.h"
+#include "session.h"
 
-#include "bansheeif.h"
 #include "evexp.h"
 #include "kinds.h"
 #include "warn.h"
@@ -150,12 +150,13 @@ bool is_qvar_qualified(qvar_t qv) {
   }
 }
 
-type_t new_evar(opt_t<kind_t, `H> k, opt_t<list_t<tvar_t, `H>, `H> env) {
-  static int new_type_counter = 0;
-  return new Evar(k, NULL, new_type_counter++, env);
+type_t new_evar(Session::session_t sess, opt_t<kind_t, `H> k, opt_t<list_t<tvar_t, `H>, `H> env) {
+  return new Evar(k, NULL, sess->evars++, env);
 }
 
-type_t wildtyp(opt_t<list_t<tvar_t, `H>, `H> tenv) { return new_evar(&Kinds::mko, tenv); }
+type_t wildtyp(Session::session_t sess, opt_t<list_t<tvar_t, `H>, `H> tenv) {
+  return new_evar(sess, &Kinds::mko, tenv);
+}
 
 tqual_t empty_tqual(seg_t loc) { return Tqual(false, false, false, false, loc); }
 tqual_t const_tqual(seg_t loc) { return Tqual(true, false, false, true, loc); }
@@ -266,6 +267,10 @@ MAKE_INT_TYPE(nint128_type, None, Int128_sz);
 MAKE_INT_TYPE(sintptr_type, Signed, IntPtr_sz);
 MAKE_INT_TYPE(uintptr_type, Unsigned, IntPtr_sz);
 MAKE_INT_TYPE(nintptr_type, None, IntPtr_sz);
+MAKE_INT_TYPE(bool_type, Unsigned, Bool_sz);
+MAKE_INT_TYPE(ptrdiff_type, Signed, Size_sz);
+MAKE_INT_TYPE(size_type, Unsigned, Size_sz);
+MAKE_INT_TYPE(nsize_type, None, Size_sz);
 
 MAKE_FLOAT_TYPE(float_type, 0);
 MAKE_FLOAT_TYPE(double_type, 1);
@@ -286,22 +291,17 @@ static datacon(TyCon, ThinCon);
 static datacon(TyCon, JoinCon);
 static datacon(TyCon, AqualsCon);
 
-static int cvar_index = 3;
-
-cvartype_t cvar_type(opt_t<kind_t, `H> ok) {
-  return new Cvar(ok, NULL, -(cvar_index++), NULL, NULL, NULL, false);
-}
-
-cvartype_t cvar_type_name(opt_t<kind_t, `H> ok, string_t<`H> a) {
-  return new Cvar(ok, NULL, cvar_index++, NULL, (const char *)a, NULL, false);
+cvartype_t cvar_type(Session::session_t sess, opt_t<kind_t, `H> ok) {
+  let cv           = new Cvar(ok, NULL, -(sess->cvars++), NULL, NULL);
+  sess->bound_vars = new List(cv, sess->bound_vars);
+  return cv;
 }
 
 cvartype_t fatconst() {
   static type_opt_t _fatconst = NULL;
   if (_fatconst)
     return _fatconst;
-  _fatconst = new Cvar(&Kinds::ptrbko, fat_bound_type, 1, NULL, "fatconst", "constant", true);
-  BansheeIf::add_constant("fat", _fatconst);
+  _fatconst = new Cvar(&Kinds::ptrbko, fat_bound_type, 1, NULL, "fatconst");
   return (cvartype_t)_fatconst;
 }
 
@@ -309,8 +309,7 @@ cvartype_t thinconst() {
   static type_opt_t _thinconst = NULL;
   if (_thinconst)
     return _thinconst;
-  _thinconst = new Cvar(&Kinds::ptrbko, bounds_one(), 2, NULL, "thinconst", "constant", false);
-  BansheeIf::add_constant("thin", _thinconst);
+  _thinconst = new Cvar(&Kinds::ptrbko, bounds_one(), 2, NULL, "thinconst");
   return (cvartype_t)_thinconst;
 }
 
@@ -395,6 +394,10 @@ type_t int_type(sign_t sn, size_of_t sz) {
           return sint128_type;
         case IntPtr_sz:
           return sintptr_type;
+        case Size_sz:
+          return ptrdiff_type;
+        case Bool_sz:
+          return bool_type;
         default:
           return slonglong_type;
       }
@@ -415,6 +418,10 @@ type_t int_type(sign_t sn, size_of_t sz) {
           return uint128_type;
         case IntPtr_sz:
           return uintptr_type;
+        case Size_sz:
+          return size_type;
+        case Bool_sz:
+          return bool_type;
         default:
           return ulonglong_type;
       }
@@ -436,6 +443,10 @@ type_t int_type(sign_t sn, size_of_t sz) {
           return nint128_type;
         case IntPtr_sz:
           return nintptr_type;
+        case Size_sz:
+          return nsize_type;
+        case Bool_sz:
+          return bool_type;
         default:
           return nlonglong_type;
       }
@@ -458,7 +469,7 @@ type_t thin_bounds_exp(exp_t e) { return thin_bounds_type(valueof_type(e)); }
 
 type_t thin_bounds_int(unsigned int i) {
   exp_t e = uint_exp(i, 0);
-  e->topt = uint_type;
+  e->topt = size_type;
   return thin_bounds_exp(e);
 }
 
@@ -667,9 +678,7 @@ type_t compress(type_t t) {
     case &TypedefType(_, _, _, NULL):
       return t;
 
-    case &Cvar(_, *t2, _, bv, ...):
-      if (bv)
-        BansheeIf::resolve(t);
+    case &Cvar(_, *t2, ...):
       if (!*t2)
         return t;
       fallthru(t2);
@@ -684,7 +693,7 @@ type_t compress(type_t t) {
 
     case &ValueofType(e):
       // reduce the expression
-      Evexp::eval_const_uint_exp(e);
+      Evexp::eval_const_uint_exp(NULL, e);
 
       // get rid of any unnecessary casts
       while (true)
@@ -695,6 +704,7 @@ type_t compress(type_t t) {
             switch (compress(t2)) {
               case &AppType(&IntCon(Unsigned, Int_sz), _):
               case &AppType(&IntCon(Unsigned, Long_sz), _):
+              case &AppType(&IntCon(Unsigned, Size_sz), _):
                 switch (e2->r) {
                   case &Valueof_e(_):
                     e = e2;
@@ -1223,15 +1233,16 @@ type_decl_t datatype_tdecl(scope_t s, typedef_name_t n, list_t<tvar_t, `H> ts,
 //   int (@f(void (@g)()))(float)
 // We do this in the parser by constructing every function type using
 // function_type, rather than mucking with the typechecker/unifier/etc.
-type_t function_type(list_t<tvar_t, `H> tvs, type_opt_t eff_type, tqual_t ret_tqual,
-                     type_t ret_type, list_t<$(var_opt_t, tqual_t, type_t) @`H, `H> args,
-                     bool c_varargs, vararg_info_t *`H cyc_varargs, list_t<effconstr_t, `H> effc,
+type_t function_type(Session::session_t sess, list_t<tvar_t, `H> tvs, type_opt_t eff_type,
+                     tqual_t ret_tqual, type_t ret_type,
+                     list_t<$(var_opt_t, tqual_t, type_t) @`H, `H> args, bool c_varargs,
+                     vararg_info_t *`H cyc_varargs, list_t<effconstr_t, `H> effc,
                      list_t<$(type_t, type_t) @`H, `H> qb, attributes_t atts, exp_opt_t chks,
                      exp_opt_t req, exp_opt_t ens, exp_opt_t thrws) {
   for (let args2 = args; args2 != NULL; args2 = args2->tl)
-    (*args2->hd)[2] = pointer_expand((*args2->hd)[2], true);
+    (*args2->hd)[2] = pointer_expand(sess, (*args2->hd)[2], true);
   return new FnType(FnInfo {
-    .tvars = tvs, .ret_tqual = ret_tqual, .ret_type = pointer_expand(ret_type, false),
+    .tvars = tvs, .ret_tqual = ret_tqual, .ret_type = pointer_expand(sess, ret_type, false),
     .effect = eff_type, .args = args, .c_varargs = c_varargs, .cyc_varargs = cyc_varargs,
 #if 0
     .rgn_po = NULL,
@@ -1246,10 +1257,11 @@ type_t function_type(list_t<tvar_t, `H> tvs, type_opt_t eff_type, tqual_t ret_tq
 // MWH: use RgnKind here rather than TopRgnKind for fresh evars;
 //   function pointers can't be unique at the moment
 // NKS: same requirement translates to al_qual_type
-type_t pointer_expand(type_t t, bool fresh_evar) {
+type_t pointer_expand(Session::session_t sess, type_t t, bool fresh_evar) {
   switch (compress(t)) {
     case &FnType(_):
-      let rtyp = fresh_evar ? new_evar(new Opt(&Kinds::ek), NULL) : heap_rgn_type;
+      let rtyp =
+          fresh_evar ? new_evar(sess, new Opt(&Kinds::ek), NULL) : heap_rgn_type;
       return at_type(t, rtyp, al_qual_type, empty_tqual(0), false_type, false_type);
 
     default:
@@ -1362,11 +1374,11 @@ stringptr_t fieldname(int i) {
   static stringptr_t field_names_v[1] = {&f0};
   static stringptr_t ? field_names    = field_names_v;
 
-  unsigned int fsz = numelts(field_names);
+  size_t fsz = numelts(field_names);
   if (i >= fsz)
     field_names = new {
       for
-        j < i + 1 : j < fsz ? field_names[j] : new (string_t) aprintf("f%d", j)
+        j < i + 1 : j < fsz ? field_names[j] : new (string_t) aprintf("f%d", (int)j)
     };
   return field_names[i];
 }
@@ -1730,10 +1742,10 @@ void visit_stmt(bool(@f1)(`a, exp_t), bool(@f2)(`a, stmt_t),
  */
 
 static void i_visit_type(bool(@f)(`a, type_t),
-                          `a env, type_t t, Hashtable::table_t<type_t, intptr_t>);
+                          `a env, type_t t, Hashtable::table_t<type_t, int>);
 
 static void i_visit_tycon_types(bool(@f)(`a, type_t),
-                     `a env, tycon_t t, Hashtable::table_t<type_t, intptr_t> seen) {
+                     `a env, tycon_t t, Hashtable::table_t<type_t, int> seen) {
   switch (t) {
     case &DatatypeFieldCon({.KnownDatatypefield = $(dtd, dtf)}):
       let ts = dtf->typs;
@@ -1774,8 +1786,8 @@ static void i_visit_tycon_types(bool(@f)(`a, type_t),
 
 // walk over the structure of a type
 static void i_visit_type(bool(@f)(`a, type_t),
-              `a env, type_t t, Hashtable::table_t<type_t, intptr_t> seen) {
-  if (Hashtable::lookup_opt(seen, t))
+              `a env, type_t t, Hashtable::table_t<type_t, int> seen) {
+  if (Hashtable::member(seen, t))
     return;
   Hashtable::insert(seen, t, 1);
 
@@ -1886,7 +1898,7 @@ int hash_ptr(`a a) { return (unsigned int)a; }
 
 void visit_type(bool(@f)(`a, type_t), `a env, type_t t) {
   region r;
-  Hashtable::table_t<type_t, intptr_t> seen = Hashtable::rcreate(r, 20, cmp_ptr, hash_ptr);
+  Hashtable::table_t<type_t, int> seen = Hashtable::rcreate(r, 20, cmp_ptr, hash_ptr);
   i_visit_type(f, env, t, seen);
 }
 

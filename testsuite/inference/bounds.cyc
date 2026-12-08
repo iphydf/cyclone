@@ -1,0 +1,16 @@
+# 1 "bounds.cyc"
+// `sum` steps through the array, so under `--inf` the parameter gets a fat
+// bound. `first` only reads the first element, and the parameter stays thin.
+int sum(int *p, int n) {
+  int s = 0;
+  for (int i = 0; i < n; i++, p++)
+    s += *p;
+  return s;
+}
+
+int first(int *q) { return *q; }
+
+int main(void) {
+  int a[3] = {1, 2, 3};
+  return sum(a, 3) + first(a) == 7 ? 0 : 1;
+}

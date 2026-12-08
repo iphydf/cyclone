@@ -1,0 +1,3 @@
+// A parser error that ends the parse: types for type variables.
+struct TypeParams<int>;  // expect-error {{expecting a list of type variables, not types}}
+int not_reached = ;

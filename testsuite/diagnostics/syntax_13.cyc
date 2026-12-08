@@ -1,0 +1,4 @@
+// A parser error that ends the parse: a type variable for a pointer bound.
+int pad;
+int *{`a} bound_type_var;  // expect-error {{Type variable not permitted in pointer bound}}
+int not_reached = ;

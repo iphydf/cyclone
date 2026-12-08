@@ -49,6 +49,10 @@ extern void _init_exceptions();  // defined in runtime_exception.c
 extern void _init_regions();     // defined in runtime_memory.c
 extern void _init_stack();       // defined in runtime_stack.c
 
+// The outermost exception handler, which main installs.
+extern struct _handler_cons top_handler;  // defined in runtime_exception.c
+extern void _uncaught_exception(void);    // defined in runtime_exception.c
+
 /* This is called when the program is finished, to finalize
    any profiling or other bookkeeping. */
 extern void _fini_regions();  // defined in runtime_memory.c

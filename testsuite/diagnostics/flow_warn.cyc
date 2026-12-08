@@ -1,0 +1,26 @@
+// Flow analysis (`new_control_flow.cyc`).
+
+#include <core.h>
+
+void free_outer_param(int *`U *`U x) __attribute__((consume(1))) {
+  Core::ufree(x);  // expect-warning {{argument may contain live alias-free pointers}}
+}
+
+void free_outer() {
+  int *`U *`U x = unew (unew 1);
+  Core::ufree(x);  // expect-warning {{argument may still contain alias-free pointers}}
+}
+
+struct Owner { int *`U p; };
+void free_owner() {
+  struct Owner *`U x = unew Owner{unew 1};
+  Core::ufree(x);  // expect-warning {{argument may still contain alias-free pointers}}
+}
+
+int break_switch(int x) {
+  switch (x) { default: break; }  // expect-warning {{break may cause function not to return a value}}
+}
+
+int break_loop(int x) {
+  while (1) { break; }  // expect-warning {{break may cause function not to return a value}}
+}

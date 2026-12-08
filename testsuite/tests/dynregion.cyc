@@ -55,7 +55,7 @@ int main() {
     d = rnew (h) List(i,d);
 
   for (_ l = d; l != NULL; l = l->tl)
-    printf("%d ",l->hd);
+    printf("%d ",(int)l->hd);
   }
   printf("\n");
   // Finally, destroy the key and the region

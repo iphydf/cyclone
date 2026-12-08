@@ -42,7 +42,21 @@ seg_t segment_join(seg_t s1, seg_t s2) {
 }
 bool segment_equals(seg_t s1, seg_t s2) { return (s1 == s2); }
 
+static resolver_opt_t resolver = NULL;
+
+resolver_opt_t set_resolver(resolver_opt_t r) {
+  let old  = resolver;
+  resolver = r;
+  return old;
+}
+
 mstring_t string_of_loc(seg_t seg) {
+  struct Place *place = resolver == NULL ? NULL : Fn::apply(resolver, seg);
+  if (place != NULL) {
+    if (use_gcc_style_location)
+      return aprintf("%s:%u", place->file, place->line);
+    return aprintf("%s:%u:%u", place->file, place->line, place->col);
+  }
   let $(source, loc) = seg_to_loc(seg);
   Lineno::pos_t pos  = Lineno::pos_of_abs(source, loc);
   if (use_gcc_style_location)

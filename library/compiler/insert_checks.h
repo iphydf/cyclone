@@ -37,7 +37,8 @@ namespace InsertChecks {
   extern_datacon(Absyn::AbsynAnnot, NullAndFatBound);
   extern_datacon(Absyn::AbsynAnnot, FatBound);
 
-  void insert_checks(List::list_t<Absyn::decl_t, `H>, JumpAnalysis::jump_anal_res_t, bool);
+  void insert_checks(Session::session_t, List::list_t<Absyn::decl_t, `H>,
+                     JumpAnalysis::jump_anal_res_t, bool);
 }  // namespace InsertChecks
 
 #endif

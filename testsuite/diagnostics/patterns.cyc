@@ -1,0 +1,132 @@
+// Patterns and statements (`tcpat.cyc`, `tcstmt.cyc`).
+namespace Core { struct DynamicRegion<`r::E>; }
+struct S { int x; int y; };
+struct Abstract;
+struct Array { int a[3]; int n; };
+struct Exists { <`a::A> `a *x; };
+struct Unique { int *@aqual(UNIQUE) p; };
+union U { int i; int j; };
+enum E { K1, K2 };
+datatype D { A(int), B };
+datatype Poly<`a> { P(`a) };
+@extensible datatype X { XA(int), XB };
+datatype exn { MyExn(int) };
+int g();
+
+void abstract_struct(struct Abstract *x) {
+  let &Abstract{.x = a} = x;  // expect-error {{can't destructure an abstract struct Abstract}}
+}
+
+void too_many_existentials(struct S *x) {
+  let &S{<`a> .x = a, .y = b} = x;  // expect-error {{too many existential type variables in pattern}}
+}
+
+void non_constant_case(int x, int y) {
+  switch (x) {
+  case y + 1: break;  // expect-error {{non-constant expression in case pattern}}
+  default: break;
+  }
+}
+
+void unknown_constant_case(int x) {
+  switch (x) {
+  case sizeof(struct Exists): break;  // expect-error {{cannot evaluate expression at compile time}}
+  case 1: break;
+  default: break;
+  }
+}
+
+void array_variable(struct Array s) {
+  let Array{.a = a, .n = n} = s;  // expect-error {{array reference would point into unknown/unallowed region}}
+}
+
+void abstract_member(struct Exists *e) {
+  let &Exists{<`a> .x = &y} = e;  // expect-error {{pattern would point to an abstract member}}
+}
+
+void alias_region_mismatch(int *x) {
+  let alias<`r> int *`H y = x;  // expect-error {{Mismatched effect variables in alias pattern:`H, `r}} expect-error {{cannot alias value of type int *`GE1 to type int *}}
+}
+
+void alias_array(struct Array s) {
+  let Array{.a = alias<`r> int *`r a, .n = n} = s;  // expect-error {{array reference would point into unknown/unallowed region}} expect-error {{alias requires pointer type}} expect-error {{cannot alias value of type int [3U] to type int *@aqual(`EQ1)`r}}
+}
+
+void alias_abstract_member(struct Exists *e) {
+  let &Exists{<`a> .x = &alias<`r> int *`r y} = e;  // expect-error {{pattern would point to an abstract member}} expect-error {{alias requires pointer type}} expect-error {{cannot alias value of type `a to type int *@aqual(`EQ1)`r}}
+}
+
+void reference_without_region(int x) {
+  let *y = x;  // expect-error {{* pattern would point into an unknown/unallowed region}}
+}
+
+void reference_to_unique(struct Unique *@aqual(UNIQUE) s) {
+  let &Unique{.p = *y} = s;  // expect-error {{* pattern cannot take the address of an alias-free path}} expect-error {{reference pattern not allowed on alias-free pointers}}
+}
+
+void unique_in_datatype(datatype Poly.P<int *@aqual(UNIQUE)> *x) {
+  let &P(p) = x;  // expect-error {{pattern dereferences an alias-free-pointer from a non-unique path}}
+}
+
+void existentials_in_tuple() {
+  let &{<`a> c, d} = new $(1, 2);  // expect-error {{bad existentially-bound type variables}}
+}
+
+void wrong_argument_type(datatype D @x) {
+  switch (x) {
+  case &A(NULL): break;  // expect-error {{A expects argument type int not `EA1 *{`EPTRBND2}@aqual(`EQ3)`EE4}}
+  default: break;
+  }
+}
+
+void missing_case(datatype D @d) {
+  switch (d) {  // expect-error {{patterns may not be exhaustive.}}
+  case &A(x): break;
+  }
+}
+
+void missing_case_extensible(datatype X @d) {
+  switch (d) {  // expect-error {{patterns may not be exhaustive.}}
+  case &XA(x): break;
+  }
+}
+
+void guard_in_catch() {
+  try { g(); } catch {
+  case &MyExn(x) && x == 3: break;  // expect-error {{&&-clauses not supported in exception handlers.}}
+  }
+}
+
+void redundant_catch() {
+  try { g(); } catch {
+  case &MyExn(x): break;
+  case &MyExn(y): break;  // expect-error {{redundant pattern (check for misspelled constructors in earlier patterns)}}
+  default: break;
+  }
+}
+
+void guard_with_effect(int x) {
+  switch (x) {
+  case 1 && g() == 2: break;  // expect-error {{cannot show &&-clause in pattern has no effects}}
+  default: break;
+  }
+}
+
+void open_aliasable_key(struct Core::DynamicRegion<`r> @k) {
+  region h = open(k);  // expect-error {{open is allowed only on unique or reference-counted keys}}
+}
+
+void untagged_union(union U *x) {
+  switch (x) {
+  case &U{.i = 1}: break;  // expect-error {{patterns on untagged unions not yet supported.}}
+  default: break;
+  }
+}
+
+void no_pattern_type(int x) {
+  let &{.x = a} = x;  // expect-error {{cannot determine pattern type}} expect-error {{pattern type}}
+}
+
+void tuple_pattern_for_int(int x) {
+  let $(a, b) = x;  // expect-error {{pattern expects aggregate type instead of int}}
+}

@@ -40,25 +40,25 @@ typedef long long int64_t;
 //  sizeof(int)=sizeof(float)=sizeof(void*) and all three zero's are the
 //  same.  Even the old way is a hack because we don't support structs, etc.
 #ifndef NO_CYC_BOUNDS_CHECKS
-#define DO_PLUS_FN(t)                                              \
-  do {                                                             \
-    t *__orig_x = (t *)(orig_x);                                   \
-    unsigned int _czs_temp;                                        \
-    if ((__orig_x) == 0)                                           \
-      _throw_null_fn(filename, lineno);                            \
-    if (orig_i < 0 || orig_sz == 0)                                \
-      _throw_arraybounds_fn(filename, lineno);                     \
-    for (_czs_temp = orig_sz - 1; _czs_temp < orig_i; _czs_temp++) \
-      if (__orig_x[_czs_temp] == 0)                                \
-        _throw_arraybounds_fn(filename, lineno);                   \
-    return __orig_x + orig_i;                                      \
+#define DO_PLUS_FN(t)                                                      \
+  do {                                                                     \
+    t *__orig_x = (t *)(orig_x);                                           \
+    size_t _czs_temp;                                                      \
+    if ((__orig_x) == 0)                                                   \
+      _throw_null_fn(filename, lineno);                                    \
+    if (orig_i < 0 || orig_sz == 0)                                        \
+      _throw_arraybounds_fn(filename, lineno);                             \
+    for (_czs_temp = orig_sz - 1; _czs_temp < (size_t)orig_i; _czs_temp++) \
+      if (__orig_x[_czs_temp] == 0)                                        \
+        _throw_arraybounds_fn(filename, lineno);                           \
+    return __orig_x + orig_i;                                              \
   } while (0)
 
-char *_zero_arr_plus_char_fn(char *orig_x, unsigned int orig_sz, int orig_i, const char *filename,
+char *_zero_arr_plus_char_fn(char *orig_x, size_t orig_sz, ptrdiff_t orig_i, const char *filename,
                              unsigned lineno) {
   DO_PLUS_FN(char);
 }
-void *_zero_arr_plus_other_fn(unsigned t, void *orig_x, unsigned orig_sz, int orig_i,
+void *_zero_arr_plus_other_fn(size_t t, void *orig_x, size_t orig_sz, ptrdiff_t orig_i,
                               const char *filename, unsigned lineno) {
   switch (t) {
     case 1:
@@ -83,7 +83,7 @@ void *_zero_arr_plus_other_fn(unsigned t, void *orig_x, unsigned orig_sz, int or
 #define DO_GET_SIZE(t)                    \
   do {                                    \
     const t *_gres_x = (const t *)orig_x; \
-    unsigned _gres = 0;                   \
+    size_t _gres = 0;                     \
     if (_gres_x != 0) {                   \
       _gres = orig_offset;                \
       _gres_x += orig_offset - 1;         \
@@ -95,8 +95,8 @@ void *_zero_arr_plus_other_fn(unsigned t, void *orig_x, unsigned orig_sz, int or
     return _gres;                         \
   } while (0)
 
-unsigned _get_zero_arr_size_char(const char *orig_x, unsigned orig_offset) { DO_GET_SIZE(char); }
-unsigned _get_zero_arr_size_other(unsigned t, const void *orig_x, unsigned orig_offset) {
+size_t _get_zero_arr_size_char(const char *orig_x, size_t orig_offset) { DO_GET_SIZE(char); }
+size_t _get_zero_arr_size_other(size_t t, const void *orig_x, size_t orig_offset) {
   switch (t) {
     case 1:
       DO_GET_SIZE(int8_t);
@@ -116,25 +116,26 @@ unsigned _get_zero_arr_size_other(unsigned t, const void *orig_x, unsigned orig_
 
 /* Does in-place addition of a zero-terminated pointer (x += e and ++x).
    Note that this expands to call _zero_arr_plus_<type>_fn. */
-char *_zero_arr_inplace_plus_char_fn(char **x, int orig_i, const char *filename, unsigned lineno) {
+char *_zero_arr_inplace_plus_char_fn(char **x, ptrdiff_t orig_i, const char *filename,
+                                     unsigned lineno) {
   *x = _zero_arr_plus_char_fn(*x, 1, orig_i, filename, lineno);
   return *x;
 }
-void *_zero_arr_inplace_plus_other_fn(unsigned t, void **x, int orig_i, const char *filename,
+void *_zero_arr_inplace_plus_other_fn(size_t t, void **x, ptrdiff_t orig_i, const char *filename,
                                       unsigned lineno) {
   *x = _zero_arr_plus_other_fn(t, *x, 1, orig_i, filename, lineno);
   return *x;
 }
 
 /* Does in-place increment of a zero-terminated pointer (e.g., x++). */
-char *_zero_arr_inplace_plus_post_char_fn(char **x, int orig_i, const char *filename,
+char *_zero_arr_inplace_plus_post_char_fn(char **x, ptrdiff_t orig_i, const char *filename,
                                           unsigned lineno) {
   char *_zap_res = *x;
   *x = _zero_arr_plus_char_fn(_zap_res, 1, orig_i, filename, lineno);
   return _zap_res;
 }
-void *_zero_arr_inplace_plus_post_voidstar_fn(unsigned t, void **x, int orig_i,
-                                              const char *filename, unsigned lineno) {
+void *_zero_arr_inplace_plus_post_other_fn(size_t t, void **x, ptrdiff_t orig_i,
+                                           const char *filename, unsigned lineno) {
   void **_zap_res = *x;
   *x = _zero_arr_plus_other_fn(t, _zap_res, 1, orig_i, filename, lineno);
   return _zap_res;
@@ -144,7 +145,7 @@ void *_zero_arr_inplace_plus_post_voidstar_fn(unsigned t, void **x, int orig_i,
    the size of the pointer's type.  Note that this can't be a macro
    if we're to get initializers right. */
 struct _fat_ptr _fat_ptr_decrease_size(struct _fat_ptr x, size_t sz, size_t numelts) {
-  unsigned delta = sz * numelts;
+  size_t delta = sz * numelts;
   /* Don't let someone decrease the size so much that it wraps around.
    * This is crucial to get NULL right. */
   if (x.last_plus_one - x.base >= delta)

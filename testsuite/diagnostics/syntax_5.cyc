@@ -1,0 +1,7 @@
+// A parser error that ends the parse: old-style parameters, wrong number.
+int old_style(a, b)  // expect-error {{wrong number of parameter declarations in old-style function declaration}}
+  int a;
+{
+  return a;
+}
+int not_reached = ;

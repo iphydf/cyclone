@@ -33,7 +33,15 @@ namespace Tctyp {
   // * add default effects for function types
 
   void check_valid_toplevel_type(Tc::tc_context_t, seg_t, Tcenv::tenv_t, type_t);
+  // Of the type variables of a declaration, those used by reference (under a
+  // pointer, in an array or in a tuple) get kind P. Call
+  // clear_by_reference before checking each declaration.
+  void settle_by_reference(Session::session_t sess, seg_t, List::list_t<tvar_t>);
+  void clear_by_reference(Session::session_t sess);
   void check_fndecl_valid_type(Tc::tc_context_t, seg_t, Tcenv::tenv_t, fndecl_t);
+  // Check the argument of each `aligned` attribute: type-check it and
+  // evaluate it.
+  void check_aligned_atts(Tc::tc_context_t, Tcenv::tenv_t, attributes_t);
 
   // DJG: not sure how out of date this next comment is
   // Ensures that the resulting free variables

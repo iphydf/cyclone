@@ -18,6 +18,7 @@
 
 #ifndef BASE64_H
 #define BASE64_H
+#include "core.h"  // for size_t
 namespace Base64 {
 
   /*** \subsection{\texttt{<base64.h>}} */
@@ -47,13 +48,13 @@ namespace Base64 {
        of Hello.
   */
 
-  unsigned int encoding_length(unsigned int len);
+  size_t encoding_length(size_t len);
   /** [encoding_length(len)] returns the number of characters needed
       to encode [len] characters in base 64. */
 
 int encode(const char ?@nozeroterm src,
            char ?dest,
-           unsigned int src_len);
+           size_t src_len);
 /** [encode(src,dest,src_len)] puts the encoding of the first
     [src_len] characters of [src] into [dest].  It returns 1 on
     error and 0 on success.*/
@@ -66,7 +67,7 @@ char ? aencode_zeroterm(const char ? src);
     base 64 encoding of [src].  [src] is assumed to be zero
     terminated. */
 
-unsigned int decoding_length(const char ?src);
+size_t decoding_length(const char ?src);
 /** [dencoding_length(len)] returns the number of characters needed
     for the decoding of [src]. */
 int decode(const char ?src, char?@nozeroterm dest);

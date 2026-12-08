@@ -1,0 +1,3 @@
+// A parser error that ends the parse: type parameters after the arguments.
+int late_type_params(int a)<`a>;  // expect-error {{type parameters must appear before function arguments in declarator}}
+int not_reached = ;

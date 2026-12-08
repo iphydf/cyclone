@@ -1,0 +1,7 @@
+// This file isn't inferred, and `total` keeps the bounds that `steps` gave it.
+#include "cyclone/testsuite/inference/steps.h"
+
+int main(void) {
+  int a[3] = {1, 2, 3};
+  return total(a, 3) == 6 ? 0 : 1;
+}

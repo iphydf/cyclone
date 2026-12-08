@@ -53,10 +53,18 @@ namespace Tcpat {
   typedef datatype Decision *decision_opt_t;
 }  // namespace Tcpat
 
-namespace BansheeIf {
-  extern datatype BansheeVar;
-  typedef datatype BansheeVar *bvar_t;
-}  // namespace BansheeIf
+namespace Bounds {
+  extern struct Node;
+  typedef struct Node *bvar_t;
+}  // namespace Bounds
+
+// The session of a compilation is in `session.h`. The functions below that
+// make variables count them in it.
+namespace Session {
+  extern struct Session;
+  typedef struct Session @session_t;
+  typedef struct Session *session_opt_t;
+}  // namespace Session
 
 namespace Absyn {
   using Core;
@@ -175,6 +183,8 @@ namespace Absyn {
     LongLong_sz,
     Int128_sz,
     IntPtr_sz,  // intptr_t
+    Bool_sz,    // _Bool
+    Size_sz,    // size_t and ptrdiff_t
   };
 
   // for integral types
@@ -216,10 +226,11 @@ namespace Absyn {
   };
 
   EXTERN_ABSYN enum KindQual {
-    // BoxKind <= MemKind <= AnyKind
-    AnyKind,  // kind of all types, including abstract structs
-    MemKind,  // excludes abstract structs
-    BoxKind,  // excludes types whose values dont go in general-purpose registers
+    // WordKind <= BoxKind <= MemKind <= AnyKind
+    AnyKind,   // kind of all types, including abstract structs
+    MemKind,   // excludes abstract structs
+    BoxKind,   // excludes types whose values dont go in general-purpose registers
+    WordKind,  // a word in memory: pointers and intptr_t
 #if 0
     RgnKind,    // regions
 #endif
@@ -465,8 +476,8 @@ namespace Absyn {
     // kind filled in by tctyp
     // type_opt_t is used if the variable is unified with a constant
     // int is a unique id for printing only; referential equality fixed during binding
-    // char* is a name derived from the context used when persisting the constraint graph
-    Cvar(opt_t<kind_t>, type_opt_t, int, BansheeIf::bvar_t, const char *, const char *, bool);
+    // char* is the name of a constant
+    Cvar(opt_t<kind_t>, type_opt_t, int, Bounds::bvar_t, const char *);
     PointerType(ptr_info_t);  // t*, t?, t@, etc.  BoxKind when not Unknown_b
     ArrayType(array_info_t);  // MemKind
     FnType(fn_info_t);        // MemKind
@@ -494,6 +505,7 @@ namespace Absyn {
   EXTERN_ABSYN enum Format_Type {
     Printf_ft,
     Scanf_ft,
+    Strftime_ft,
   };
 
   EXTERN_ABSYN enum Access_Type {
@@ -546,10 +558,13 @@ namespace Absyn {
     WarnUnusedResult_att;
     MayAlias_att;
     VectorSize_att(int);
-    Nonnull_att(list_t<intptr_t>);
+    Nonnull_att(list_t<int>);
     Transparent_union_att;
     Overloadable_att;
     Unavailable_att;
+    Returns_twice_att;
+    Nodebug_att;
+    Warning_att(string_t);
   };
 
   // used when parsing/pretty-printing function definitions.
@@ -1082,14 +1097,16 @@ namespace Absyn {
   type_t app_type(tycon_t, ... type_t);
   // return a fresh type variable of the given kind that can be unified
   // only with types whose free type variables are drawn from tenv.
-  type_t new_evar(opt_t<kind_t, `H> k, opt_t<list_t<tvar_t, `H>, `H> tenv);
+  type_t new_evar(Session::session_t, opt_t<kind_t, `H> k, opt_t<list_t<tvar_t, `H>, `H> tenv);
   // any memory type whose free type variables are drawn from the given list
-  type_t wildtyp(opt_t<list_t<tvar_t, `H>, `H>);
+  type_t wildtyp(Session::session_t, opt_t<list_t<tvar_t, `H>, `H>);
   type_t int_type(sign_t, size_of_t);
   // unsigned types
-  extern type_t char_type, uchar_type, ushort_type, uint_type, ulong_type, ulonglong_type, uint128_type, uintptr_type;
+  extern type_t char_type, uchar_type, ushort_type, uint_type, ulong_type, ulonglong_type,
+      uint128_type, uintptr_type, bool_type, size_type;
   // signed types
-  extern type_t schar_type, sshort_type, sint_type, slong_type, slonglong_type, sint128_type, sintptr_type;
+  extern type_t schar_type, sshort_type, sint_type, slong_type, slonglong_type, sint128_type,
+      sintptr_type, ptrdiff_type;
   // float, double, long double, wchar_t
   extern type_t float_type, double_type, long_double_type, float128_type, wchar_type();
   type_t gen_float_type(unsigned);
@@ -1133,8 +1150,7 @@ namespace Absyn {
   ptrbound_t thin_bounds_exp(exp_t);
   ptrbound_t thin_bounds_int(unsigned int);
   ptrbound_t bounds_one();  // thin_bounds_int(1) (good for sharing)
-  cvartype_t cvar_type(opt_t<kind_t, `H>);
-  cvartype_t cvar_type_name(opt_t<kind_t, `H>, string_t<`H>);
+  cvartype_t cvar_type(Session::session_t, opt_t<kind_t, `H>);
   cvartype_t fatconst();
   cvartype_t thinconst();  //, uniqueconst, refcntconst;
   // pointer types
@@ -1315,8 +1331,9 @@ namespace Absyn {
   type_decl_t datatype_tdecl(scope_t, typedef_name_t, list_t<tvar_t, `H>,
                              opt_t<list_t<datatypefield_t, `H>, `H>, bool is_extensible, seg_t);
 
-  type_t function_type(list_t<tvar_t, `H> tvs, type_opt_t eff_typ, tqual_t ret_tqual,
-                       type_t ret_type, list_t<$(var_opt_t, tqual_t, type_t) @`H, `H> args,
+  type_t function_type(Session::session_t sess, list_t<tvar_t, `H> tvs, type_opt_t eff_typ,
+                       tqual_t ret_tqual, type_t ret_type,
+                       list_t<$(var_opt_t, tqual_t, type_t) @`H, `H> args,
                        bool c_varargs, vararg_info_t *`H cyc_varargs,
 #if 0
                         list_t<$(type_t, type_t) @`H, `H> rgn_po,
@@ -1326,7 +1343,7 @@ namespace Absyn {
                        exp_opt_t ensures_clause, exp_opt_t throws_clause);
   // turn t f (t1, ..., tn) into t (@f) (t1, ..., tn) -- when fresh_evar is
   // true, generates a fresh evar for the region of f else uses `H
-  type_t pointer_expand(type_t, bool fresh_evar);
+  type_t pointer_expand(Session::session_t sess, type_t, bool fresh_evar);
   // returns true when the expression is a valid left-hand-side
   bool is_lvalue(exp_t);
   // returns true when the expression has no side effects

@@ -672,6 +672,10 @@ cstub {
 ;
 
 fcntl.h:
+cpp {
+  // mingw defines mode_t and pid_t only in sys/types.h.
+  #include <sys/types.h>
+}
 include {
   F_DUPFD
   F_GETFD
@@ -700,6 +704,7 @@ include {
   O_RSYNC
   O_SYNC
   O_ACCMODE
+  O_BINARY
   O_RDONLY
   O_RDWR
   O_WRONLY
@@ -708,7 +713,7 @@ include {
   off_t
   pid_t
 }
-hstub {
+hstub fcntl {
   // FIX: ADV is not supported
 
   datatype FcntlArg<`r::E> {
@@ -718,17 +723,19 @@ hstub {
   typedef datatype FcntlArg<`r>@`r fcntlarg_t<`r>;
 
   extern int fcntl(int fd, int cmd, ... inject fcntlarg_t);
+}
+hstub open {
   extern int open(const char *, int, ... mode_t);
+}
+hstub creat {
   // FIX: should arg be non-NULL?
   extern "C" int creat(const char *,mode_t);
 }
-cycstub {
+cycstub fcntl {
   namespace Cfcntl {
     extern "C" int fcntl(int fd, int cmd);
     extern "C" int fcntl_with_arg(int fd, int cmd, long arg);
     extern "C" int fcntl_with_lock(int fd, int cmd, struct flock *lock);
-    extern "C" int open_without_mode(const char *,int);
-    extern "C" int open_with_mode(const char *,int,mode_t);
   }
   static datatype exn.Failure __fcntl_failure =
     Failure("fcntl: too many args");
@@ -740,7 +747,12 @@ cycstub {
     case &Flock(lock): return Cfcntl::fcntl_with_lock(fd, cmd, lock);
     }
   }
-
+}
+cycstub open {
+  namespace Cfcntl {
+    extern "C" int open_without_mode(const char *,int);
+    extern "C" int open_with_mode(const char *,int,mode_t);
+  }
   int open(const char * s, int i, ... mode_t ms) {
     /* Note: if open is called with more than 3 arguments, the
        additional args are simply ignored. */
@@ -750,7 +762,7 @@ cycstub {
       return Cfcntl::open_without_mode(s,i);
   }
 }
-cstub {
+cstub fcntl {
   #include "cyc_include.h"
   #include <fcntl.h>
   int fcntl_with_arg(int fd, int cmd, long arg) {
@@ -760,7 +772,11 @@ cstub {
   int fcntl_with_lock(int fd, int cmd, void *lock) {
     return fcntl(fd, cmd, lock);
   }
-
+}
+cstub open {
+  #include "cyc_include.h"
+  #include <fcntl.h>
+  #include <sys/types.h>
   int open_with_mode(const char * s, int flags, mode_t m) {
     return open(s,flags,m);
   }
@@ -2125,7 +2141,7 @@ cycstub poll {
     Failure("poll called with out-of-bounds pointer");
   int poll(struct pollfd?a, nfds_t b, int c) {
     if (!a) throw &__poll_failure_1;
-    int len = numelts(a);
+    size_t len = numelts(a);
     if (len < 1) throw &__poll_failure_2;
     return Cpoll::poll((struct pollfd @{0})a,
                        (b<(nfds_t)len)?b:(nfds_t)len,
@@ -2341,6 +2357,7 @@ include {
   SIG_HOLD
   sigset_t
 }
+omitvariables { sigaction }
 hstub {
   // We'd like to
   // include { sigevent sigval stack_t sigstack siginfo_t }
@@ -2548,6 +2565,10 @@ cstub signal {
 }
 hstub sigaction {
   extern "C" struct sigaction fresh_sigaction();
+  // glibc declares `sigaction` with `no_throw`, and musl declares it without.
+  // The declaration here matches the definition below on both.
+  extern int sigaction(int, struct sigaction const *, struct sigaction *)
+    __attribute__((no_throw));
 }
 cycstub sigaction {
   namespace Csignal {
@@ -2761,6 +2782,8 @@ cycstub {
   abstract struct __cycFILE { // must match defn in c stub
     Cstdio::__cFILE *file;
   };
+  // The C stream of a file. Throws `Null_Exception` when the file is closed.
+  static Cstdio::__cFILE @c_file(FILE @f) { return (Cstdio::__cFILE @)f->file; }
 }
 hstub {
   // fromCfile needed by tmp.cyc
@@ -2811,7 +2834,7 @@ cycstub clearerr {
     extern "C" void clearerr(__cFILE @);
   }
   void clearerr(FILE @f) {
-    return Cstdio::clearerr(f->file);
+    return Cstdio::clearerr(c_file(f));
   }
 }
 hstub ctermid {
@@ -2828,8 +2851,9 @@ cycstub fclose {
   static datatype exn.Failure __fclose_failure =
     Failure("fclose: FILE already closed");
   int fclose(FILE @f) {
-    if (f->file == NULL) throw &__fclose_failure;
-    int retc = Cstdio::fclose(f->file);
+    let file = f->file;
+    if (file == NULL) throw &__fclose_failure;
+    int retc = Cstdio::fclose(file);
     f->file = NULL;
     return retc;
   }
@@ -2856,7 +2880,7 @@ cycstub feof {
     extern "C" int feof(__cFILE @);
   }
   int feof(FILE @f) {
-    return Cstdio::feof(f->file);
+    return Cstdio::feof(c_file(f));
   }
 }
 hstub ferror {
@@ -2867,7 +2891,7 @@ cycstub ferror {
     extern "C" int ferror(__cFILE @);
   }
   int ferror(FILE @f) {
-    return Cstdio::ferror(f->file);
+    return Cstdio::ferror(c_file(f));
   }
 }
 hstub fflush {
@@ -2879,7 +2903,7 @@ cycstub fflush {
   }
   int fflush(FILE *f) {
     if (f)
-      return Cstdio::fflush(f->file);
+      return Cstdio::fflush(c_file(f));
     else return Cstdio::fflush(NULL);
   }
 }
@@ -2891,7 +2915,7 @@ cycstub fgetc {
     extern "C" int fgetc(__cFILE @);
   }
   int fgetc(FILE @f) {
-    return Cstdio::fgetc(f->file);
+    return Cstdio::fgetc(c_file(f));
   }
 }
 hstub fgetpos {
@@ -2902,7 +2926,7 @@ cycstub fgetpos {
     extern "C" int fgetpos(__cFILE @, fpos_t @);
   }
   int fgetpos(FILE @f, fpos_t @x) {
-    return Cstdio::fgetpos(f->file,x);
+    return Cstdio::fgetpos(c_file(f),x);
   }
 }
 hstub fgets {
@@ -2920,10 +2944,10 @@ cycstub fgets {
     if (!s) throw &__fgets_failure_1;
     char * @nozeroterm`r result;
     char * @nozeroterm buffer = (char * @nozeroterm)s;
-    unsigned int len = numelts(s);
-    if (len < n) throw &__fgets_failure_2;
+    size_t len = numelts(s);
+    if (len < (size_t)n) throw &__fgets_failure_2;
     // n = (len < n) ? len : n;
-    result = Cstdio::fgets(buffer, n, f->file);
+    result = Cstdio::fgets(buffer, n, c_file(f));
     if (result == NULL)
       return NULL;
     else
@@ -2938,7 +2962,7 @@ cycstub fileno {
     extern "C" int fileno(__cFILE @);
   }
   int fileno(FILE @f) {
-    return Cstdio::fileno(f->file);
+    return Cstdio::fileno(c_file(f));
   }
 }
 
@@ -2953,7 +2977,7 @@ cycstub flockfile {
     extern "C" void flockfile(__cFILE @);
   }
   void flockfile(FILE @f) {
-    return Cstdio::flockfile(f->file);
+    return Cstdio::flockfile(c_file(f));
   }
   #endif
 }
@@ -2983,7 +3007,7 @@ cycstub fputc {
     extern "C" int fputc(int, __cFILE @);
   }
   int fputc(int x, FILE @f) {
-    return Cstdio::fputc(x,f->file);
+    return Cstdio::fputc(x,c_file(f));
   }
 }
 hstub fputs {
@@ -2994,7 +3018,7 @@ cycstub fputs {
     extern "C" int fputs(const char @, __cFILE @);
   }
   int fputs(const char @ x, FILE @f) {
-    return Cstdio::fputs(x,f->file);
+    return Cstdio::fputs(x,c_file(f));
   }
 }
 hstub fread {
@@ -3009,7 +3033,7 @@ cycstub fread {
   size_t fread(char ? @nozeroterm ptr, size_t size, size_t nmemb, FILE @f) {
     if (size == 0 || nmemb > (numelts(ptr) / size))
       throw &__fread_failure;
-    return Cstdio::fread((char * @nozeroterm)ptr, size, nmemb, f->file);
+    return Cstdio::fread((char * @nozeroterm)ptr, size, nmemb, c_file(f));
   }
 }
 hstub freopen {
@@ -3023,13 +3047,13 @@ cycstub freopen {
   }
   FILE *`r r_freopen(region_t<`r> r, const char * filename, const char @modes, FILE @`r f) {
     // Note, filename is allowed to be NULL
-    let cf = Cstdio::freopen(filename,modes,f->file);
+    let cf = Cstdio::freopen(filename,modes,c_file(f));
     return cf ? rnew(r) __cycFILE((Cstdio::__cFILE @)cf) : NULL;
   }
 
   FILE *`H freopen(const char * filename, const char @ modes, FILE @`H f) {
     // Note, filename is allowed to be NULL
-    let cf = Cstdio::freopen(filename,modes,f->file);
+    let cf = Cstdio::freopen(filename,modes,c_file(f));
     return cf ? new __cycFILE((Cstdio::__cFILE @)cf) : NULL;
   }
 
@@ -3066,7 +3090,7 @@ cycstub fseek {
     extern "C" int fseek(__cFILE @, long, int);
   }
   int fseek(FILE @a, long b, int c) {
-    return Cstdio::fseek(a->file,b,c);
+    return Cstdio::fseek(c_file(a),b,c);
   }
 }
 hstub fseeko {
@@ -3080,7 +3104,7 @@ cycstub fseeko {
     extern "C" int fseeko(__cFILE @, off_t, int);
   }
   int fseeko(FILE @a, off_t b, int c) {
-    return Cstdio::fseeko(a->file,b,c);
+    return Cstdio::fseeko(c_file(a),b,c);
   }
   #endif
 }
@@ -3092,7 +3116,7 @@ cycstub fsetpos {
     extern "C" int fsetpos(__cFILE @, const fpos_t @);
   }
   int fsetpos(FILE @f, const fpos_t @b) {
-    return Cstdio::fsetpos(f->file,b);
+    return Cstdio::fsetpos(c_file(f),b);
   }
 }
 hstub ftell {
@@ -3103,7 +3127,7 @@ cycstub ftell {
     extern "C" long ftell(__cFILE @);
   }
   long ftell(FILE @f) {
-    return Cstdio::ftell(f->file);
+    return Cstdio::ftell(c_file(f));
   }
 }
 hstub ftello {
@@ -3117,7 +3141,7 @@ cycstub ftello {
     extern "C" off_t ftello(__cFILE @);
   }
   off_t ftello(FILE @f) {
-    return Cstdio::ftello(f->file);
+    return Cstdio::ftello(c_file(f));
   }
   #endif
 }
@@ -3132,7 +3156,7 @@ cycstub ftrylockfile {
     extern "C" int ftrylockfile(__cFILE @);
   }
   int ftrylockfile(FILE @f) {
-    return Cstdio::ftrylockfile(f->file);
+    return Cstdio::ftrylockfile(c_file(f));
   }
   #endif
 }
@@ -3144,7 +3168,7 @@ cycstub ftryunlockfile {
     extern "C" int ftryunlockfile(__cFILE @);
   }
   int ftryunlockfile(FILE @f) {
-    return Cstdio::ftryunlockfile(f->file);
+    return Cstdio::ftryunlockfile(c_file(f));
   }
 }
 hstub funlockfile {
@@ -3158,7 +3182,7 @@ cycstub funlockfile {
     extern "C" void funlockfile(__cFILE @);
   }
   void funlockfile(FILE @f) {
-    return Cstdio::funlockfile(f->file);
+    return Cstdio::funlockfile(c_file(f));
   }
   #endif
 }
@@ -3177,7 +3201,7 @@ cycstub fwrite {
     if (!ptr) { throw &__fwrite_failure_1; }
     else {
       if (size * nmemb > numelts(ptr)) throw &__fwrite_failure_2;
-      return Cstdio::fwrite((const char @ @nozeroterm)ptr, size, nmemb, f->file);
+      return Cstdio::fwrite((const char @ @nozeroterm)ptr, size, nmemb, c_file(f));
     }
   }
 }
@@ -3189,7 +3213,7 @@ cycstub getc {
     extern "C" int getc(__cFILE @);
   }
   int getc(FILE @f) {
-    return Cstdio::getc(f->file);
+    return Cstdio::getc(c_file(f));
   }
 }
 hstub getchar {
@@ -3214,7 +3238,7 @@ cycstub getc_unlocked {
     extern "C" int getc_unlocked(__cFILE @);
   }
   int getc_unlocked(FILE @f) {
-    return Cstdio::getc_unlocked(f->file);
+    return Cstdio::getc_unlocked(c_file(f));
   }
   #endif
 }
@@ -3231,7 +3255,7 @@ cycstub pclose {
     extern "C" int pclose(__cFILE @);
   }
   int pclose(FILE @f) {
-    return Cstdio::pclose(f->file);
+    return Cstdio::pclose(c_file(f));
   }
 }
 hstub perror {
@@ -3264,7 +3288,7 @@ cycstub putc {
     extern "C" int putc(int, __cFILE @);
   }
   int putc(int x, FILE @f) {
-    return Cstdio::putc(x,f->file);
+    return Cstdio::putc(x,c_file(f));
   }
 }
 hstub putchar {
@@ -3281,7 +3305,7 @@ cycstub putc_unlocked {
     extern "C" int putc_unlocked(int, __cFILE @);
   }
   int putc_unlocked(int x, FILE @f) {
-    return Cstdio::putc_unlocked(x,f->file);
+    return Cstdio::putc_unlocked(x,c_file(f));
   }
   #endif
 }
@@ -3305,7 +3329,7 @@ cycstub rewind {
     extern "C" void rewind(__cFILE @);
   }
   void rewind(FILE @f) {
-    return Cstdio::rewind(f->file);
+    return Cstdio::rewind(c_file(f));
   }
 }
 hstub {
@@ -3336,7 +3360,7 @@ cycstub setvbuf {
   int setvbuf(FILE @f, char ? @nozeroterm`H buf, int type, size_t size) {
     if (!buf && type != _IONBF) throw &__setvbuf_failure_1;
     if (buf && numelts(buf) < size) throw &__setvbuf_failure_2;
-    return Cstdio::setvbuf(f->file,(char * @nozeroterm`H)buf,type,size);
+    return Cstdio::setvbuf(c_file(f),(char * @nozeroterm`H)buf,type,size);
   }
 }
 hstub setbuf {
@@ -3421,7 +3445,7 @@ cycstub ungetc {
     extern "C" int ungetc(int, __cFILE @);
   }
   int ungetc(int x, FILE @f) {
-    return Cstdio::ungetc(x,f->file);
+    return Cstdio::ungetc(x,c_file(f));
   }
 }
 hstub vfprintf {
@@ -3472,7 +3496,7 @@ cycstub getw {
     extern "C" int getw(__cFILE @);
   }
   int getw(FILE @f) {
-    return Cstdio::getw(f->file);
+    return Cstdio::getw(c_file(f));
   }
 }
 hstub putw {
@@ -3484,7 +3508,7 @@ cycstub putw {
     extern "C" int putw(int, __cFILE @);
   }
   int putw(int x, FILE @f) {
-    return Cstdio::putw(x,f->file);
+    return Cstdio::putw(x,c_file(f));
   }
 }
 hstub {
@@ -3511,10 +3535,10 @@ hstub {
   //  extern void file_length(const char ?);
 
   // these two provided in c stubs
-  extern int file_string_read(FILE @, char ?dest, int dest_offset,
-                              int max_count);
-  extern int file_string_write(FILE @, const char ?src, int src_offset,
-                               int max_count);
+  extern int file_string_read(FILE @, char ?dest, size_t dest_offset,
+                              size_t max_count);
+  extern int file_string_write(FILE @, const char ?src, size_t src_offset,
+                               size_t max_count);
 }
 cstub {
   #include <stdlib.h>
@@ -3530,13 +3554,12 @@ cstub {
   }
   int Cyc_file_string_read(struct Cyc___cycFILE *sf,
                                  struct _fat_ptr dest,
-                                 int dest_offset, int max_count) {
+                                 size_t dest_offset, size_t max_count) {
     unsigned char *new_curr = dest.curr + dest_offset;
-    size_t sz = dest.last_plus_one - new_curr;
     FILE *fd = _sfile_to_file(sf);
     if (new_curr < dest.base || new_curr >= dest.last_plus_one)
       _throw(Cyc_Null_Exception);
-    if(dest_offset + max_count > sz) {
+    if (max_count > (size_t)(dest.last_plus_one - new_curr)) {
       fprintf(stderr,"Attempt to read off end of string.\n");
       exit(255);
     }
@@ -3544,13 +3567,12 @@ cstub {
   }
   int Cyc_file_string_write(struct Cyc___cycFILE *sf,
                                   struct _fat_ptr src,
-                                  int src_offset, int max_count) {
-    size_t sz = src.last_plus_one - src.curr;
+                                  size_t src_offset, size_t max_count) {
     unsigned char *new_curr = src.curr + src_offset;
     FILE *fd = _sfile_to_file(sf);
     if (new_curr < src.base || new_curr >= src.last_plus_one)
       _throw(Cyc_Null_Exception);
-    if(src_offset + max_count > sz) {
+    if (max_count > (size_t)(src.last_plus_one - new_curr)) {
       fprintf(stderr,"Attempt to write off end of string.\n");
       exit(255);
     }
@@ -3931,6 +3953,8 @@ cycstub mmap {
     else {
       let l<`i> = length;
       let buf = Cmman::__stub_mmap(NULL, l, prot, flags, fd, offset);
+      if (buf == NULL)
+        return NULL;
       return Core::mkfat(buf,sizeof(char),l);
     }
   }
@@ -4975,13 +4999,13 @@ cycstub syslog {
     __attribute__((format(printf, 2, 3))) {
     region r;
     let m = vrprintf(r,y,z);
-    Csyslog::__syslog_str(x,m);
+    Csyslog::__syslog_str(x,(const char @)m);
   }
   void vsyslog(int x,const char ?y, parg_t ? z)
     __attribute__((format(printf,2,0))) {
     region r;
     let m = vrprintf(r,y,z);
-    Csyslog::__syslog_str(x,m);
+    Csyslog::__syslog_str(x,(const char @)m);
   }
 }
 ;
@@ -5128,7 +5152,7 @@ cycstub strftime {
   size_t strftime(char ?s, size_t maxsize, const char ?fmt,
                   const struct tm @t) {
     if (maxsize > numelts(s)) throw &__strftime_failure;
-    return Ctime::strftime(s,maxsize,fmt,t);
+    return Ctime::strftime((char *)s,maxsize,(const char *)fmt,t);
   }
 }
 hstub strptime {
@@ -5560,7 +5584,7 @@ cycstub execlp {
       newargs[0] = arg0;
       for (int i = 0; i < numelts(argv)-1; i++)
         newargs[i+1] = argv[i];
-      return execvp(path, newargs);
+      return execvp(path, (const char ** @zeroterm)newargs);
     }
   }
 }

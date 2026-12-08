@@ -1,0 +1,337 @@
+/* Running the passes of the compiler
+   This file is part of the Cyclone compiler.
+
+   The Cyclone compiler is free software; you can redistribute it
+   and/or modify it under the terms of the GNU General Public License
+   as published by the Free Software Foundation; either version 2 of
+   the License, or (at your option) any later version.
+
+   The Cyclone compiler is distributed in the hope that it will be
+   useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+   of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+
+   You should have received a copy of the GNU General Public License
+   along with the Cyclone compiler; see the file COPYING. If not,
+   write to the Free Software Foundation, Inc., 59 Temple Place -
+   Suite 330, Boston, MA 02111-1307, USA. */
+#include "compile.h"
+
+#include "binding.h"
+#include "bounds.h"
+#include "currgn.h"
+#include "flags.h"
+#include "insert_checks.h"
+#include "jump_analysis.h"
+#include "lex.h"
+#include "low_treeshake.h"
+#include "lower.h"
+#include "new_control_flow.h"
+#include "parse.h"
+#include "remove_aggregates.h"
+#include "remove_casts.h"
+#include "remove_labels.h"
+#include "rename_temps.h"
+#include "tc.h"
+#include "tcenv.h"
+#include "toc.h"
+#include "toseqc.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <sys/time.h>
+
+using Core;
+using List;
+
+namespace Compile;
+
+typedef Hashtable::table_t<`a, `b> table_t<`a, `b>;
+
+const struct Options default_options = {
+    .shake = true, .vcgen = true, .lower = true, .seq_c = true, .bound_summary = false};
+
+state_t new_state(bool quiet) {
+  let lines = Lex::new_lines();
+  return new State{.session     = Session::new_session(Warn::new_context(!quiet)),
+                   .lines       = lines,
+                   .places      = Lex::resolver(lines),
+                   .failed      = false,
+                   .quiet       = quiet,
+                   .uncaught    = NULL};
+}
+
+extern "C" void CYCALLOCPROFILE_mark(const char *s);
+
+// Get the time by value: `stage` can't take the address of a local in scope
+// at its `try`.
+static struct timeval now() {
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  return tv;
+}
+
+`b stage(state_t st, string_t stage_name, list_t<Absyn::decl_t, `H> tds,
+         `b f(`a, list_t<Absyn::decl_t, `H>), `a env, `b onfail) {
+  CYCALLOCPROFILE_mark((const char *)stage_name);
+  struct timeval start, end;
+  if (Flags::verbose)
+    start = now();
+
+  let outer        = Warn::set_context(st->session->diag);
+  let outer_places = Position::set_resolver(st->places);
+  let ans;
+  try ans = f(env, tds);
+  catch {
+    case x:
+      ans = onfail;
+      if (Warn::num_errors(st->session->diag) > 0)
+        break;
+      st->failed = true;
+      if (!st->quiet)
+        fprintf(stderr, "COMPILER STAGE %s (unexpected exception)\n", stage_name);
+      st->uncaught = new $(x, get_exn_filename(), get_exn_lineno());
+      break;
+  }
+  if (Warn::num_errors(st->session->diag) > 0)
+    st->failed = true;
+  Warn::set_context(outer);
+  Position::set_resolver(outer_places);
+  if (st->quiet)
+    return ans;
+  if (st->failed) {
+    fprintf(stderr, "\nCOMPILATION FAILED!\n");
+    fflush(stderr);
+  } else if (Flags::verbose) {
+    fprintf(stderr, "%s completed ", stage_name);
+    end = now();
+    end.tv_sec -= start.tv_sec;
+    end.tv_usec -= start.tv_usec;
+    if (end.tv_usec < 0) {
+      end.tv_usec += 1000000;
+      --end.tv_sec;
+    }
+    fprintf(stderr, "(%ld.%06ld secs)\n", (long)end.tv_sec, (long)end.tv_usec);
+    fflush(stderr);
+  }
+  return ans;
+}
+
+static list_t<Absyn::decl_t> do_parse_file($(state_t, FILE @`H) @env,
+                                           list_t<Absyn::decl_t, `H> ignore) {
+  let &$(st, f) = env;
+  list_t<Absyn::decl_t> ans = NULL;
+  try {
+    ans = Parse::parse_file(st->session, st->lines, true, f);
+    file_close(f);
+  } catch {
+    case &Parse::Exit:
+      file_close(f);
+      st->failed = true;
+      break;
+    case e:
+      file_close(f);
+      rethrow(e);
+  }
+  return ans;
+}
+
+static list_t<Absyn::decl_t> do_parse_string($(state_t, string_t<`H>) @env,
+                                             list_t<Absyn::decl_t, `H> ignore) {
+  let &$(st, source) = env;
+  list_t<Absyn::decl_t> ans = NULL;
+  try
+    ans = Parse::parse_string(st->session, st->lines, source);
+  catch {
+    case &Parse::Exit:
+      st->failed = true;
+      break;
+  }
+  return ans;
+}
+
+list_t<Absyn::decl_t> parse_file(state_t st, FILE @`H f) {
+  return stage(st, "parsing", NULL, do_parse_file, new $(st, f), NULL);
+}
+
+list_t<Absyn::decl_t> parse_string(state_t st, string_t<`H> source) {
+  return stage(st, "parsing", NULL, do_parse_string, new $(st, source), NULL);
+}
+
+static bool do_binding(state_t st, list_t<Absyn::decl_t, `H> tds) {
+  Binding::resolve_all(st->session, tds);
+  return true;
+}
+
+static bool do_adjust(state_t st, list_t<Absyn::decl_t, `H> tds) {
+  CurRgn::adjust_all(st->session, tds);
+  return true;
+}
+
+static bool do_solution(state_t st, list_t<Absyn::decl_t, `H> tds) {
+  Bounds::apply_solution(st->session, tds);
+  return true;
+}
+
+static bool do_infer(state_t st, list_t<Absyn::decl_t, `H> tds) {
+  Bounds::resolve_all(st->session);
+  return true;
+}
+
+static list_t<Absyn::decl_t> do_typecheck($(Tcenv::tenv_t, bool) @env,
+                                          list_t<Absyn::decl_t, `H> tds) {
+  let &$(te, shake)    = env;
+  Tc::tc_context_t ctx = Tc::tc_init(te->sess);
+  Tc::tc(ctx, te, true, tds);
+  if (shake)
+    tds = Tc::treeshake(te, tds);
+  return tds;
+}
+
+static JumpAnalysis::jump_anal_res_t do_jumpanalysis(state_t st, list_t<Absyn::decl_t, `H> tds) {
+  return JumpAnalysis::jump_analysis(st->session, tds);
+}
+
+static list_t<Absyn::decl_t> do_cfcheck($(state_t, JumpAnalysis::jump_anal_res_t) @env,
+                                        list_t<Absyn::decl_t, `H> tds) {
+  let &$(st, tables) = env;
+  NewControlFlow::cf_check(st->session, tables, tds);
+  return tds;
+}
+
+static bool do_insert_checks($(state_t, JumpAnalysis::jump_anal_res_t, bool) @env,
+                             list_t<Absyn::decl_t, `H> tds) {
+  let &$(st, tables, vcgen) = env;
+  InsertChecks::insert_checks(st->session, tds, tables, vcgen);
+  return true;
+}
+
+static list_t<Absyn::decl_t> do_translate(
+    $(Toc::toc_context_t, table_t<Absyn::fndecl_t, table_t<Absyn::stmt_t, int>>) @env,
+    list_t<Absyn::decl_t> tds) {
+  let $(ctxt, pops) = *env;
+  return Toc::toc(ctxt, pops, tds);
+}
+
+static list_t<Absyn::decl_t> do_removeaggrs(Toc::toc_context_t ctxt,
+                                            list_t<Absyn::decl_t, `H> tds) {
+  return RemoveAggrs::remove_aggrs(ctxt, tds);
+}
+
+static list_t<Absyn::decl_t> do_removelabs(bool ignore, list_t<Absyn::decl_t, `H> tds) {
+  return RemoveLabels::remove_unused_labels(tds);
+}
+
+static list_t<Absyn::decl_t> do_temprename(bool ignore, list_t<Absyn::decl_t, `H> tds) {
+  return RenameTemps::rename(tds);
+}
+
+static list_t<Absyn::decl_t> do_castremove(bool ignore, list_t<Absyn::decl_t, `H> tds) {
+  return RemoveCasts::remove_casts(tds);
+}
+
+static list_t<Absyn::decl_t> do_lower(Toc::toc_context_t ctxt, list_t<Absyn::decl_t, `H> tds) {
+  return Lower::lower(ctxt, tds);
+}
+
+static list_t<Absyn::decl_t> do_toseqc(Toc::toc_context_t ctxt, list_t<Absyn::decl_t, `H> tds) {
+  return Toseqc::toseqc(ctxt, tds);
+}
+
+static list_t<Absyn::decl_t> do_lowtreeshake(bool shake, list_t<Absyn::decl_t, `H> tds) {
+  return shake ? LowTreeShake::shake(tds) : tds;
+}
+
+list_t<Absyn::decl_t> run_passes(state_t st, list_t<Absyn::decl_t, `H> tds,
+                                 const struct Options @opts) {
+  // Binding resolution
+  if (!st->failed && Flags::stop_after_pass >= Flags::Binding)
+    stage(st, "binding", tds, do_binding, st, true);
+
+  // Current-Region Metavariable substitution
+  if (!st->failed && Flags::stop_after_pass >= Flags::CurrentRegion)
+    stage(st, "current region resolution", tds, do_adjust, st, true);
+
+  // Type checking
+  let te = Tcenv::tc_init(st->session);
+  if (!st->failed && Flags::stop_after_pass >= Flags::TypeChecking)
+    tds = stage(st, "type checking", tds, do_typecheck, new $(te, opts->shake), tds);
+
+  // The solutions of the libraries give the shared variables their bounds.
+  // The headers of inferred libraries have variables without `--inf` too.
+  let infers = Flags::interproc || st->session->bound_headers != NULL;
+  if (!st->failed && infers && Flags::stop_after_pass >= Flags::TypeChecking)
+    stage(st, "bound solution", tds, do_solution, st, true);
+
+  if (opts->bound_summary)
+    return tds;
+
+  // Under `--inf`, the bounds that no constraint has decided are thin.
+  if (!st->failed && infers && Flags::stop_after_pass >= Flags::TypeChecking)
+    stage(st, "bound inference", tds, do_infer, st, true);
+
+  // Jump analysis
+  let jump_tables = NULL;
+  if (!st->failed && Flags::stop_after_pass >= Flags::Jumps)
+    jump_tables = stage(st, "jump checking", tds, do_jumpanalysis, st, NULL);
+
+  // Control-flow checking
+  if (!st->failed && Flags::stop_after_pass >= Flags::FlowAnalysis)
+    tds = stage(st, "control-flow checking", tds, do_cfcheck, new $(st, (_ @)jump_tables), tds);
+
+  // check-insertion
+  if (!st->failed && Flags::stop_after_pass >= Flags::CheckInsertion)
+    stage(st, "check insertion", tds, do_insert_checks, new $(st, (_ @)jump_tables, opts->vcgen),
+          true);
+
+  // Initialize Toc context
+  Toc::toc_context_t toc_ctxt = Toc::Toc_Ctx_create(st->session);
+
+  // Translation to C
+  if (!st->failed && Flags::stop_after_pass >= Flags::Toc)
+    tds = stage(st, "translation to C", tds, do_translate,
+                new $(toc_ctxt, jump_tables->pop_tables), tds);
+  // Removal of aggregates (necessary for comprehensions and to avoid GCC bug)
+  if (!st->failed && Flags::stop_after_pass >= Flags::AggregateRemoval)
+    tds = stage(st, "aggregate removal", tds, do_removeaggrs, toc_ctxt, tds);
+
+  // Lower the C code
+  if (!st->failed && opts->lower && Flags::stop_after_pass >= Flags::AggregateRemoval)
+    tds = stage(st, "lowering C code", tds, do_lower, toc_ctxt, tds);
+
+  // Removal of unused labels (optional optimization good b/c of patterns)
+  if (!st->failed && Flags::stop_after_pass >= Flags::LabelRemoval)
+    tds = stage(st, "unused label removal", tds, do_removelabs, true, tds);
+  // Translation to left-to-right evaluation order
+  if (!st->failed && opts->seq_c && Flags::stop_after_pass >= Flags::EvalOrder)
+    tds = stage(st, "L-to-R evaluation order", tds, do_toseqc, toc_ctxt, tds);
+  // Clean up state common to last three passes
+  if (!st->failed && Flags::stop_after_pass >= Flags::Toc)
+    Toc::Toc_Ctx_destroy(toc_ctxt);
+  // Removal of unused declarations (optional optimization) FIX: make flag
+  if (!st->failed && Flags::stop_after_pass >= Flags::EvalOrder)
+    tds = stage(st, "low treeshaking", tds, do_lowtreeshake, opts->shake, tds);
+  // renaming of temporaries
+  if (!st->failed && Flags::stop_after_pass >= Flags::TempRename)
+    tds = stage(st, "renaming temporaries", tds, do_temprename, true, tds);
+  // remove casts where possible
+  if (!st->failed && Flags::stop_after_pass >= Flags::CastRemoval)
+    tds = stage(st, "removing casts", tds, do_castremove, true, tds);
+  return tds;
+}
+
+struct Check check_string(string_t source) {
+  let st = new_state(true);
+  // The lexer needs a line directive before the first line.
+  let tds = parse_string(st, aprintf("# 1 \"input\"\n%s", source));
+  run_passes(st, tds, &default_options);
+
+  list_t<report_t> reports = NULL;
+  for (let ds = Warn::diagnostics(st->session->diag); ds != NULL; ds = ds->tl) {
+    let d           = ds->hd;
+    let $(_, line) = Lex::xlate_pos(st->lines, d->loc);
+    reports = new List(new Report{d->severity, line, d->name, d->msg, d->note}, reports);
+  }
+  const char *crash = st->uncaught == NULL ? NULL : get_exn_name((*st->uncaught)[0]);
+  return Check{List::imp_rev(reports), crash};
+}

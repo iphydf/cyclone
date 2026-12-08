@@ -1,0 +1,7 @@
+// A parser error that ends the parse: old-style parameter without a type.
+int old_style(a)  // expect-error {{a is not given a type}}
+  int b;
+{
+  return 0;
+}
+int not_reached = ;

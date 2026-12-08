@@ -1,0 +1,9 @@
+# 1 "coerce.cyc"
+// `count` needs a fat pointer. `p` points to one element, and a pointer to one
+// element coerces to a fat one, so `p` doesn't have to be fat.
+int count(int ?xs) { return numelts(xs); }
+
+int main(void) {
+  int *p = new 7;
+  return count(p) == 1 && *p == 7 ? 0 : 1;
+}

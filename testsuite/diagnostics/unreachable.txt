@@ -1,0 +1,34 @@
+# Diagnostics that no test file can expect, with the reason: the code can't be
+# reached, or the diagnostic has no location. `coverage.py` leaves them out.
+# A line is: FILE: TEXT  # REASON
+library/compiler/tcexp.cyc: Cannot consume paths; do swap instead  # under `NO_PATHS`, which is off
+library/compiler/tcexp.cyc: Unable to determine bound on pointer type  # needs `--inf`
+library/compiler/tcexp.cyc: primitive operator has 0 arguments  # the parser makes 1 or 2
+library/compiler/tcexp.cyc: primitive operator has > 2 arguments  # the parser makes 1 or 2
+library/compiler/tcexp.cyc: constraint failure: expecting arithmetic or ? type but found  # needs `--inf`
+library/compiler/tcexp.cyc: function should have been instantiated prior to use --  # internal error
+library/compiler/tcexp.cyc: Unable to constrain pointer bound  # needs `--inf`
+library/compiler/binding.cyc: extern "C include" not at toplevel  # the grammar only has it at the top level
+library/compiler/binding.cyc: export wildcard expects empty export list  # a parse error comes first
+library/compiler/tcpat.cyc: can't destructure abstract  # `resolve_pat` reports it first
+library/compiler/tcpat.cyc: `...' patterns not allowed in union pattern  # an error on the same pattern hides the warning
+library/compiler/evexp.cyc: bad constant expression  # every operator has a case
+library/compiler/evexp.cyc: bad static expression (no args to primop)  # the parser makes 1 or 2
+library/compiler/evexp.cyc: bad static expression (too many args to primop)  # the parser makes 1 or 2
+library/compiler/insert_checks.cyc: cannot perform NULL-pointer check at toplevel  # flow analysis only visits functions
+library/compiler/new_control_flow.cyc: unknown pragma  # under `#if 0`
+library/compiler/rgnorder.cyc: Invalid region ordering constraint; kind mismatch  # the function has no caller
+library/compiler/rgnorder.cyc: !!!!!!!!effect_outlives used here for effect  # under `INSTR_OUTLIVES`, which is off
+library/compiler/rgnorder.cyc: !!!!!!!!eff_outlives_eff used here for effect  # under `INSTR_OUTLIVES`, which is off
+library/compiler/rgnorder.cyc: !!!!!!!!satisfies_constraints used here  # under `INSTR_OUTLIVES`, which is off
+library/compiler/toc.cyc: can't calculate numelts  # `tcexp.cyc` reports it first
+library/compiler/kinds.cyc: Inconsistent qualifier bounds  # the function has no caller
+library/compiler/tc.cyc: abstract declaration within extern "C"  # `abstract` isn't a keyword there
+library/compiler/tc.cyc: top level let-declarations are not implemented  # binding reports it first
+library/compiler/tc.cyc: top level region declarations are not implemented  # binding reports it first
+library/compiler/tctyp.cyc: bad function type attribute  # the parser never puts one there
+library/compiler/tctyp.cyc: unbound typedef name  # binding reports it first
+library/compiler/lex.cyl: couldn't convert constant to char!  # `intconst` never makes a `char`
+library/compiler/parse.cyy: bad type parameters on formal argument, ignoring  # `apply_tms` stops the parse first
+library/compiler/parse.cyy: strings cannot occur within patterns  # the grammar has no string pattern
+library/compiler/tcutil.cyc: cannot infer an appropriate bound  # needs `--inf`

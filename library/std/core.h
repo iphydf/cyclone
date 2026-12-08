@@ -66,9 +66,13 @@ __noinference__ {
 #endif
   /** [intptr_t] and [uintptr_t] are as wide as a pointer.  They are the
       integers that can stand for a boxed type variable.  */
+#if !defined(_size_t_def_) && !defined(__DEFINED_size_t)
+#define _size_t_def_
+  typedef __size_t size_t;
+#endif
 
-  typedef intptr_t bool;
-/** In Cyclone, we use [bool] as a synonym for [intptr_t].  We also define
+  typedef _Bool bool;
+/** In Cyclone, we use [bool] as a synonym for [_Bool].  We also define
     macros [true] and [false], which are 1 and 0, respectively.  */
 #define false ((bool)0)
 #define true ((bool)1)
@@ -98,15 +102,15 @@ __noinference__ {
     /** [opt_map(f,x)] applies [f] to the value contained in option [x],
         if any, and returns the result as an option; if [x] is NULL,
         [opt_map(f,x)] returns NULL. */
-    mstring_t<`H> new_string(unsigned int x) @ensures(x <= numelts(return_value));
+    mstring_t<`H> new_string(size_t x) @ensures(x <= numelts(return_value));
     /** [new_string(n)] allocates space for [n] characters on the heap
         and returns a pointer to the space.  All of the characters are
         set to NUL (0). */
-    mstring_t<`r::E> rnew_string(region_t<`r>, unsigned int x) @ensures(x <= numelts(return_value));
+    mstring_t<`r::E> rnew_string(region_t<`r>, size_t x) @ensures(x <= numelts(return_value));
     /** [rnew_string(r,n)] allocates space for [n] characters in the
         region with handle [r], and returns a pointer to the space.  All
         of the characters are set to NUL (0). */
-    mstring_t<`r, `q> rqnew_string(region_t<`r>, aqual_t<`q\T>, unsigned int x)
+    mstring_t<`r, `q> rqnew_string(region_t<`r>, aqual_t<`q\T>, size_t x)
         @ensures(x <= numelts(return_value));
     /** [rqnew_string(r,q,n)] same as above ...except allocates with aqual(`q)*/
     bool true_f(`a);

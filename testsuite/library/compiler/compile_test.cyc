@@ -1,0 +1,419 @@
+#include "cyclone/testsuite/cyctest.h"
+#include "cyclone/library/compiler/absyndump.h"
+#include "cyclone/library/compiler/bounds.h"
+#include "cyclone/library/compiler/compile.h"
+#include "cyclone/library/compiler/flags.h"
+#include "cyclone/library/std/list.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+using Core;
+
+CT_SUITE_BEGIN(Compile)
+
+void begin() {}
+void end() {}
+
+  static bool contains(string_t text, string_t part) { return strstr(text, part) != NULL; }
+
+  void test_clean() {
+    let check = Compile::check_string("int add(int a, int b) { return a + b; }\n");
+    CT_ASSERT(check.crash == NULL);
+    CT_ASSERT(check.reports == NULL);
+  }
+
+  void test_error() {
+    let check = Compile::check_string(
+        "int ok;\n"
+        "int *wrong() { return 1; }\n");
+    CT_ASSERT(check.crash == NULL);
+    CT_EQ(List::length(check.reports), 1);
+    let report = check.reports->hd;
+    CT_ASSERT(report->severity == Warn::Error);
+    CT_EQ(report->line, 2);
+    CT_ASSERT(strcmp(report->name, "") == 0);
+    CT_ASSERT(contains(report->msg, "returns value of type int but requires int *"));
+    CT_ASSERT(contains(report->note, "int and int * are not compatible."));
+  }
+
+  void test_warning() {
+    let check = Compile::check_string(
+        "int ok;\n"
+        "\n"
+        "int @`r not_null(int *`r p) { return p; }\n");
+    CT_ASSERT(check.crash == NULL);
+    CT_EQ(List::length(check.reports), 1);
+    let report = check.reports->hd;
+    CT_ASSERT(report->severity == Warn::Warning);
+    CT_EQ(report->line, 3);
+    CT_ASSERT(strcmp(report->name, "null-check") == 0);
+    CT_ASSERT(contains(report->msg, "inserted null check"));
+  }
+
+  // The driver doesn't print the warnings of a file with errors. The records
+  // have both.
+  void test_warning_and_error() {
+    let check = Compile::check_string(
+        "int narrow(int ?a) { return numelts(a); }\n"
+        "int *wrong() { return 1; }\n");
+    CT_ASSERT(check.crash == NULL);
+    CT_EQ(List::length(check.reports), 2);
+    let first  = check.reports->hd;
+    let second = check.reports->tl->hd;
+    CT_ASSERT(first->severity == Warn::Warning);
+    CT_EQ(first->line, 1);
+    CT_ASSERT(strcmp(first->name, "size-mismatch") == 0);
+    CT_ASSERT(second->severity == Warn::Error);
+    CT_EQ(second->line, 2);
+  }
+
+  void test_syntax_error() {
+    let check = Compile::check_string(
+        "int f() {\n"
+        "  return 3 + ;\n"
+        "}\n"
+        "int g = ;\n");
+    CT_ASSERT(check.crash == NULL);
+    CT_EQ(List::length(check.reports), 2);
+    CT_EQ(check.reports->hd->line, 2);
+    CT_ASSERT(contains(check.reports->hd->msg, "missing EXPRESSION"));
+    CT_EQ(check.reports->tl->hd->line, 4);
+  }
+
+  void test_line_directive() {
+    let check = Compile::check_string(
+        "# 40 \"other.cyc\"\n"
+        "int *wrong() { return 1; }\n");
+    CT_EQ(List::length(check.reports), 1);
+    CT_EQ(check.reports->hd->line, 40);
+  }
+
+  // A compilation doesn't report to the context of its caller.
+  void test_own_context() {
+    unsigned before = Warn::num_errors(Warn::current_context());
+    let bad         = Compile::check_string("int *wrong() { return 1; }\n");
+    CT_EQ(List::length(bad.reports), 1);
+    CT_ASSERT(Warn::num_errors(Warn::current_context()) == before);
+  }
+
+  // One compilation leaves nothing for the next.
+  void test_twice() {
+    let bad = Compile::check_string("int *wrong() { return 1; }\n");
+    CT_EQ(List::length(bad.reports), 1);
+    let good = Compile::check_string("int *wrong() { return NULL; }\n");
+    CT_ASSERT(good.reports == NULL);
+  }
+
+  // A typedef of one compilation is no type name in the next.
+  void test_typedef_twice() {
+    let first = Compile::check_string("typedef int number;\nnumber one = 1;\n");
+    CT_ASSERT(first.reports == NULL);
+    let second = Compile::check_string("int number = 1;\n");
+    CT_ASSERT(second.reports == NULL);
+  }
+
+  // A message numbers the variables that the compiler made from 1, whatever
+  // was compiled before.
+  void test_same_twice() {
+    let source = "int ?minus_thin(int *p) { return p - 1; }\n"
+                 "void calloc_pointers() { int @?p = calloc(3, sizeof(int @)); }\n"
+                 "int positive(int x) @ensures(return_value > 0) { return x; }\n"
+                 "void consume(int *`U *`H p) { switch (*p) { default: break; } }\n"
+                 "extern \"C include\" {\n"
+                 "  struct Seed { int a; void *field; };\n"
+                 "  struct Recursive1 { struct Seed *a; struct Recursive2 *b; };\n"
+                 "  struct Recursive2 { int a; struct Recursive1 *b; };\n"
+                 "} cyclone_override {\n"
+                 "  struct Seed<`a> { int a; `a field; };\n"
+                 "} export { * }\n";
+    let first  = Compile::check_string(source);
+    let second = Compile::check_string(source);
+    CT_ASSERT(first.crash == NULL);
+    CT_EQ(List::length(first.reports), List::length(second.reports));
+    CT_ASSERT(strcmp(first.reports->hd->msg, "Expected fat pointer type but got int *`GE1") == 0);
+    bool same = true;
+    let a     = first.reports;
+    let b     = second.reports;
+    for (; a != NULL && b != NULL; a = a->tl, b = b->tl) {
+      if (strcmp(a->hd->msg, b->hd->msg) == 0 && strcmp(a->hd->note, b->hd->note) == 0)
+        continue;
+      same = false;
+      printf("first:  %s\n%ssecond: %s\n%s", a->hd->msg, a->hd->note, b->hd->msg, b->hd->note);
+    }
+    CT_ASSERT(same);
+  }
+
+  // The same for the variables of the prover. It runs when the types are
+  // right.
+  void test_same_twice_prover() {
+    let source = "int positive(int x) @ensures(return_value > 0) { return x; }\n";
+    let first  = Compile::check_string(source);
+    let second = Compile::check_string(source);
+    CT_EQ(List::length(first.reports), 1);
+    CT_EQ(List::length(second.reports), 1);
+    let msg = first.reports->hd->msg;
+    CT_ASSERT(contains(msg, "cannot prove the @ensures clause\n\t0x0 S< _x1\n"));
+    CT_ASSERT(strcmp(msg, second.reports->hd->msg) == 0);
+  }
+
+  // Write the C for a source to a file.
+  static void write_c(string_t source, string_t<`H> path) {
+    let st  = Compile::new_state(true);
+    let tds = Compile::parse_string(st, aprintf("# 1 \"input\"\n%s", source));
+    tds     = Compile::run_passes(st, tds, &Compile::default_options);
+    CT_ASSERT(!st->failed);
+    let f = fopen((const char @)path, "w");
+    CT_ASSERT(f != NULL);
+    Absyndump::dumpdecllist2file(&Absynpp::c_params_r, st->lines, tds, (FILE @)f);
+    fclose((FILE @)f);
+  }
+
+  static bool same_files(string_t path1, string_t path2) {
+    let f1 = (FILE @)fopen((const char @)path1, "r");
+    let f2 = (FILE @)fopen((const char @)path2, "r");
+    int c1, c2;
+    do {
+      c1 = fgetc(f1);
+      c2 = fgetc(f2);
+    } while (c1 == c2 && c1 != EOF);
+    fclose(f1);
+    fclose(f2);
+    return c1 == c2;
+  }
+
+  // The C of a source doesn't depend on what was compiled before.
+  void test_same_c_twice() {
+    let source = "datatype Shape { Circle(int); Square(int, int); };\n"
+                 "int area(datatype Shape @s) {\n"
+                 "  switch (s) {\n"
+                 "  case &Circle(r): return 3 * r * r;\n"
+                 "  case &Square(w, h): return w * h;\n"
+                 "  }\n"
+                 "}\n"
+                 "int sum(int ?xs) {\n"
+                 "  let $(total, n) = $(0, numelts(xs));\n"
+                 "  for (int i = 0; i < n; i++) total += xs[i];\n"
+                 "  return total;\n"
+                 "}\n"
+                 "int careful(int ?xs) {\n"
+                 "  try return sum(xs);\n"
+                 "  catch { default: return -1; }\n"
+                 "}\n";
+    let dir = getenv("TEST_TMPDIR");
+    CT_ASSERT(dir != NULL);
+    let first  = aprintf("%s/first.c", dir);
+    let second = aprintf("%s/second.c", dir);
+    write_c(source, first);
+    write_c(source, second);
+    CT_ASSERT(same_files(first, second));
+  }
+
+  // The argument of an `aligned` attribute is an expression like any other.
+  void test_aligned_sizeof() {
+    let check = Compile::check_string(
+        "int sized;\n"
+        "extern int s __attribute__((aligned(sizeof(sized))));\n"
+        "extern int s __attribute__((aligned(sizeof(sized))));\n");
+    CT_ASSERT(check.crash == NULL);
+    CT_ASSERT(check.reports == NULL);
+  }
+
+  // A qualifier on a parameter itself, like `restrict` on a pointer, isn't
+  // part of the type of the function.
+  void test_parameter_qualifier() {
+    let check = Compile::check_string("int f(int *restrict p);\n"
+                                      "int f(int *p) { return *p; }\n");
+    CT_ASSERT(check.crash == NULL);
+    CT_ASSERT(check.reports == NULL);
+  }
+
+  // The text of a file.
+  static string_t read_file(string_t path) {
+    let f = (FILE @)fopen((const char @)path, "r");
+    let buf = new {for i < 65536 : '\0'};
+    let n   = fread(buf, 1, 65535, f);
+    fclose(f);
+    return substring(buf, 0, n);
+  }
+
+  // An abstract typedef prints as it's written, in an interface too.
+  void test_print_abstract_typedef() {
+    let dir = getenv("TEST_TMPDIR");
+    CT_ASSERT(dir != NULL);
+    let st  = Compile::new_state(true);
+    let tds = Compile::parse_string(st, "# 1 \"input\"\ntypedef _ T;\n");
+    let pp  = aprintf("%s/typedef_pp.cyc", dir);
+    let f   = fopen((const char @)pp, "w");
+    CT_ASSERT(f != NULL);
+    Absynpp::decllist2file(&Absynpp::cyc_params_r, tds, (FILE @)f);
+    fclose((FILE @)f);
+    CT_ASSERT(contains(read_file(pp), "typedef _ T;"));
+    let ifc = aprintf("%s/typedef.cycio", dir);
+    let g   = fopen((const char @)ifc, "w");
+    CT_ASSERT(g != NULL);
+    Absyndump::dump_interface(&Absynpp::cyc_params_r, tds, (FILE @)g);
+    fclose((FILE @)g);
+    CT_ASSERT(contains(read_file(ifc), "typedef _ T;"));
+  }
+
+  // Under `--inf`, a pointer that the program steps through gets a fat bound,
+  // and one that it only reads through stays thin.
+  void test_infer_bounds() {
+    let source = "int sum(int *p, int n) {\n"
+                 "  int s = 0;\n"
+                 "  for (int i = 0; i < n; i++, p++) s += *p;\n"
+                 "  return s;\n"
+                 "}\n"
+                 "int first(int *q) { return *q; }\n"
+                 "int length(const char *s) {\n"
+                 "  int n = 0;\n"
+                 "  for (; *s != 0; s++) n++;\n"
+                 "  return n;\n"
+                 "}\n"
+                 "unsigned count(int ?xs) { return numelts(xs); }\n"
+                 "static unsigned one() {\n"
+                 "  int *p = new 7;\n"
+                 "  return count(p);\n"
+                 "}\n"
+                 "static unsigned three() {\n"
+                 "  int a[3] = {1, 2, 3};\n"
+                 "  int *q = a;\n"
+                 "  return count(q);\n"
+                 "}\n";
+    let dir = getenv("TEST_TMPDIR");
+    CT_ASSERT(dir != NULL);
+    let path         = aprintf("%s/infer.c", dir);
+    Flags::interproc = true;
+    write_c(source, path);
+    Flags::interproc = false;
+    let c            = read_file(path);
+    CT_ASSERT(contains(c, "Cyc_sum(struct _fat_ptr p,int n)"));
+    CT_ASSERT(contains(c, "Cyc_first(int*q)"));
+    // A zero-terminated pointer can step forwards and stay thin.
+    CT_ASSERT(contains(c, "Cyc_length(const char*s)"));
+    // A pointer to one element coerces to a fat one, and a pointer into an
+    // array becomes fat to keep its bound.
+    CT_ASSERT(contains(c, "int*p;"));
+    CT_ASSERT(contains(c, "struct _fat_ptr q="));
+  }
+
+  // The summary of a file has the variables of the declarations that other
+  // files see, and the classes on the flows between them. The local variable
+  // `t` is on a flow, and `l` isn't in it.
+  void test_bound_summary() {
+    let source = "extern int first(int *q);\n"
+                 "int pass(int *p) {\n"
+                 "  int *t = p;\n"
+                 "  return first(t);\n"
+                 "}\n"
+                 "int second(int *s) { return *(s + 1); }\n"
+                 "static int local(int *l) { return *l; }\n";
+    let dir = getenv("TEST_TMPDIR");
+    CT_ASSERT(dir != NULL);
+    let path              = aprintf("%s/summary.txt", dir);
+    let opts              = Compile::default_options;
+    opts.bound_summary    = true;
+    Flags::interproc      = true;
+    let st                = Compile::new_state(true);
+    let tds               = Compile::parse_string(st, aprintf("# 1 \"input\"\n%s", source));
+    tds                   = Compile::run_passes(st, tds, &opts);
+    Flags::interproc      = false;
+    CT_ASSERT(!st->failed);
+    let f = fopen((const char @)path, "w");
+    CT_ASSERT(f != NULL);
+    Bounds::write_summary(st->session, tds, (FILE @)f);
+    fclose((FILE @)f);
+    let summary = read_file(path);
+    CT_ASSERT(strcmp(summary,
+                     "n 0 first.p0\n"
+                     "n 1 pass.p0\n"
+                     "n 2 second.p0\n"
+                     "m 0\n"
+                     "m 1\n"
+                     "e 1 3\n"
+                     "b 2 fat\n"
+                     "m 2\n"
+                     "f 2\n"
+                     "m 3\n"
+                     "e 3 0\n") == 0);
+  }
+
+  // The C declares a struct that only a typedef names before a prototype uses
+  // it, and a `sizeof` in the width of a bitfield has the type that its
+  // typedef names.
+  void test_c_of_typedef_names() {
+    let source = "typedef struct S *s_t;\n"
+                 "extern \"C\" int f(s_t *p);\n"
+                 "int g(s_t *p) { return f(p); }\n"
+                 "typedef long T;\n"
+                 "struct P { long a; int : sizeof(T) * 0; };\n"
+                 "struct P p;\n";
+    let dir = getenv("TEST_TMPDIR");
+    CT_ASSERT(dir != NULL);
+    let path = aprintf("%s/typedef_names.c", dir);
+    write_c(source, path);
+    let c = read_file(path);
+    CT_ASSERT(contains(c, "struct Cyc_S;"));
+    CT_ASSERT(contains(c, "sizeof(long)"));
+    CT_ASSERT(!contains(c, "Cyc_T"));
+  }
+
+  // The expression of an `aligned` attribute is C in the C too.
+  void test_c_of_aligned() {
+    let source = "struct S { long a; };\n"
+                 "struct S s __attribute__((aligned(sizeof(struct S))));\n";
+    let dir = getenv("TEST_TMPDIR");
+    CT_ASSERT(dir != NULL);
+    let path = aprintf("%s/aligned.c", dir);
+    write_c(source, path);
+    let c = read_file(path);
+    CT_ASSERT(contains(c, "aligned(sizeof(struct Cyc_S))"));
+  }
+
+  // What the prover knows about a function comes from the source that
+  // defines it, and not from a compilation before.
+  void test_summary_of_other_source() {
+    let defines  = "int zero() { return 0; }\n";
+    let declares = "int zero();\n"
+                   "int first() {\n"
+                   "  int a[1] = {7};\n"
+                   "  return a[zero()];\n"
+                   "}\n";
+    let dir = getenv("TEST_TMPDIR");
+    CT_ASSERT(dir != NULL);
+    let alone = aprintf("%s/alone.c", dir);
+    let after = aprintf("%s/after.c", dir);
+    write_c(declares, alone);
+    write_c(defines, aprintf("%s/defines.c", dir));
+    write_c(declares, after);
+    CT_ASSERT(same_files(alone, after));
+  }
+
+CT_SUITE_INIT
+  CT_ADD_TEST(test_clean)
+  CT_ADD_TEST(test_error)
+  CT_ADD_TEST(test_warning)
+  CT_ADD_TEST(test_warning_and_error)
+  CT_ADD_TEST(test_syntax_error)
+  CT_ADD_TEST(test_line_directive)
+  CT_ADD_TEST(test_own_context)
+  CT_ADD_TEST(test_twice)
+  CT_ADD_TEST(test_typedef_twice)
+  CT_ADD_TEST(test_same_twice)
+  CT_ADD_TEST(test_same_twice_prover)
+  CT_ADD_TEST(test_same_c_twice)
+  CT_ADD_TEST(test_aligned_sizeof)
+  CT_ADD_TEST(test_print_abstract_typedef)
+  CT_ADD_TEST(test_infer_bounds)
+  CT_ADD_TEST(test_bound_summary)
+  CT_ADD_TEST(test_parameter_qualifier)
+  CT_ADD_TEST(test_c_of_typedef_names)
+  CT_ADD_TEST(test_c_of_aligned)
+  CT_ADD_TEST(test_summary_of_other_source)
+CT_SUITE_END
+
+CT_MAIN_BEGIN(print_level)
+  CT_SUITE_REGISTER(Compile);
+CT_MAIN_END(print_level)

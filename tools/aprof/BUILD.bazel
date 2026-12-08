@@ -2,6 +2,8 @@ load("//cyclone:build_defs.bzl", "cyc_binary")
 
 cyc_binary(
     name = "aprof",
+    # An old tool with warnings we haven't fixed.
+    cycopts = ["-Wno-error"],
     srcs = glob([
         "*.cyc",
         "*.h",

@@ -1,5 +1,5 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
-load("//cyclone:build_defs.bzl", "CYC_COPTS", "MACHINE")
+load("//cyclone:build_defs.bzl", "CYC_COPTS")
 
 cc_library(
     name = "runtime",
@@ -11,11 +11,10 @@ cc_library(
         "-Werror",
         "-Wno-unused",
     ] + CYC_COPTS,
-    linkopts = [
-        "-ldl",
-        MACHINE,
-    ],
-    tags = ["no-cross"],
+    linkopts = select({
+        "@platforms//os:windows": [],
+        "//conditions:default": ["-ldl"],
+    }),
     visibility = ["//visibility:public"],
     deps = [
         "//cyclone/library/std/cyc-lib",

@@ -1,0 +1,7 @@
+// A parser error that ends the parse: old-style parameter with an initialiser.
+int old_style(a)
+  int a = 3;  // expect-error {{initializer found in parameter declaration}}
+{
+  return a;
+}
+int not_reached = ;

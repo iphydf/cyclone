@@ -1,4 +1,4 @@
-load("//cyclone:build_defs.bzl", "buildlib", "cyc_library", "cyc_test")
+load("//cyclone:build_defs.bzl", "BUILDLIB_COPTS", "buildlib", "cyc_library", "cyc_test")
 
 buildlib(
     name = "pcre2_buildlib",
@@ -12,6 +12,7 @@ cyc_library(
     name = "pcre2",
     srcs = [":pcre2_buildlib"],
     cdeps = ["@pcre2"],
+    copts = BUILDLIB_COPTS,
     csrcs = [":pcre2_buildlib"],
     visibility = ["//visibility:public"],
     deps = ["//cyclone/library/std"],

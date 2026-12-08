@@ -40,12 +40,10 @@ namespace CfFlowInfo;
 bool debug_msgs = true;
 #endif
 
-bool anal_error = false;  // set to true before checking each top-level decl
-
-void aerr(Position::seg_t loc, string_t fmt, ... inject parg_t ap)
-    __attribute__((format(printf, 2, 3))) {
-  anal_error = true;
-  Warn::verr(loc, fmt, ap);
+void aerr(flow_env_t fenv, Position::seg_t loc, string_t fmt, ... inject parg_t ap)
+    __attribute__((format(printf, 3, 4))) {
+  fenv->anal_error = true;
+  Warn::verror(fenv->sess->diag, loc, fmt, ap);
 }
 
 ////////////////////////// Shared Constants //////////////////////////
@@ -59,11 +57,13 @@ absLval_t PlaceL(place_t x) { return AbsLVal{.PlaceL = x}; }
 flow_t BottomFL() { return FlowInfo{.BottomFL = 0}; }
 flow_t ReachableFL(flowdict_t fd) { return FlowInfo{.ReachableFL = fd}; }
 
-flow_env_t new_flow_env() {
+flow_env_t new_flow_env(Session::session_t sess) {
   static datatype Raw_exp.Const_e dummy_rawexp = Const_e(Cnst{.Null_c = 0});
   static struct Exp dummy_exp                  = Exp(NULL, &dummy_rawexp, 0, &EmptyAnnot_val);
 
-  return new FlowEnv{.zero         = new Zero,
+  return new FlowEnv{.sess         = sess,
+                     .anal_error   = false,
+                     .zero         = new Zero,
                      .notzeroall   = new NotZeroAll,
                      .unknown_none = new UnknownR(NoneIL),
                      .unknown_all  = new UnknownR(AllIL),
@@ -202,13 +202,13 @@ aggrdict_t aggrfields_to_aggrdict(flow_env_t fenv, list_t<struct Aggrfield @> fs
 }
 
 // do a substitution on an aggregate field
-static struct Aggrfield @`t substitute_field($(region_t<`t>, list_t<$(tvar_t, type_t) @`t, `t>)
-                                                 @env,
-                                             struct Aggrfield @f) {
-  let &$(t, inst) = env;
-  let new_typ     = Tcutil::rsubstitute(t, inst, f->type);
+static struct Aggrfield @`t substitute_field(
+    $(Session::session_t, region_t<`t>, list_t<$(tvar_t, type_t) @`t, `t>) @env,
+    struct Aggrfield @f) {
+  let &$(sess, t, inst) = env;
+  let new_typ     = Tcutil::rsubstitute(sess, t, inst, f->type);
   let r           = f->requires_clause;
-  let new_r       = r == NULL ? NULL : Tcutil::rsubsexp(t, inst, r);
+  let new_r       = r == NULL ? NULL : Tcutil::rsubsexp(sess, t, inst, r);
 
   return rnew(t) Aggrfield{f->name, f->tq, new_typ, f->width, f->attributes, new_r};
 }
@@ -241,7 +241,7 @@ static aggrdict_t substitute_aggrfields_to_aggrdict(flow_env_t fenv, list_t<tvar
     inst = rnew(temp) List(rnew(temp) $(tv, t), inst);
   }
   if (inst != NULL) {
-    let env                                        = $(temp, List::imp_rev(inst));
+    let env                                        = $(fenv->sess, temp, List::imp_rev(inst));
     list_t<struct Aggrfield @`temp, `temp> subs_fs = rmap_c(temp, substitute_field, &env, fs);
     return aggrfields_to_aggrdict(fenv, subs_fs, no_init_bits_only, leafval);
   } else
@@ -294,10 +294,10 @@ loop:
                            aggrfields_to_aggrdict(fenv, fs, k == UnionA, leafval));
 
     case &ArrayType(ArrayInfo{et, _, _, zeroterm, _}):
-      if (Tcutil::force_type2bool(false, zeroterm))
+      if (Tcutil::force_type2bool(fenv->sess, false, zeroterm))
         // special case for zero-terminated arrays of bits-only things --
         // here, we initialize them at translation by putting a 0 in at the end.
-        return (allow_zeroterm && !no_init_bits_only && Tcutil::is_bits_only_type(et))
+        return (allow_zeroterm && !no_init_bits_only && Tcutil::is_bits_only_type(fenv->sess, et))
                    ? fenv->unknown_all
                    : leafval;
       break;
@@ -306,7 +306,7 @@ loop:
       return leafval;
 
     case &PointerType(PtrInfo{_, _, PtrAtts { _, nbl, _, _, _, _, _ }}):
-      if (!Tcutil::force_type2bool(false, nbl))
+      if (!Tcutil::force_type2bool(fenv->sess, false, nbl))
         switch (leafval) {
           case &UnknownR(AllIL):
             return fenv->notzeroall;
@@ -319,7 +319,8 @@ loop:
       break;
   }
 
-  return !no_init_bits_only && Tcutil::is_bits_only_type(t) ? fenv->unknown_all : leafval;
+  return !no_init_bits_only && Tcutil::is_bits_only_type(fenv->sess, t) ? fenv->unknown_all
+                                                                        : leafval;
 }
 
 absRval_t typ_to_absrval(flow_env_t fenv, type_t t, bool no_init_bits_only, absRval_t leafval) {
@@ -340,7 +341,7 @@ bool is_unique_consumed(exp_t e, int env_iteration, absRval_t r, bool @needs_unc
     case &Aggregate(UnionRInfo(is_union, field_no), d):
       if (!is_union || field_no == -1) {
         let sz = numelts(d);
-        for (int i = 0; i < sz; i++)
+        for (size_t i = 0; i < sz; i++)
           if (is_unique_consumed(e, env_iteration, d[i], needs_unconsume))
             return true;
         return false;
@@ -368,7 +369,7 @@ absRval_t make_unique_unconsumed(flow_env_t fenv, absRval_t r) {
       aggrdict_t d2 = new { for
           i < sz : d[i]
       };
-      for (int i = 0; i < sz; i++) {
+      for (size_t i = 0; i < sz; i++) {
         d2[i] = make_unique_unconsumed(fenv, d[i]);
         if (d2[i] != d[i])
           change = true;
@@ -423,26 +424,6 @@ absRval_t make_unique_consumed(flow_env_t fenv, aqualbnds_t aqb, type_t t, exp_t
   }
 }
 
-static bool prefix_of_member(place_t place, Dict::dict_t<place_t, Position::seg_t> set) {
-  region r;
-
-  $(place_t, Position::seg_t) elem = $(place, 0);
-  Iter::iter_t iter                = Dict::make_iter(r, set);
-  while (Iter::next(iter, &elem)) {
-    let place2            = elem[0];
-    let Place{root1, fs1} = *place;
-    let Place{root2, fs2} = *place2;
-    if (root_cmp(root1, root2) != 0)
-      continue;
-    for (; fs1 != NULL && fs2 != NULL; fs1 = fs1->tl, fs2 = fs2->tl)
-      if (fs1->hd != fs2->hd)
-        break;
-    if (fs1 == NULL)
-      return true;
-  }
-  return false;
-}
-
 //////////////////////// Managing Escapes ///////////////////////////
 
 static struct EscPile { list_t<place_t> places; };
@@ -467,7 +448,7 @@ static void add_places(escpile_t pile, absRval_t r) {
       return;
 
     case &Aggregate(b, d):
-      for (int i = 0; i < numelts(d); i++)
+      for (size_t i = 0; i < numelts(d); i++)
         add_places(pile, d[i]);
       return;
 
@@ -616,7 +597,7 @@ static initlevel_t initlevel_rec(struct InitlevelEnv @env, absRval_t r, initleve
       let sz   = numelts(d);
       this_ans = NoneIL;
       if (f == -1) {
-        for (int i = 0; i < sz; i++)
+        for (size_t i = 0; i < sz; i++)
           if (initlevel_rec(env, d[i], AllIL) == AllIL) {
             this_ans = AllIL;
             break;
@@ -627,7 +608,7 @@ static initlevel_t initlevel_rec(struct InitlevelEnv @env, absRval_t r, initleve
     case &Aggregate(_, d):  // struct case -- they all have to be init'd
       let sz   = numelts(d);
       this_ans = AllIL;
-      for (int i = 0; i < sz; i++)
+      for (size_t i = 0; i < sz; i++)
         this_ans = initlevel_rec(env, d[i], this_ans);
       break;
     case &AddressOf(p):
@@ -699,8 +680,8 @@ static bool is_rval_unescaped(absRval_t rval) {
       if (is_union && field_no != -1)
         return !is_rval_unescaped(d[field_no]);
       else {
-        unsigned sz = numelts(d);
-        for (int i = 0; i < sz; i++)
+        size_t sz = numelts(d);
+        for (size_t i = 0; i < sz; i++)
           if (!is_rval_unescaped(d[i]))
             return false;
         return true;
@@ -758,7 +739,7 @@ static absRval_t assign_place_inner(struct AssignEnv @env, absRval_t oldval, abs
       fallthru;
     case $(&Esc(_), _):
       if (initlevel(env->fenv, env->d, newval) != AllIL)
-        aerr(env->loc,
+        aerr(env->fenv, env->loc,
              "assignment puts possibly-uninitialized data in "
              "an escaped location");
       return env->fenv->esc_all;
@@ -770,7 +751,7 @@ static absRval_t assign_place_inner(struct AssignEnv @env, absRval_t oldval, abs
       // try to preserve sharing by returning one of the original arrays
       // if there was no change
       bool change = false;
-      for (int i = 0; i < numelts(d1); i++)
+      for (size_t i = 0; i < numelts(d1); i++)
         if (new_d[i] != d1[i]) {
           change = true;
           break;
@@ -781,7 +762,7 @@ static absRval_t assign_place_inner(struct AssignEnv @env, absRval_t oldval, abs
         new_d = d1;
       } else {
         change = false;
-        for (int i = 0; i < numelts(d1); i++)
+        for (size_t i = 0; i < numelts(d1); i++)
           if (new_d[i] != d2[i]) {
             change = true;
             break;
@@ -857,7 +838,7 @@ static absRval_t assign_place_outer(struct AssignEnv @env, path_t path, int path
       // fields of the aggregate, so that joins work out later
       if (is_union) {
         bool changed = false;
-        int sz       = numelts(d);
+        size_t sz    = numelts(d);
         for (int i = 0; i < sz; i++)
           if (i != fnum) {
             let new_d = aggr_dict_insert(d, i, insert_place_inner(env->fenv->unknown_all, d[i]));
@@ -1050,7 +1031,7 @@ static absRval_t join_absRval(joinenv_t env, `a a, absRval_t r1, absRval_t r2) {
       // try to preserve sharing by returning one of the original arrays
       // if there was no change
       bool change = false;
-      for (int i = 0; i < numelts(d1); i++)
+      for (size_t i = 0; i < numelts(d1); i++)
         if (new_d[i] != d1[i]) {
           change = true;
           break;
@@ -1061,7 +1042,7 @@ static absRval_t join_absRval(joinenv_t env, `a a, absRval_t r1, absRval_t r2) {
         new_d = d1;
       } else {
         change = false;
-        for (int i = 0; i < numelts(d1); i++)
+        for (size_t i = 0; i < numelts(d1); i++)
           if (new_d[i] != d2[i]) {
             change = true;
             break;
@@ -1219,7 +1200,7 @@ static bool absRval_lessthan_approx(`a ignore, absRval_t r1, absRval_t r2) {
         return false;
       if (d1 == d2)
         return true;
-      for (int i = 0; i < numelts(d1); i++)
+      for (size_t i = 0; i < numelts(d1); i++)
         if (!absRval_lessthan_approx(0, d1[i], d2[i]))
           return false;
       return true;
@@ -1392,7 +1373,7 @@ void print_absrval(absRval_t rval) {
       } else
         fprintf(stderr, "AggrStruct{");
 
-      for (int i = 0; i < numelts(d); i++) {
+      for (size_t i = 0; i < numelts(d); i++) {
         print_absrval(d[i]);
         if (i + 1 < numelts(d))
           fprintf(stderr, ",");

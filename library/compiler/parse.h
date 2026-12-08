@@ -19,15 +19,19 @@
 #ifndef _PARSE_H_
 #define _PARSE_H_
 #include "absyn.h"
-#include "bansheeif.h"
+#include "lex.h"
 using Core {
   namespace Parse {
-    List::list_t<Absyn::decl_t> parse_file(FILE @`H);
-    List::list_t<$(Absyn::type_t, List::list_t<BansheeIf::constraint_t>) @> parse_constraint_file(
-        FILE @`H f);
+    // The lines of the source go to the line table. Without the Cyclone
+    // keywords, the file is C.
+    List::list_t<Absyn::decl_t> parse_file(Session::session_t, Lex::lines_t, bool cyclone_keywords,
+                                           FILE @`H);
+    // Parse source text. A line directive like `# 1 "name"` has to come
+    // first.
+    List::list_t<Absyn::decl_t> parse_string(Session::session_t, Lex::lines_t, string_t);
     extern datatype exn{extern Exit};
   }  // namespace Parse
-  string_t token2string(int token);
+  string_t token2string(Lex::state_t, int token);
 #ifdef ALL_PARSE_H
   using Absyn {
     using List {
@@ -69,8 +73,6 @@ using Core {
           Noreturn_sc,
           None_sc
         };
-
-        enum ConstraintOps { C_AND_OP, C_OR_OP, C_NOT_OP, C_EQ_OP, C_INCL_OP };
 
         typedef enum Storage_class storage_class_t;
         extern struct Declaration_spec {

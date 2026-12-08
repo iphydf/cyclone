@@ -1,0 +1,4 @@
+// Translation to C (`toc.cyc`).
+
+struct Sized { int x; char c; };
+int comprehension[] = {for i < sizeof(struct Sized) : 1};  // expect-error {{cannot determine value of constant}}

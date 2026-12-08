@@ -42,7 +42,7 @@ namespace Dict {
 
   using List;
 
-  extern struct T<`a::B,`b::B,`r::E>;
+  extern struct T<`a::P,`b::P,`r::E>;
   typedef struct T<`a,`b,`r> const *`r tree<`a,`b,`r>;
   extern struct Dict<`a,`b,`r::E> {
     int(@`H rel)(`a,`a);

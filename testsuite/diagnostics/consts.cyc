@@ -1,0 +1,26 @@
+// Constant evaluation (`evexp.cyc`).
+
+int div_zero[1 / 0];  // expect-error {{division by zero in constant expression}}
+
+int mod_zero[5 % 0];  // expect-error {{division by zero in constant expression}}
+
+enum Div_zero { DIV_ZERO = 1 / 0 };  // expect-error {{division by zero in constant expression}}
+
+struct Div_zero_width { int x : 3 / 0; };  // expect-error {{division by zero in constant expression}}
+
+void div_zero_case(int x) {
+  switch (x) {
+    case 1 / 0: break;  // expect-error {{division by zero in constant expression}}
+    default: break;
+  }
+}
+
+extern int aligned_div_zero __attribute__((aligned(1 / 0)));  // expect-error {{division by zero in constant expression}}
+
+struct Aligned_div_zero {
+  int x __attribute__((aligned(1 / 0)));  // expect-error {{division by zero in constant expression}}
+};
+
+void aligned_div_zero_local() {
+  int x __attribute__((aligned(1 / 0)));  // expect-error {{division by zero in constant expression}}
+}

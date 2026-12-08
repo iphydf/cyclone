@@ -24,8 +24,9 @@
 
 #include <string.h>
 #include "absynpp.h"
+#include "session.h"
 #include "attributes.h"
-#include "bansheeif.h"
+#include "bounds.h"
 #include "currgn.h"
 #include "cyclone/library/std/hashtable.h"
 #include "evexp.h"
@@ -51,38 +52,39 @@ using Tcutil;
 namespace Tcexp;
 
 static type_t expr_err(tenv_t te, seg_t loc, type_t *topt, ... inject Warn::warg_t ap) {
-  Warn::verr2(loc, ap);
-  return (topt != NULL) ? *topt : wildtyp(lookup_opt_type_vars(te));
+  Warn::verror2(te->sess->diag, loc, ap);
+  return (topt != NULL) ? *topt : wildtyp(te->sess, lookup_opt_type_vars(te));
 }
-static void err_and_explain(seg_t loc, ... inject Warn::warg_t ap) {
-  Warn::verr2(loc, ap);
-  Unify::explain_failure();
+static void err_and_explain(Session::session_t sess, seg_t loc, ... inject Warn::warg_t ap) {
+  Warn::verror2(sess->diag, loc, ap);
+  Unify::explain_failure(sess);
 }
 
-void check_consume(seg_t loc, aqualbnds_t aqb, type_t t, exp_t e) {
-  if (is_noalias_pointer_or_aggr(aqb, t) && !is_noalias_path(aqb, e))
+void check_consume(Session::session_t sess, seg_t loc, aqualbnds_t aqb, type_t t, exp_t e) {
+  if (is_noalias_pointer_or_aggr(sess, aqb, t) && !is_noalias_path(aqb, e))
 #ifdef NO_PATHS
-    Warn::err2(loc, "Cannot consume paths; do swap instead");
+    Warn::error2(sess->diag, loc, "Cannot consume paths; do swap instead");
 #else
-    Warn::err2(loc, "Cannot consume non-unique paths; do swap instead");
+    Warn::error2(sess->diag, loc, "Cannot consume non-unique paths; do swap instead");
 #endif
 }
 
 ptr_info_t fresh_pointer_type_with_aqual(tenv_t te, aqualtype_t aq) {
   let tenv_tvs = lookup_type_vars(te);
-  let t2       = new_evar(&Kinds::ako, new Opt(tenv_tvs));
-  let rt       = new_evar(&Kinds::eko, new Opt(tenv_tvs));
-  let nbl      = any_bool(tenv_tvs);
-  let b        = any_bounds(tenv_tvs);
-  let zt       = any_bool(tenv_tvs);
-  let rel      = any_bool(tenv_tvs);
+  let t2       = new_evar(te->sess, &Kinds::ako, new Opt(tenv_tvs));
+  let rt       = new_evar(te->sess, &Kinds::eko, new Opt(tenv_tvs));
+  let nbl      = any_bool(te->sess, tenv_tvs);
+  let b        = any_bounds(te->sess, tenv_tvs);
+  let zt       = any_bool(te->sess, tenv_tvs);
+  let rel      = any_bool(te->sess, tenv_tvs);
   return PtrInfo{t2, empty_tqual(0), PtrAtts(rt, nbl, b, zt, NULL, rel, aq)};
 }
 
 ptr_info_t fresh_pointer_type(tenv_t te) {
   let tenv_tvs = lookup_type_vars(te);
   return fresh_pointer_type_with_aqual(
-      te, aqual_var_type(new_evar(&Kinds::aqko, new Opt(tenv_tvs)), rtd_qual_type));
+      te,
+      aqual_var_type(new_evar(te->sess, &Kinds::aqko, new Opt(tenv_tvs)), rtd_qual_type));
 }
 
 static void resolve_unresolved_mem(seg_t loc, type_t *topt, exp_t e,
@@ -141,11 +143,11 @@ static void tcExpNoInst(Tc::tc_context_t, tenv_t, type_t *, exp_t);
 static type_t tcExpNoPromote(Tc::tc_context_t, tenv_t, type_t *, exp_t);
 
 // used to warn when a while, for, if, do, !, &&, or || contains an assignment
-static void check_contains_assign(exp_t e) {
+static void check_contains_assign(Session::session_t sess, exp_t e) {
   switch (e->r) {
     case &AssignOp_e(_, NULL, _):
-      if (Flags::tc_aggressive_warn)
-        Warn::warn2(e->loc, "assignment in test");
+      if (Warn::enabled(Warn::WAssignInTest))
+        Warn::warning2(sess->diag, Warn::WAssignInTest, e->loc, "assignment in test");
       break;
     default:
       break;
@@ -154,10 +156,10 @@ static void check_contains_assign(exp_t e) {
 
 // Type check the if expressions, the loop guards, and the where clauses
 void tcTest(Tc::tc_context_t ctx, tenv_t te, exp_t e, string_t<`H> msg_part) {
-  check_contains_assign(e);
+  check_contains_assign(ctx->sess, e);
   tcExp(ctx, te, &sint_type, e);
-  if (!coerce_to_bool(e))
-    Warn::err2(e->loc, "test of ", msg_part, " has type ", e->topt,
+  if (!coerce_to_bool(ctx->sess, e))
+    Warn::error2(ctx->sess->diag, e->loc, "test of ", msg_part, " has type ", e->topt,
                " instead of integral or pointer type");
 }
 
@@ -235,6 +237,8 @@ static type_t tcConst(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, 
           fallthru(sn);
         case &AppType(&IntCon(sn, IntPtr_sz), _):
           fallthru(sn);
+        case &AppType(&IntCon(sn, Size_sz), _):
+          fallthru(sn);
         case &AppType(&IntCon(sn, Long_sz), _):
           // we must update the sign on the constant so that we pretty-print
           // things correctly later on.
@@ -256,8 +260,9 @@ static type_t tcConst(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, 
       if (topt != NULL)
         switch (compress(*topt)) {
           case &PointerType(PtrInfo{.ptr_atts = PtrAtts{.nullable = nbl, ...}, ...}):
-            if (!force_type2bool(true, nbl))
-              Warn::err2(e->loc, "Used NULL when expecting a value of type ", *topt);
+            if (!force_type2bool(ctx->sess, true, nbl))
+              Warn::error2(ctx->sess->diag, e->loc, "Used NULL when expecting a value of type ",
+                           *topt);
             return *topt;  // in error case, should avoid cascaded errors?
           default:
             break;
@@ -267,7 +272,7 @@ static type_t tcConst(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, 
       return pointer_type(pi);
 
     case {.String_c = s}:
-      string_numelts = numelts(s);  // includes the trailing 0 character, hence > 0
+      string_numelts = (int)numelts(s);  // includes the trailing 0 character, hence > 0
       fallthru(s);
     case {.Wstring_c = s}:
       if (string_numelts == 0) {  // not fallthru
@@ -275,7 +280,7 @@ static type_t tcConst(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, 
         string_elt_typ = wchar_type();
       }
       exp_t elen = const_exp(Int_c(Unsigned, string_numelts), loc);
-      elen->topt = uint_type;
+      elen->topt = size_type;
       // The default is to treat a string as if it's statically heap
       // allocated and return a pointer to that string.  However, if the
       // string is used as an initializer, then we should return an array type.
@@ -287,15 +292,15 @@ static type_t tcConst(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, 
         case &ArrayType(ArrayInfo{_, tq, ...}):
           // as an array initializer, a string literal can be either
           // treated as zero-terminated or not, hence the unconstrained type.
-          return array_type(string_elt_typ, tq, elen, any_bool(lookup_type_vars(te)), 0);
+          return array_type(string_elt_typ, tq, elen, any_bool(ctx->sess, lookup_type_vars(te)), 0);
         case &PointerType(_):
           // maybe it's going in a different region, but region subtyping
           // should take care of that
-          let c = Subtype::coercible(e->loc, t,
+          let c = Subtype::coercible(ctx->sess, e->loc, t,
                                      *topt);  // includes non-silent casts now
           if (c != Unknown_coercion && c != No_coercion) {
             e->topt = t;
-            unchecked_cast(e, *topt, Other_coercion);
+            unchecked_cast(ctx->sess, e, *topt, Other_coercion);
             return *topt;
           }
           return t;
@@ -341,7 +346,7 @@ static type_t tcVar(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, ex
 }
 
 static void check_format_args(Tc::tc_context_t ctx, tenv_t te, exp_t fmt, opt_t<list_t<exp_t>> opt_args, int arg_cnt,
-                              list_t<intptr_t,`H> @alias_arg_exps, bool isCproto,
+                              list_t<int,`H> @alias_arg_exps, bool isCproto,
                               list_t<type_t> type_getter<`r::E>(tenv_t, string_t<`r>, bool,
                                                                 seg_t)) {
   // check the format string and get the types it requires
@@ -360,17 +365,18 @@ static void check_format_args(Tc::tc_context_t ctx, tenv_t te, exp_t fmt, opt_t<
         type_t t            = desc_types->hd;
         exp_t e             = args->hd;
         tcExp(ctx, te, &t, e);
-        if (!coerce_arg(curr_aquals_bounds(te), e, t, &alias_coercion))
-          err_and_explain(e->loc, "descriptor has type ", t, " but argument has type ", e->topt);
+        if (!coerce_arg(ctx->sess, curr_aquals_bounds(te), e, t, &alias_coercion))
+          err_and_explain(ctx->sess, e->loc, "descriptor has type ", t, " but argument has type ",
+                          e->topt);
         if (alias_coercion)
           *alias_arg_exps = new List(arg_cnt, *alias_arg_exps);
-        check_consume(e->loc, curr_aquals_bounds(te), t, e);
+        check_consume(ctx->sess, e->loc, curr_aquals_bounds(te), t, e);
       }
       // check arity
       if (desc_types != NULL)
-        Warn::err2(fmt->loc, "too few arguments");
+        Warn::error2(ctx->sess->diag, fmt->loc, "too few arguments");
       if (args != NULL) {
-        Warn::err2(args->hd->loc, "too many arguments");
+        Warn::error2(ctx->sess->diag, args->hd->loc, "too many arguments");
         // else later code will bomb because type not set
         for (; args != NULL; args = args->tl)
           tcExp(ctx, te, NULL, args->hd);
@@ -383,7 +389,8 @@ static void check_format_args(Tc::tc_context_t ctx, tenv_t te, exp_t fmt, opt_t<
         return;
       for (let args = opt_args->v; args != NULL; args = args->tl) {
         tcExp(ctx, te, NULL, args->hd);
-        check_consume(args->hd->loc, curr_aquals_bounds(te), (type_t)args->hd->topt, args->hd);
+        check_consume(ctx->sess, args->hd->loc, curr_aquals_bounds(te), (type_t)args->hd->topt,
+                      args->hd);
       }
       return;
   }
@@ -394,17 +401,17 @@ static type_t tcUnPrimop(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *top
   switch (p) {
     case Plus:
     case Minus:
-      if (!is_numeric(e))
-        Warn::err2(loc, "expecting numeric type but found ", t);
+      if (!is_numeric(ctx->sess, e))
+        Warn::error2(ctx->sess->diag, loc, "expecting numeric type but found ", t);
       return (type_t)e->topt;
     case Not:
-      check_contains_assign(e);
-      if (!coerce_to_bool(e))
-        Warn::err2(loc, "expecting integral or * type but found ", t);
+      check_contains_assign(ctx->sess, e);
+      if (!coerce_to_bool(ctx->sess, e))
+        Warn::error2(ctx->sess->diag, loc, "expecting integral or * type but found ", t);
       return sint_type;
     case Bitnot:
-      if (!is_integral(e))
-        Warn::err2(loc, "expecting integral type but found ", t);
+      if (!is_integral(ctx->sess, e))
+        Warn::error2(ctx->sess->diag, loc, "expecting integral type but found ", t);
       return (type_t)e->topt;
     case Numelts:  // DJG: array-type impossible because of promote_array
       switch (t) {
@@ -412,18 +419,19 @@ static type_t tcUnPrimop(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *top
           if (is_cvar_type(b)) {
             // numelts on *{1} pointer is pointless :P, though not unsound
             // so this constraint is heuristic
-            BansheeIf::add_constraint(loc, BansheeIf::equality_constraint(
+            Bounds::add_constraint(ctx->sess, loc, Bounds::equality_constraint(
                                                (cvartype_t)ptrbnd_cvar_equivalent(b), fatconst()));
           } else {
-            let eopt = get_bounds_exp(fat_bound_type, b);
-            if (eopt != NULL && !Evexp::c_can_eval(eopt) && !te->allow_valueof)
-              Warn::err2(loc, "cannot use numelts on a pointer with abstract bounds");
+            let eopt = get_bounds_exp(ctx->sess, fat_bound_type, b);
+            if (eopt != NULL && !Evexp::c_can_eval(ctx->sess, eopt) && !te->allow_valueof)
+              Warn::error2(ctx->sess->diag, loc,
+                           "cannot use numelts on a pointer with abstract bounds");
           }
           break;
         default:
-          Warn::err2(loc, "numelts requires pointer type, not ", t);
+          Warn::error2(ctx->sess->diag, loc, "numelts requires pointer type, not ", t);
       }
-      return uint_type;
+      return size_type;
     case Tagof:
       // should have a @thin@numelts(1)@nozeroterm pointer to a datatype
       // or datatype field -- otherwise similar to a Deref_e.
@@ -435,7 +443,7 @@ static type_t tcUnPrimop(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *top
       if (is_pointer_type(t)) {
         /*       let b = get_pointer_bounds(t); */
         /*       if(is_cvar_type(b)) { */
-        /* 	if(!BansheeIf::add_constraint(BansheeIf::equality_constraint(b,
+        /* 	if(!Bounds::add_constraint(Bounds::equality_constraint(b,
          * thinconst()))) { */
         /* 	  Warn::err2(loc,"Unable to constrain pointer bound to
          * @thin@numelts(1)@nozeroterm: ",t); */
@@ -443,13 +451,15 @@ static type_t tcUnPrimop(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *top
         /* 	} */
         /*       } */
         /*       else { */
-        let coercion = Subtype::coercible_exact(loc, t, p);
+        let coercion = Subtype::coercible_exact(ctx->sess, loc, t, p);
         if (coercion == Unknown_coercion) {
-          Warn::err2(loc, "expecting @thin@numelts(1)@nozeroterm pointer type but found %s", t);
+          Warn::error2(ctx->sess->diag, loc,
+                       "expecting @thin@numelts(1)@nozeroterm pointer type but found ", t);
           return uint_type;
         }
       } else {
-        Warn::err2(loc, "expecting @thin@numelts(1)@nozeroterm pointer type but found %s", t);
+        Warn::error2(ctx->sess->diag, loc,
+                     "expecting @thin@numelts(1)@nozeroterm pointer type but found ", t);
         return uint_type;
       }
 
@@ -461,7 +471,7 @@ static type_t tcUnPrimop(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *top
         case &AppType(&DatatypeFieldCon(...), _):
           break;
         default:
-          Warn::err2(loc, "expecting pointer to datatype but found %s", elt_type);
+          Warn::error2(ctx->sess->diag, loc, "expecting pointer to datatype but found ", elt_type);
       }
       check_effect_accessible(te, loc, rgn_type);
       return uint_type;
@@ -476,19 +486,20 @@ static type_t arith_convert(tenv_t te, exp_t e1, exp_t e2) {
   let t1      = (type_t)e1->topt;
   let t2      = (type_t)e2->topt;
   let new_typ = max_arithmetic_type(t1, t2);
-  if (!Unify::unify(t1, new_typ))
-    unchecked_cast(e1, new_typ, No_coercion);
-  if (!Unify::unify(t2, new_typ))
-    unchecked_cast(e2, new_typ, No_coercion);
+  if (!Unify::unify(te->sess, t1, new_typ))
+    unchecked_cast(te->sess, e1, new_typ, No_coercion);
+  if (!Unify::unify(te->sess, t2, new_typ))
+    unchecked_cast(te->sess, e2, new_typ, No_coercion);
   return new_typ;
 }
 
 // Note: checker must return false for any non-arithmetic type.
-static type_t tcArithBinop(Tc::tc_context_t ctx, tenv_t te, exp_t e1, exp_t e2, bool checker(exp_t)) {
+static type_t tcArithBinop(Tc::tc_context_t ctx, tenv_t te, exp_t e1, exp_t e2,
+                           bool checker(Session::session_t, exp_t)) {
   // JGMFIX: lousy error messages...
-  if (!checker(e1))
+  if (!checker(ctx->sess, e1))
     return expr_err(te, e1->loc, NULL, "type ", e1->topt, " cannot be used here");
-  if (!checker(e2))
+  if (!checker(ctx->sess, e2))
     return expr_err(te, e2->loc, NULL, "type ", e2->topt, " cannot be used here");
   return arith_convert(te, e1, e2);
 }
@@ -498,24 +509,24 @@ static type_t tcPlus(Tc::tc_context_t ctx, tenv_t te, exp_t e1, exp_t e2) {
   type_t t2 = compress((type_t)e2->topt);
   switch (t1) {
     case &PointerType(PtrInfo(et, tq, PtrAtts(r, n, b, zt, _, rel, aq))):
-      if (!Kinds::kind_leq(type_kind(et), &Kinds::mk))
-        Warn::err2(e1->loc, "can't do arithmetic on abstract pointer type");
+      if (!Kinds::kind_leq(type_kind(ctx->sess, et), &Kinds::mk))
+        Warn::error2(ctx->sess->diag, e1->loc, "can't do arithmetic on abstract pointer type");
       if (is_noalias_pointer(curr_aquals_bounds(te), t1, true))
-        Warn::err2(e1->loc, "can't do arithmetic on unique pointer");
-      if (!coerce_sint_type(e2))
-        Warn::err2(e2->loc, "expecting int but found ", t2);
+        Warn::error2(ctx->sess->diag, e1->loc, "can't do arithmetic on unique pointer");
+      if (!coerce_ptrdiff_type(ctx->sess, e2))
+        Warn::error2(ctx->sess->diag, e2->loc, "expecting integral type but found ", t2);
       if (!is_cvar_type(b)) {  // user constrained, or already resolved
-        let eopt = get_bounds_exp(fat_bound_type, b);
+        let eopt = get_bounds_exp(ctx->sess, fat_bound_type, b);
         if (eopt == NULL)
           return t1;
         // if we have a zero-terminated array, warn that this could
         // be expensive, since coercing to a fat pointer involves a loop.
-        if (force_type2bool(false, zt)) {
+        if (force_type2bool(ctx->sess, false, zt)) {
           // we don't have a way of issuing this warning if the bounds is still
           // unconstrained
-          let $(i, known) = Evexp::eval_const_uint_exp(eopt);
+          let $(i, known) = Evexp::eval_const_uint_exp(ctx->sess, eopt);
           if (known && i == 1)
-            Warn::warn2(e1->loc,
+            Warn::warning2(ctx->sess->diag, Warn::WZeroterm, e1->loc,
                         "pointer arithmetic on thin, zero-terminated pointer "
                         "may be expensive.");
         }
@@ -523,8 +534,9 @@ static type_t tcPlus(Tc::tc_context_t ctx, tenv_t te, exp_t e1, exp_t e2) {
         // We heuristically require t1 to be fat ...
         // revisit once we start inferring numelts as well; probably need a
         // disjunction constraint
-        if (!BansheeIf::add_constraint(e1->loc, BansheeIf::equality_constraint(b, fatconst())))
-          Warn::err2(e1->loc, "Unable to determine bound on pointer type ", t1);
+        if (!Bounds::add_constraint(ctx->sess, e1->loc,
+                                       Bounds::equality_constraint(b, fatconst())))
+          Warn::error2(ctx->sess->diag, e1->loc, "Unable to determine bound on pointer type ", t1);
       }
       // we have to allow pointer arithmetic that might go out of bounds
       // here.  Consider:
@@ -534,7 +546,7 @@ static type_t tcPlus(Tc::tc_context_t ctx, tenv_t te, exp_t e1, exp_t e2) {
       // is coerce e1 to a ? type.
       let new_t1 = new PointerType(
           PtrInfo(et, tq, PtrAtts(r, true_type, fat_bound_type, zt, NULL, rel, aq)));
-      unchecked_cast(e1, new_t1, Other_coercion);
+      unchecked_cast(ctx->sess, e1, new_t1, Other_coercion);
       return new_t1;
     default:
       return tcArithBinop(ctx, te, e1, e2, is_numeric);
@@ -561,7 +573,7 @@ static type_t tcMinus(Tc::tc_context_t ctx, tenv_t te, type_t *topt, exp_t e1, e
 
   if (!is_pointer_type(t1)) {
     if (is_pointer_type(t2))
-      unchecked_cast(e2, sint_type, Other_coercion);
+      unchecked_cast(ctx->sess, e2, sintptr_type, Other_coercion);
     return tcArithBinop(ctx, te, e1, e2, is_numeric);
   }
 
@@ -571,84 +583,93 @@ static type_t tcMinus(Tc::tc_context_t ctx, tenv_t te, type_t *topt, exp_t e1, e
     // coerce to arith later
     if ((topt && is_pointer_type(*topt)) ||
         !topt) {  // the result is a pointer type, so t1 should be fat
-      if (!is_fat_pointer_type(t1)) {
-        let pb = get_pointer_bounds(t1);
+      if (!is_fat_pointer_type(ctx->sess, t1)) {
+        // `t1` is a pointer type, so it has bounds.
+        let pb = (type_t)get_pointer_bounds(t1);
         if (!is_cvar_type(pb) ||
-            !BansheeIf::add_constraint(
-                e1->loc, BansheeIf::equality_constraint((cvartype_t)pb, fatconst()))) {
-          Warn::err2(e1->loc, "Expected fat pointer type but got ", t1);
+            !Bounds::add_constraint(ctx->sess,
+                e1->loc, Bounds::equality_constraint((cvartype_t)pb, fatconst()))) {
+          Warn::error2(ctx->sess->diag, e1->loc, "Expected fat pointer type but got ", t1);
         }
       }
+      if (!coerce_ptrdiff_type(ctx->sess, e2))
+        Warn::error2(ctx->sess->diag, e2->loc, "expecting integral type but found ", t2);
       return t1;
     } else {  // the result is an arithmetic type ... t1 should be thin
-      if (is_fat_pointer_type(t1) ||
-          (is_cvar_type(get_pointer_bounds(t2)) &&
-           !BansheeIf::add_constraint(
+      if (is_fat_pointer_type(ctx->sess, t1) ||
+          (is_cvar_type((type_t)get_pointer_bounds(t1)) &&
+           !Bounds::add_constraint(ctx->sess,
                e1->loc,
-               BansheeIf::equality_constraint((cvartype_t)get_pointer_bounds(t1), thinconst())))) {
-        Warn::err2(e1->loc, "Expected thin pointer type but got ", t2);
+               Bounds::equality_constraint((cvartype_t)get_pointer_bounds(t1), thinconst())))) {
+        Warn::error2(ctx->sess->diag, e1->loc, "Expected thin pointer type but got ", t1);
       }
-      unchecked_cast(e1, sint_type, Other_coercion);
-      unchecked_cast(e2, sint_type, Other_coercion);
-      return sint_type;
+      unchecked_cast(ctx->sess, e1, sintptr_type, Other_coercion);
+      unchecked_cast(ctx->sess, e2, sintptr_type, Other_coercion);
+      return sintptr_type;
     }
   }
   // both are pointers -- the result must be arithmetic
   // pointer element types must be identical
   let t1_elt   = pointer_elt_type(t1);
   let t2_elt   = pointer_elt_type(t2);
-  let coercion = Subtype::coercible_exact(e1->loc, t1_elt, t2_elt);
+  let coercion = Subtype::coercible_exact(ctx->sess, e1->loc, t1_elt, t2_elt);
+  // A number coerces to any other number, but an element behind a pointer
+  // doesn't change its size.
+  if (is_arithmetic_type(t1_elt) && is_arithmetic_type(t2_elt) &&
+      !Unify::unify(ctx->sess, t1_elt, t2_elt))
+    coercion = Unknown_coercion;
   if (coercion == Unknown_coercion)
-    err_and_explain(e1->loc, "pointer arithmetic on values of different ", "types (", t1,
+    err_and_explain(ctx->sess, e1->loc, "pointer arithmetic on values of different ", "types (", t1,
                     " != ", t2, ")");
   // ignore return value of Other_coercion ...
   // constraints will force the types to be identical
-  if (!Kinds::kind_leq(type_kind(t1_elt), &Kinds::mk))
-    Warn::err2(e1->loc, "can't perform arithmetic on abstract pointer type");
+  if (!Kinds::kind_leq(type_kind(ctx->sess, t1_elt), &Kinds::mk))
+    Warn::error2(ctx->sess->diag, e1->loc, "can't perform arithmetic on abstract pointer type");
   if (is_noalias_pointer(curr_aquals_bounds(te), t1, true))
-    Warn::err2(e1->loc, "can't perform arithmetic on unique pointer");
+    Warn::error2(ctx->sess->diag, e1->loc, "can't perform arithmetic on unique pointer");
 
   //(fat - thin), or (thin - fat) requires coercing the fat to a thin
-  if (!(is_fat_pointer_type(t1) ^ is_fat_pointer_type(t2)))
-    return sint_type;
+  if (!(is_fat_pointer_type(ctx->sess, t1) ^ is_fat_pointer_type(ctx->sess, t2)))
+    return ptrdiff_type;
 
-  if (is_fat_pointer_type(t1)) {
-    unchecked_cast(e1,
+  if (is_fat_pointer_type(ctx->sess, t1)) {
+    unchecked_cast(ctx->sess, e1,
                    star_type(pointer_elt_type(t1), pointer_region(t1), pointer_aqual(t1),
                              empty_tqual(0), false_type, relqual(t1)),
                    Other_coercion);
   } else {
-    unchecked_cast(e2,
+    unchecked_cast(ctx->sess, e2,
                    star_type(pointer_elt_type(t2), pointer_region(t2), pointer_aqual(t2),
                              empty_tqual(0), false_type, relqual(t2)),
                    Other_coercion);
   }
 
-  return sint_type;
+  return ptrdiff_type;
 }
 
 static type_t tcCmpBinop(Tc::tc_context_t ctx, tenv_t te, seg_t loc, exp_t e1, exp_t e2) {
   type_t t1 = compress((type_t)e1->topt);
   type_t t2 = compress((type_t)e2->topt);
-  if (is_numeric(e1) && is_numeric(e2)) {
+  if (is_numeric(ctx->sess, e1) && is_numeric(ctx->sess, e2)) {
     arith_convert(te, e1, e2);
     return sint_type;
   }
-  if ((type_kind(t1)->kind == BoxKind) && (type_kind(t2)->kind == BoxKind)) {
-    if (zero_to_null(t2, e1) || zero_to_null(t1, e2))
+  if (Kinds::kind_leq(type_kind(ctx->sess, t1), &Kinds::bk) &&
+      Kinds::kind_leq(type_kind(ctx->sess, t2), &Kinds::bk)) {
+    if (zero_to_null(ctx->sess, t2, e1) || zero_to_null(ctx->sess, t1, e2))
       return sint_type;
     // Note: previously only "silent" casts were allowed.
     // now that distinction is gone ... can do very coarse approximation using
     // No_coercion
-    let c = Subtype::coercible(loc, t1, t2);
+    let c = Subtype::coercible(ctx->sess, loc, t1, t2);
     if (c == Unknown_coercion) {
-      c = Subtype::coercible(loc, t2, t1);
+      c = Subtype::coercible(ctx->sess, loc, t2, t1);
       if (c != Unknown_coercion) {
-        unchecked_cast(e2, t1, c);
+        unchecked_cast(ctx->sess, e2, t1, c);
         return sint_type;
       }
     } else {
-      unchecked_cast(e1, t2, c);
+      unchecked_cast(ctx->sess, e1, t2, c);
       return sint_type;
     }
   }
@@ -658,29 +679,29 @@ static type_t tcCmpBinop(Tc::tc_context_t ctx, tenv_t te, seg_t loc, exp_t e1, e
     case $(&AppType(&RgnHandleCon, _), &AppType(&RgnHandleCon, _)):
       return sint_type;
     case $(&PointerType(PtrInfo{t1a, _, _}), &PointerType(PtrInfo{t2a, _, _})):
-      if ((Subtype::coercible_exact(loc, t1a, t2a) != Unknown_coercion) ||
-          (Subtype::coercible_exact(loc, t2a, t1a) !=
+      if ((Subtype::coercible_exact(ctx->sess, loc, t1a, t2a) != Unknown_coercion) ||
+          (Subtype::coercible_exact(ctx->sess, loc, t2a, t1a) !=
            Unknown_coercion)) {  // forces t1a = t2a, no coercions allowed
         return sint_type;
       }
       fallthru;
     default:
-      let c = Subtype::coercible(loc, t1, t2);
+      let c = Subtype::coercible(ctx->sess, loc, t1, t2);
       if (c != Unknown_coercion) {
-        unchecked_cast(e1, t2, c);
+        unchecked_cast(ctx->sess, e1, t2, c);
         return sint_type;
       } else {
-        c = Subtype::coercible(loc, t2, t1);
+        c = Subtype::coercible(ctx->sess, loc, t2, t1);
         if (c != Unknown_coercion) {
-          unchecked_cast(e2, t1, c);
+          unchecked_cast(ctx->sess, e2, t1, c);
           return sint_type;
         }
       }
       break;
   }
   // FIX? not right if we did not call unify
-  err_and_explain(loc, "comparison not allowed between ", t1, " and ", t2);
-  return wildtyp(lookup_opt_type_vars(te));
+  err_and_explain(ctx->sess, loc, "comparison not allowed between ", t1, " and ", t2);
+  return wildtyp(ctx->sess, lookup_opt_type_vars(te));
 }
 
 // Binary primops like e1+e2, e1>>e2, etc.
@@ -724,9 +745,9 @@ static type_t tcBinPrimop(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *to
       return tcArithBinop(ctx, te, e1, e2, is_integral);
     case Bitlshift:
     case Bitlrshift:
-      if (!is_integral(e1))
+      if (!is_integral(ctx->sess, e1))
         return expr_err(te, e1->loc, NULL, "type ", e1->topt, " cannot be used with << or >>");
-      if (!is_integral(e2))
+      if (!is_integral(ctx->sess, e2))
         return expr_err(te, e2->loc, NULL, "type ", e2->topt, " cannot be used with << or >>");
       return (type_t)e1->topt;  // type of l/rshift is the type of the first
                                 // argument; no coercion
@@ -779,8 +800,8 @@ static type_t tcPrimop(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt,
   if (*p == Minus && List::length(es) == 1) {
     let e = es->hd;
     let t = tcExp(ctx, te, topt, e);
-    if (!is_numeric(e))
-      Warn::err2(e->loc, "expecting numeric type but found ", t);
+    if (!is_numeric(ctx->sess, e))
+      Warn::error2(ctx->sess->diag, e->loc, "expecting numeric type but found ", t);
     return t;
   }
   for (let es2 = es; es2 != NULL; es2 = es2->tl)
@@ -797,12 +818,12 @@ static type_t tcPrimop(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt,
   }
 }
 
-static bool check_writable_aggr(seg_t loc, type_t t) {
+static bool check_writable_aggr(Session::session_t sess, seg_t loc, type_t t) {
   t = compress(t);
   switch (t) {
     case &AppType(&AggrCon({.KnownAggr = &ad}), _):
       if (ad->impl == NULL) {
-        Warn::err2(loc, "attempt to write abstract ", ad);
+        Warn::error2(sess->diag, loc, "attempt to write abstract ", ad);
         return false;
       }
       fallthru(ad->impl->fields);
@@ -810,10 +831,11 @@ static bool check_writable_aggr(seg_t loc, type_t t) {
       for (; fs != NULL; fs = fs->tl) {
         let f = fs->hd;
         if (f->tq.real_const) {
-          Warn::err2(loc, "attempt to overwrite an aggregate with const member ", *f->name);
+          Warn::error2(sess->diag, loc, "attempt to overwrite an aggregate with const member ",
+                       *f->name);
           return false;
         }
-        if (!check_writable_aggr(loc, f->type))
+        if (!check_writable_aggr(sess, loc, f->type))
           return false;
       }
       return true;
@@ -821,20 +843,20 @@ static bool check_writable_aggr(seg_t loc, type_t t) {
       for (let fs = df->typs; fs != NULL; fs = fs->tl) {
         let &$(tq, t) = fs->hd;
         if (tq.real_const) {
-          Warn::err2(loc, "attempt to overwrite a datatype field (", df->name,
+          Warn::error2(sess->diag, loc, "attempt to overwrite a datatype field (", df->name,
                      ") with a const member");
           return false;
         }
-        if (!check_writable_aggr(loc, t))
+        if (!check_writable_aggr(sess, loc, t))
           return false;
       }
       return true;
     case &ArrayType({elt_type, tq, ...}):
       if (tq.real_const) {
-        Warn::err2(loc, "attempt to overwrite a const array");
+        Warn::error2(sess->diag, loc, "attempt to overwrite a const array");
         return false;
       }
-      return check_writable_aggr(loc, elt_type);
+      return check_writable_aggr(sess, loc, elt_type);
     default:
       return true;
   }
@@ -845,7 +867,7 @@ static bool check_writable_aggr(seg_t loc, type_t t) {
 static void check_writable(tenv_t te, exp_t e) {
   // if e's type is an aggregate, tuple, etc. with const members,
   // then it's not a valid updateable lvalue
-  if (!check_writable_aggr(e->loc, (type_t)e->topt))
+  if (!check_writable_aggr(te->sess, e->loc, (type_t)e->topt))
     return;
   switch (e->r) {
     case &Var_e(&Param_b(vd)):
@@ -930,7 +952,7 @@ static void check_writable(tenv_t te, exp_t e) {
     default:
       break;
   }
-  Warn::err2(e->loc, "attempt to write a const location: ", e);
+  Warn::error2(te->sess->diag, e->loc, "attempt to write a const location: ", e);
 }
 
 static type_t tcIncrement(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, exp_t e, incrementor_t i) {
@@ -941,23 +963,26 @@ static type_t tcIncrement(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *to
   check_writable(te, e);
   type_t t = (type_t)e->topt;
   // FIX: this is not right -- for instance, it allows incrementing an enum!!
-  if (!is_numeric(e)) {
+  if (!is_numeric(ctx->sess, e)) {
     let pb      = get_pointer_bounds(t);
     type_t telt = void_type;
     if (pb && is_cvar_type(pb)) {
-      //      if(!is_zero_pointer_type_elt(t,&telt)) { //retest
-      if (!BansheeIf::add_constraint(e->loc, BansheeIf::equality_constraint(pb, fatconst()))) {
-        Warn::err2(e->loc, "constraint failure: expecting arithmetic or ? type but found ", t);
+      // A thin zero-terminated pointer can step forwards, so only another use
+      // makes it fat.
+      if (!(is_zero_pointer_type_elt(t, &telt) && (i == PreInc || i == PostInc)) &&
+          !Bounds::add_constraint(ctx->sess, e->loc,
+                                     Bounds::equality_constraint(pb, fatconst()))) {
+        Warn::error2(ctx->sess->diag, e->loc,
+                     "constraint failure: expecting arithmetic or ? type but found ", t);
       }
-      //      }
-    } else if (is_fat_pointer_type_elt(t, &telt) ||
+    } else if (is_fat_pointer_type_elt(ctx->sess, t, &telt) ||
                (is_zero_pointer_type_elt(t, &telt) && (i == PreInc || i == PostInc))) {
-      if (!Kinds::kind_leq(type_kind(telt), &Kinds::mk))
-        Warn::err(e->loc, "can't perform arithmetic on abstract pointer type");
+      if (!Kinds::kind_leq(type_kind(ctx->sess, telt), &Kinds::mk))
+        Warn::error(ctx->sess->diag, e->loc, "can't perform arithmetic on abstract pointer type");
       if (is_noalias_pointer(curr_aquals_bounds(te), t, true))
-        Warn::err(e->loc, "can't perform arithmetic on unique pointer");
+        Warn::error(ctx->sess->diag, e->loc, "can't perform arithmetic on unique pointer");
     } else
-      Warn::err2(e->loc, "expecting arithmetic or ? type but found ", t);
+      Warn::error2(ctx->sess->diag, e->loc, "expecting arithmetic or ? type but found ", t);
   }
   return t;
 }
@@ -968,11 +993,12 @@ static type_t tcConditional(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *
   tcExp(ctx, te, topt, e2);
   tcExp(ctx, te, topt, e3);
   let ko = abstract_val_ok(te) ? &Kinds::ako : &Kinds::mko;
-  let t  = new_evar(ko, lookup_opt_type_vars(te));
+  let t  = new_evar(ctx->sess, ko, lookup_opt_type_vars(te));
   let l1 = List(e3, NULL);
   let l2 = List(e2, &l1);
-  if (!coerce_list(curr_aquals_bounds(te), t, &l2))
-    err_and_explain(loc, "conditional clause types do not match: ", e2->topt, " != ", e3->topt);
+  if (!coerce_list(ctx->sess, curr_aquals_bounds(te), t, &l2))
+    err_and_explain(ctx->sess, loc, "conditional clause types do not match: ", e2->topt,
+                    " != ", e3->topt);
   return t;
 }
 
@@ -1005,40 +1031,40 @@ static type_t tcAssignOp(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *top
   // Check to see that the type is not an array type
   switch (compress(t1)) {
     case &ArrayType(_):
-      Warn::err2(loc, "cannot assign to an array");
+      Warn::error2(ctx->sess->diag, loc, "cannot assign to an array");
       break;
     default:
       break;
   }
   // check to see that the type is not an abstract type
-  if (!Kinds::kind_leq(type_kind(t1), &Kinds::mk))
-    Warn::err2(loc, "type is abstract (can't determine size)");
+  if (!Kinds::kind_leq(type_kind(ctx->sess, t1), &Kinds::mk))
+    Warn::error2(ctx->sess->diag, loc, "type is abstract (can't determine size)");
   // Check to see if e1 is an lvalue after typechecking, so that
   // UnknownIds have been resolved.
   if (!is_lvalue(e1))
     return expr_err(te, loc, topt, "assignment to non-lvalue");
   check_writable(te, e1);
   if (po == NULL) {
-    check_consume(e2->loc, curr_aquals_bounds(te), t2, e2);
-    if (!coerce_assign(curr_aquals_bounds(te), e2, t1)) {
+    check_consume(ctx->sess, e2->loc, curr_aquals_bounds(te), t2, e2);
+    if (!coerce_assign(ctx->sess, curr_aquals_bounds(te), e2, t1)) {
       let result = expr_err(te, loc, topt, "type mismatch: ", t1, " != ", t2);
-      Unify::unify(t1, t2);  // needed to get right error message
-      Unify::explain_failure();
+      Unify::unify(ctx->sess, t1, t2);  // needed to get right error message
+      Unify::explain_failure(ctx->sess);
       return result;
     }
     return t1;
   }
   let e1copy   = copy_exp(e1);
   let t_result = tcBinPrimop(ctx, te, loc, NULL, &po->v, e1copy, e2);
-  if (!Unify::unify(t_result, t1) && is_arithmetic_type(t_result) && is_arithmetic_type(t1) &&
-      !is_tag_type(t1))
+  if (!Unify::unify(ctx->sess, t_result, t1) && is_arithmetic_type(t_result) &&
+      is_arithmetic_type(t1) && !is_tag_type(t1))
     return t1;
-  if (!(Unify::unify(t_result, t1) ||
+  if (!(Unify::unify(ctx->sess, t_result, t1) ||
         is_arithmetic_type(t_result) && is_arithmetic_type(t1) && !is_tag_type(t1))) {
     let result = expr_err(te, loc, topt, "Cannot use this operator in an assignment when ",
                           "the arguments have types ", t1, " and ", t2);
-    Unify::unify(t_result, t1);  // needed to get right error message
-    Unify::explain_failure();
+    Unify::unify(ctx->sess, t_result, t1);  // needed to get right error message
+    Unify::explain_failure(ctx->sess);
     return result;
   }
   return t_result;
@@ -1062,12 +1088,13 @@ static struct Datatypefield *tcInjection(Tc::tc_context_t ctx, tenv_t te, exp_t 
   // must promote float to double, and char/short to int
   switch (compress(t1)) {
     case &AppType(&FloatCon(0), _):
-      unchecked_cast(e, double_type, No_coercion);
+      unchecked_cast(ctx->sess, e, double_type, No_coercion);
       t1 = double_type;
       break;
+    case &AppType(&IntCon(_, Bool_sz), _):
     case &AppType(&IntCon(_, Char_sz), _):
     case &AppType(&IntCon(_, Short_sz), _):
-      unchecked_cast(e, sint_type, No_coercion);
+      unchecked_cast(ctx->sess, e, sint_type, No_coercion);
       t1 = sint_type;
       break;
     default:
@@ -1079,31 +1106,38 @@ static struct Datatypefield *tcInjection(Tc::tc_context_t ctx, tenv_t te, exp_t 
     // should have exactly one argument
     if (typs == NULL || typs->tl != NULL)
       continue;
-    type_t t2 = substitute(inst, (*typs->hd)[1]);
+    type_t t2 = substitute(ctx->sess, inst, (*typs->hd)[1]);
     // I hate doing this because it has side-effects, but oh well...
-    if (Unify::unify(t1, t2))
+    if (Unify::unify(ctx->sess, t1, t2))
       return fields->hd;
   }
   // now try to find a match supported by silent conversions
-  for (fields = fs; fields != NULL; fields = fields->tl) {
-    let Datatypefield{n, typs, loc, sc} = *fields->hd;
-    // should have exactly one argument
-    if (typs == NULL || typs->tl != NULL)
-      continue;
-    type_t t2 = substitute(inst, (*typs->hd)[1]);
-    // I hate doing this because it has side-effects, but oh well...
-    // MWH: ignores potential to insert alias coercions
-    bool bogus = false;
-    // used to be this: but zerotonull coercions are bad
-    // coerce_arg(curr_aquals_bounds(te),e,t2,&bogus))
-    let crc = Subtype::coercible_warn(e->loc, (type_t)e->topt, t2);
-    if (crc != Unknown_coercion) {
-      if (crc != No_coercion)
-        unchecked_cast(e, t2, crc);
-      return fields->hd;
+  // Prefer a field that keeps the whole number.
+  for (int lossy = 0; lossy < 2; lossy++) {
+    for (fields = fs; fields != NULL; fields = fields->tl) {
+      let Datatypefield{n, typs, loc, sc} = *fields->hd;
+      // should have exactly one argument
+      if (typs == NULL || typs->tl != NULL)
+        continue;
+      type_t t2 = substitute(ctx->sess, inst, (*typs->hd)[1]);
+      if (!lossy && Tcutil::is_arithmetic_type(t1) && Tcutil::is_arithmetic_type(t2) &&
+          Tcutil::will_lose_precision(t1, t2))
+        continue;
+      // I hate doing this because it has side-effects, but oh well...
+      // MWH: ignores potential to insert alias coercions
+      bool bogus = false;
+      // used to be this: but zerotonull coercions are bad
+      // coerce_arg(curr_aquals_bounds(te),e,t2,&bogus))
+      let crc = Subtype::coercible_warn(ctx->sess, e->loc, (type_t)e->topt, t2);
+      if (crc != Unknown_coercion) {
+        if (crc != No_coercion)
+          unchecked_cast(ctx->sess, e, t2, crc);
+        return fields->hd;
+      }
     }
   }
-  Warn::err2(e->loc, "can't find a field in ", tu, " to inject value of type ", t1);
+  Warn::error2(ctx->sess->diag, e->loc, "can't find a field in ", tu, " to inject value of type ",
+               t1);
   return NULL;
 }
 
@@ -1126,17 +1160,18 @@ static void check_all_aqual_bounds(seg_t loc, tenv_t te,
                                                                   // instantiated to the upper bound
             !Subtype::check_aqual_bounds(NULL, bnd, ebnd->hd))  // the bnds are incompatible -- like
                                                                 // (ALIASABLE,UNIQUE)
-          Warn::err2(loc, "alias qualifier bounds violated: ", ebnd->hd, " <> ", bnd);
+          Warn::error2(te->sess->diag, loc, "alias qualifier bounds violated: ", ebnd->hd, " <> ",
+                       bnd);
         break;
       case &AppType(&AqualsCon,
                     &List{&Evar(...), _}):  // uninstantiated aquals(`a) -- assume default ALIASABLE
         // shouldn't we add this assumption to the env's aquals_bounds?
         if (!Subtype::check_aqual_bounds(Tcenv::curr_aquals_bounds(te), al_qual_type, bnd))
-          Warn::err2(loc, "alias qualifier bounds violated: ", qvc, " <> ", bnd);
+          Warn::error2(te->sess->diag, loc, "alias qualifier bounds violated: ", qvc, " <> ", bnd);
         break;
       default:
         if (!Subtype::check_aqual_bounds(Tcenv::curr_aquals_bounds(te), qvc, bnd))
-          Warn::err2(loc, "alias qualifier bounds violated: ", qvc, " <> ", bnd);
+          Warn::error2(te->sess->diag, loc, "alias qualifier bounds violated: ", qvc, " <> ", bnd);
         break;
     }
   }
@@ -1170,11 +1205,12 @@ static list_t<$(tvar_t, type_t) @> fresh_effect_evars(tenv_t te,
         return NULL;
       case Opt{k}:
         if (Kinds::kind_eq(k, &Kinds::ek)) {
-          let cot       = normalize_effect(ot);
+          let cot       = normalize_effect(te->sess, ot);
           let &$(_, *t) = inst->hd;
           switch (cot) {
             case &Evar(...):  // easy case; atomic effect
-              *t    = join_eff(list(currrgn, new_evar(&Kinds::eko, lookup_opt_type_vars(te))));
+              *t = join_eff(list(
+                  currrgn, new_evar(te->sess, &Kinds::eko, lookup_opt_type_vars(te))));
               fresh = new List{inst->hd, fresh};
               break;
             default:  // non-atomic effect may still not be fully constrained
@@ -1201,7 +1237,8 @@ static list_t<$(tvar_t, type_t) @> fresh_effect_evars(tenv_t te,
                       Warn::impos("!evar && Contains evar => JoinCon");
                   }
                   inst_effect =
-                      new List{new_evar(&Kinds::eko, lookup_opt_type_vars(te)), inst_effect};
+                      new List{new_evar(te->sess, &Kinds::eko, lookup_opt_type_vars(te)),
+                               inst_effect};
                   *t    = join_eff(inst_effect);
                   fresh = new List{inst->hd, fresh};
                   break;
@@ -1216,7 +1253,7 @@ static list_t<$(tvar_t, type_t) @> fresh_effect_evars(tenv_t te,
   return fresh;
 }
 
-static bool inst_with_joineff(list_t<$(tvar_t, type_t) @> orig,
+static bool inst_with_joineff(Session::session_t sess, list_t<$(tvar_t, type_t) @> orig,
                               table_t<tvar_t, types_t> inst_effects) {
   bool found = false;
   for (; orig != NULL; orig = orig->tl) {
@@ -1224,7 +1261,7 @@ static bool inst_with_joineff(list_t<$(tvar_t, type_t) @> orig,
     try {
       let l = lookup(inst_effects, tv);
       found = true;
-      if (!Unify::unify(origrgn, normalize_effect(join_eff(l))))
+      if (!Unify::unify(sess, origrgn, normalize_effect(sess, join_eff(l))))
         return false;
     } catch {
       case &Not_found:
@@ -1237,7 +1274,7 @@ static bool inst_with_joineff(list_t<$(tvar_t, type_t) @> orig,
 // e(es)
 static type_t tcFnCall(Tc::tc_context_t ctx, tenv_t te_orig, seg_t loc, type_t *topt, exp_t call, exp_t e,
                        list_t<exp_t,`H> args, vararg_call_info_t *`H @vararg_call_info,
-                       list_t<intptr_t,`H> @alias_arg_exps) {
+                       list_t<int,`H> @alias_arg_exps) {
   // if e is a vararg function then we need to declare a new local
   // region block -- we just do it always here.
   let es      = args;
@@ -1256,24 +1293,24 @@ static type_t tcFnCall(Tc::tc_context_t ctx, tenv_t te_orig, seg_t loc, type_t *
       // the capability just for fun.
       check_effect_accessible_nodelay(te, loc, rgn);
       // Check that the bounds on the pointer aren't 0
-      check_nonzero_bound(loc, b);
+      check_nonzero_bound(ctx->sess, loc, b);
       // Now we "instantiate" occurrences of the current region in the
       // function's type with the current one (as known by the environment)
-      t1 = CurRgn::instantiate(compress(t1), Tcenv::curr_lifo_rgn(te));
+      t1 = CurRgn::instantiate(ctx->sess, compress(t1), Tcenv::curr_lifo_rgn(te));
       switch (t1) {
         case &FnType(FnInfo{tvars,     eff,         res_tq,    res_typ,      orig_args_info,
                             c_vararg,  cyc_vararg,  qb,        atts,         chk,
                             chk_relns, req,         req_relns, ens,          ens_relns,
                             thrws,     thrws_relns, ret_var,   arg_vardecls, effc}):
           if (tvars != NULL || effc != NULL)
-            Warn::err(e->loc,
+            Warn::error(ctx->sess->diag, e->loc,
                       "function should have been instantiated prior to use -- "
                       "probably a compiler bug");
           let args_info = orig_args_info;
           // unify the result type with the expected type to get better
           // information while type-checking the arguments.
           if (topt != NULL)
-            Unify::unify(res_typ, *topt);
+            Unify::unify(ctx->sess, res_typ, *topt);
           // check that each argument has the right type or can be coerced to it
           while ((es != NULL) && (args_info != NULL)) {
             // apply alias coercions if present
@@ -1281,22 +1318,22 @@ static type_t tcFnCall(Tc::tc_context_t ctx, tenv_t te_orig, seg_t loc, type_t *
             exp_t e1            = es->hd;
             type_t t2           = (*args_info->hd)[2];
             tcExp(ctx, te, &t2, e1);
-            if (!coerce_arg(curr_aquals_bounds(te), e1, t2, &alias_coercion)) {
+            if (!coerce_arg(ctx->sess, curr_aquals_bounds(te), e1, t2, &alias_coercion)) {
               string_t s0 = "actual argument has type ";
               string_t s1 = Absynpp::typ2string((type_t)e1->topt);
               string_t s2 = " but formal has type ";
               string_t s3 = Absynpp::typ2string(t2);
               if (strlen(s0) + strlen(s1) + strlen(s2) + strlen(s3) >= 70)
-                Warn::err2(e1->loc, s0, "\n\t", s1, "\n", s2, "\n\t", s3);
+                Warn::error2(ctx->sess->diag, e1->loc, s0, "\n\t", s1, "\n", s2, "\n\t", s3);
               else
-                Warn::err2(e1->loc, s0, s1, s2, s3);
-              Unify::unify((type_t)e1->topt, t2);
-              Unify::explain_failure();
+                Warn::error2(ctx->sess->diag, e1->loc, s0, s1, s2, s3);
+              Unify::unify(ctx->sess, (type_t)e1->topt, t2);
+              Unify::explain_failure(ctx->sess);
             }
             // note alias inferences
             if (alias_coercion)
               *alias_arg_exps = new List(arg_cnt, *alias_arg_exps);
-            check_consume(e1->loc, curr_aquals_bounds(te), t2, e1);
+            check_consume(ctx->sess, e1->loc, curr_aquals_bounds(te), t2, e1);
             es        = es->tl;
             args_info = args_info->tl;
             arg_cnt++;
@@ -1317,21 +1354,24 @@ static type_t tcFnCall(Tc::tc_context_t ctx, tenv_t te_orig, seg_t loc, type_t *
                     fmt_args = NULL;
                   else
                     fmt_args = new Opt(nth_tail(args, arg_start_pos - 1));
-                  args_already_checked = true;
                   switch (ft) {
                     case Printf_ft:
+                      args_already_checked = true;
                       check_format_args(ctx, te, fmt_arg, fmt_args, arg_start_pos - 1, alias_arg_exps,
                                         c_vararg, Formatstr::get_format_types<>);
                       break;
                     case Scanf_ft:
-                    default:
+                      args_already_checked = true;
                       check_format_args(ctx, te, fmt_arg, fmt_args, arg_start_pos - 1, alias_arg_exps,
                                         c_vararg, Formatstr::get_scanf_types<>);
+                      break;
+                    case Strftime_ft:
+                    default:
                       break;
                   }
                 } catch {
                   case &Nth:
-                    Warn::err2(loc, "bad format arguments");
+                    Warn::error2(ctx->sess->diag, loc, "bad format arguments");
                     break;
                 }
                 break;
@@ -1340,14 +1380,14 @@ static type_t tcFnCall(Tc::tc_context_t ctx, tenv_t te_orig, seg_t loc, type_t *
             }
           }
           if (args_info != NULL)
-            Warn::err2(loc, "too few arguments for function ", e);
+            Warn::error2(ctx->sess->diag, loc, "too few arguments for function ", e);
           // if we have left-over arguments, then check for varargs
           else if (es != NULL || c_vararg || cyc_vararg != NULL) {
             if (c_vararg)
               for (; es != NULL; es = es->tl)
                 tcExp(ctx, te, NULL, es->hd);
             else if (cyc_vararg == NULL)
-              Warn::err2(loc, "too many arguments for function ", e);
+              Warn::error2(ctx->sess->diag, loc, "too many arguments for function ", e);
             else {
               let VarargInfo{_, _, vt, inject} = *cyc_vararg;
               let vci = new VarargCallInfo{.num_varargs = 0, .injectors = NULL, .vai = cyc_vararg};
@@ -1360,12 +1400,13 @@ static type_t tcFnCall(Tc::tc_context_t ctx, tenv_t te_orig, seg_t loc, type_t *
                   exp_t e1            = es->hd;
                   vci->num_varargs++;
                   tcExp(ctx, te, &vt, e1);
-                  if (!coerce_arg(curr_aquals_bounds(te), e1, vt, &alias_coercion))
-                    err_and_explain(loc, "vararg requires type ", vt, " but argument has type ",
-                                    e1->topt);
+                  if (!coerce_arg(ctx->sess, curr_aquals_bounds(te), e1, vt,
+                                  &alias_coercion))
+                    err_and_explain(ctx->sess, loc, "vararg requires type ", vt,
+                                    " but argument has type ", e1->topt);
                   if (alias_coercion)
                     *alias_arg_exps = new List(arg_cnt, *alias_arg_exps);
-                  check_consume(e1->loc, curr_aquals_bounds(te), vt, e1);
+                  check_consume(ctx->sess, e1->loc, curr_aquals_bounds(te), vt, e1);
                 }
               } else {
                 // this is trickier, we have to match up the type of the
@@ -1377,7 +1418,7 @@ static type_t tcFnCall(Tc::tc_context_t ctx, tenv_t te_orig, seg_t loc, type_t *
                     let td                         = *lookup_datatypedecl(te, loc, td->name);
                     list_t<datatypefield_t> fields = NULL;
                     if (td->fields == NULL)
-                      Warn::err2(loc, "can't inject into abstract ", vt);
+                      Warn::error2(ctx->sess->diag, loc, "can't inject into abstract ", vt);
                     else
                       fields = td->fields->v;
 
@@ -1400,7 +1441,8 @@ static type_t tcFnCall(Tc::tc_context_t ctx, tenv_t te_orig, seg_t loc, type_t *
                       // must be careful not to type-check twice
                       if (!args_already_checked) {
                         tcExp(ctx, te, NULL, e1);
-                        check_consume(e1->loc, curr_aquals_bounds(te), (type_t)e1->topt, e1);
+                        check_consume(ctx->sess, e1->loc, curr_aquals_bounds(te), (type_t)e1->topt,
+                                      e1);
                       }
                       let fresh = fresh_effect_evars(te, inst, orig);
                       let f     = tcInjection(ctx, te, e1, pointer_elt_type(vt), inst, fields);
@@ -1429,7 +1471,7 @@ static type_t tcFnCall(Tc::tc_context_t ctx, tenv_t te_orig, seg_t loc, type_t *
                     }
                     if (empty_inst_effects)
                       break;
-                    if (inst_with_joineff(orig, inst_effects)) {
+                    if (inst_with_joineff(ctx->sess, orig, inst_effects)) {
                       // need to check each field in the injection again to make
                       // sure that the widening of the effect did not violate any
                       // subtyping requirements
@@ -1447,7 +1489,7 @@ static type_t tcFnCall(Tc::tc_context_t ctx, tenv_t te_orig, seg_t loc, type_t *
                       fallthru;
                     break;
                   default:
-                    Warn::err2(loc, "bad inject vararg type");
+                    Warn::error2(ctx->sess->diag, loc, "bad inject vararg type");
                     break;
                 }
               }
@@ -1559,11 +1601,12 @@ static type_t tcThrow(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, 
   let exception_type = exn_type();
   tcExp(ctx, te, &exception_type, e);
   //! castable(loc,(type_t)e->topt,exception_type))
-  if (Subtype::coercible(loc, (type_t)e->topt, exception_type) == Unknown_coercion)
-    Warn::err2(loc, "expected ", exception_type, " but found ", e->topt);
+  if (Subtype::coercible(ctx->sess, loc, (type_t)e->topt, exception_type) ==
+      Unknown_coercion)
+    Warn::error2(ctx->sess->diag, loc, "expected ", exception_type, " but found ", e->topt);
   if (topt != NULL)
     return *topt;
-  return wildtyp(lookup_opt_type_vars(te));
+  return wildtyp(ctx->sess, lookup_opt_type_vars(te));
 }
 
 static type_t doInstantiate(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, exp_t e, list_t<type_t> ts) {
@@ -1578,7 +1621,7 @@ static type_t doInstantiate(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *
           for (; ts != NULL && tvars != NULL; ts = ts->tl, tvars = tvars->tl) {
             kind_t k = Kinds::tvar_kind(tvars->hd, &Kinds::bk);
             check_type(ctx, loc, te, lookup_type_vars(te), k, true, true, ts->hd);
-            check_no_qual(loc, ts->hd);
+            check_no_qual(ctx->sess, loc, ts->hd);
             instantiation = new List(new $(tvars->hd, ts->hd), instantiation);
           }
           info.tvars = tvars;
@@ -1590,11 +1633,12 @@ static type_t doInstantiate(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *
           if (tvars == NULL) {
             //	info.rgn_po =
             // rsubst_rgnpo(heap_region,instantiation,info.rgn_po);
-            info.effconstr = rsubst_effconstr(heap_region, instantiation, info.effconstr);
+            info.effconstr =
+                rsubst_effconstr(ctx->sess, heap_region, instantiation, info.effconstr);
             check_effect_constraints(te, loc, info.effconstr);
             info.effconstr = NULL;
           }
-          type_t new_fn_typ = substitute(instantiation, new FnType(info));
+          type_t new_fn_typ = substitute(ctx->sess, instantiation, new FnType(info));
           return pointer_type(PtrInfo(new_fn_typ, tq, atts));
         default:
           break;
@@ -1610,7 +1654,7 @@ static type_t doInstantiate(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *
 static type_t tcInstantiate(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, exp_t e, list_t<type_t> ts) {
   tcExpNoInst(ctx, te, NULL, e);
   // turn any functions into function pointers
-  e->topt = pointer_expand((type_t)e->topt, false);
+  e->topt = pointer_expand(ctx->sess, (type_t)e->topt, false);
   return doInstantiate(ctx, te, loc, topt, e, ts);
 }
 
@@ -1618,10 +1662,10 @@ static type_t tcInstantiate(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *
 static type_t tcCast(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, type_t t, exp_t e, coercion_t *c) {
   check_type(ctx, loc, te, lookup_type_vars(te), abstract_val_ok(te) ? &Kinds::ak : &Kinds::mk, true,
              false, t);
-  check_no_qual(loc, t);
+  check_no_qual(ctx->sess, loc, t);
   tcExp(ctx, te, &t, e);
   type_t t2 = (type_t)e->topt;
-  let cc    = Subtype::coercible(loc, t2, t);
+  let cc    = Subtype::coercible(ctx->sess, loc, t2, t);
   if (cc == Unknown_coercion) {
     let result = expr_err(te, loc, &t, "cannot cast ", t2, " to ", t);
     return result;
@@ -1642,29 +1686,67 @@ static type_t tcCast(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, t
                                                                                        _
                                                                                      }})):
       // malloc must be fat and t must be a NOZEROTERM, *{1} type
-      if (fat_result && !force_type2bool(false, zt) && force_type2bool(false, nbl) &&
-          !force_type2bool(false, rel)) {
+      if (fat_result && !force_type2bool(ctx->sess, false, zt) &&
+          force_type2bool(ctx->sess, false, nbl) && !force_type2bool(ctx->sess, false, rel)) {
         if (!is_cvar_type(bds)) {
-          let eopt = get_bounds_exp(bounds_one(), bds);
+          let eopt = get_bounds_exp(ctx->sess, bounds_one(), bds);
           if (eopt != NULL) {  // FIX: DJG: looks fishy should e be eopt on next
                                // line? ...for sure!!
-            if (Evexp::eval_const_uint_exp(eopt)[0] == 1) {
-              Warn::warn(loc,
+            if (Evexp::eval_const_uint_exp(ctx->sess, eopt)[0] == 1) {
+              Warn::warning(ctx->sess->diag, Warn::WLoseSize, loc,
                          "cast from ? pointer to * pointer will lose size "
                          "information");
             }
           }
         } else {  // bds is as yet unconstrained ... make it fat
-          if (!BansheeIf::add_constraint(
-                  loc, BansheeIf::equality_constraint((cvartype_t)ptrbnd_cvar_equivalent(bds),
+          if (!Bounds::add_constraint(ctx->sess,
+                  loc, Bounds::equality_constraint((cvartype_t)ptrbnd_cvar_equivalent(bds),
                                                       fatconst()))) {
-            Warn::err2(loc, "Unable to constrain pointer bound", t);
+            Warn::error2(ctx->sess->diag, loc, "Unable to constrain pointer bound", t);
           }
         }
       }
       fallthru;
     default:
       return t;
+  }
+}
+
+// Whether e is a field of a struct or union, declared with a type variable as
+// its type. Generic code keeps such a field in a word.
+static bool is_type_variable_field(exp_t e) {
+  type_t t;
+  field_name_t f;
+  switch (e->r) {
+    case &AggrMember_e(e1, f1, ...):
+      t = (type_t)e1->topt;
+      f = f1;
+      break;
+    case &AggrArrow_e(e1, f1, ...):
+      if (!is_pointer_type((type_t)e1->topt))
+        return false;
+      t = pointer_elt_type((type_t)e1->topt);
+      f = f1;
+      break;
+    default:
+      return false;
+  }
+  switch (compress(t)) {
+    case &AppType(&AggrCon(info), _):
+      let ad = get_known_aggrdecl(info);
+      if (ad->impl == NULL)
+        return false;
+      let field = lookup_field(ad->impl->fields, f);
+      if (field == NULL)
+        return false;
+      switch (compress(field->type)) {
+        case &VarType(_):
+          return true;
+        default:
+          return false;
+      }
+    default:
+      return false;
   }
 }
 
@@ -1678,7 +1760,7 @@ static type_t tcAddress(Tc::tc_context_t ctx, tenv_t te, seg_t loc, exp_t e0, ty
       case &PointerType(PtrInfo(*elttype, tq, PtrAtts(_, n, ...))):
         topt2    = elttype;
         tq2      = tq;
-        nullable = force_type2bool(false, n);
+        nullable = force_type2bool(ctx->sess, false, n);
         break;
       default:
         break;
@@ -1692,8 +1774,8 @@ static type_t tcAddress(Tc::tc_context_t ctx, tenv_t te, seg_t loc, exp_t e0, ty
   // and later be read.
   tcExpNoInst(ctx, enter_abstract_val_ok(enter_lhs(clear_notreadctxt(te))), topt2, e);
   // can't take the address of a unique path
-  if (is_noalias_pointer_or_aggr(curr_aquals_bounds(te), (type_t)e->topt))
-    Warn::err2(e->loc, "cannot take the address of an alias-free path");
+  if (is_noalias_pointer_or_aggr(ctx->sess, curr_aquals_bounds(te), (type_t)e->topt))
+    Warn::error2(ctx->sess->diag, e->loc, "cannot take the address of an alias-free path");
 
   // first, dispense with the
   // case where we have &e[i] and e is an array/pointer
@@ -1711,14 +1793,28 @@ static type_t tcAddress(Tc::tc_context_t ctx, tenv_t te, seg_t loc, exp_t e0, ty
   switch (e->r) {
     case &AggrMember_e(_, _, true, _):
     case &AggrArrow_e(_, _, true, _):
-      Warn::err2(e->loc, "cannot take the address of a @tagged union member");
+      Warn::error2(ctx->sess->diag, e->loc, "cannot take the address of a @tagged union member");
       break;
     default:
       break;
   }
 
+  // The field is a word, so a pointer to it can only have a type that is a word
+  // in memory. Another type variable is fine: generic code keeps its values in
+  // words too.
+  if (is_type_variable_field(e))
+    switch (compress((type_t)e->topt)) {
+      case &VarType(_):
+        break;
+      case t:
+        if (!Kinds::kind_leq(type_kind(ctx->sess, t), &Kinds::wk))
+          Warn::error2(ctx->sess->diag, e->loc, "cannot take the address of a field of type ", t,
+                     ": generic code keeps it in a word");
+        break;
+    }
+
   // we've got an address-of
-  let $(is_const, rgn) = addressof_props(e);
+  let $(is_const, rgn) = addressof_props(ctx->sess, e);
   // JGM: don't see how this can happen given the earlier tests but oh well...
   /*   if (is_noalias_region(curr_aquals_bounds(te),rgn,false)) */
   /*     Warn::err2(e->loc,"using & would manufacture an alias to an alias-free
@@ -1737,20 +1833,21 @@ static type_t tcSizeof(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt,
   // if we're inside a type-level expression that means
   // we shouldn't check the type yet -- it will be done later
   if (te->allow_valueof)
-    return uint_type;
+    return size_type;
   check_type(ctx, loc, te, lookup_type_vars(te), &Kinds::mk, true, false, t);
-  check_no_qual(loc, t);
-  if (!Evexp::okay_szofarg(t))
-    Warn::err2(loc, "sizeof applied to type ", t, " which has unknown size here");
+  check_no_qual(ctx->sess, loc, t);
+  if (!Evexp::okay_szofarg(ctx->sess, t))
+    Warn::error2(ctx->sess->diag, loc, "sizeof applied to type ", t,
+                 " which has unknown size here");
   if (topt == NULL)
-    return uint_type;
+    return size_type;
   switch (compress(*topt)) {
     case &AppType(&TagCon, &List{tt, _}):
-      if (Unify::unify(tt, new ValueofType(sizeoftype_exp(t, 0))))
+      if (Unify::unify(ctx->sess, tt, new ValueofType(sizeoftype_exp(t, 0))))
         return compress(*topt);
-      return uint_type;
+      return size_type;
     default:
-      return uint_type;
+      return size_type;
   }
 }
 
@@ -1765,7 +1862,7 @@ type_opt_t structfield_type(field_name_t n, aggrfield_t sf) {
 static type_t tcOffsetof(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, type_t t_orig,
                          list_t<offsetof_field_t> fs) {
   check_type(ctx, loc, te, lookup_type_vars(te), &Kinds::mk, true, false, t_orig);
-  check_no_qual(loc, t_orig);
+  check_no_qual(ctx->sess, loc, t_orig);
   let l = fs;
   let t = t_orig;
   for (; l != NULL; l = l->tl) {
@@ -1781,7 +1878,7 @@ static type_t tcOffsetof(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *top
           case &AnonAggrType(_, _, fields):
             type_opt_t t2 = find_c(structfield_type, n, fields);
             if (!t2)
-              Warn::err2(loc, "no field of struct/union has name %s", *n);
+              Warn::error2(ctx->sess->diag, loc, "no field of struct/union has name ", *n);
             else
               t = t2;
             bad_type = false;
@@ -1791,7 +1888,7 @@ static type_t tcOffsetof(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *top
         }
         if (bad_type) {
           if (l == fs)
-            Warn::err2(loc, t, " is not a known struct/union type");
+            Warn::error2(ctx->sess->diag, loc, t, " is not a known struct/union type");
           else {
             let s = aprintf("(%s)", Absynpp::typ2string(t_orig));
             for (list_t x = fs; x != l; x = x->tl)
@@ -1800,13 +1897,13 @@ static type_t tcOffsetof(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *top
                   s = aprintf("%s.%s", s, *n);
                   break;
               }
-            Warn::err2(loc, s, " == ", t, " is not a struct/union type");
+            Warn::error2(ctx->sess->diag, loc, s, " == ", t, " is not a struct/union type");
           }
         }
         break;
     }
   }
-  return uint_type;
+  return size_type;
 }
 
 // *e
@@ -1817,9 +1914,9 @@ static type_t tcDeref(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, 
   switch (t) {
     case &Evar(...):
       let pi      = fresh_pointer_type(te);
-      pi.elt_type = new_evar(&Kinds::ako, new Opt(lookup_type_vars(te)));
+      pi.elt_type = new_evar(ctx->sess, &Kinds::ako, new Opt(lookup_type_vars(te)));
       let new_typ = pointer_type(pi);
-      Unify::unify(t, new_typ);
+      Unify::unify(ctx->sess, t, new_typ);
       t = compress(t);
       break;
     default:
@@ -1828,18 +1925,19 @@ static type_t tcDeref(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, 
   switch (t) {
     case &PointerType(PtrInfo(t2, _, PtrAtts(rt, _, b, zt, _, _, _))):
       check_effect_accessible_nodelay(te, loc, rt);
-      check_nonzero_bound(loc, b);
-      if (!Kinds::kind_leq(type_kind(t2), &Kinds::mk) && !abstract_val_ok(te))
+      check_nonzero_bound(ctx->sess, loc, b);
+      if (!Kinds::kind_leq(type_kind(ctx->sess, t2), &Kinds::mk) && !abstract_val_ok(te))
         switch (compress(t2)) {
           case &FnType(...):
-            if (Flags::tc_aggressive_warn)
-              Warn::warn2(loc, "unnecessary dereference for function type");
+            if (Warn::enabled(Warn::WFunctionDeref))
+              Warn::warning2(ctx->sess->diag, Warn::WFunctionDeref, loc,
+                             "unnecessary dereference for function type");
             // get rid of extra deref to avoid messing things up down the line.
             if (orig_e != NULL)
               orig_e->r = e->r;
             return t;
           default:
-            Warn::err2(loc, "cannot dereference abstract pointer type");
+            Warn::error2(ctx->sess->diag, loc, "cannot dereference abstract pointer type");
         }
       return t2;
     default:
@@ -1861,8 +1959,8 @@ static type_t tcAggrMember2(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *
         *is_tagged = true;
       type_t t2 = finfo->type;
       if (ts != NULL)
-        t2 = substitute(List::zip(ad->tvs, ts), finfo->type);
-      let t2_kind = type_kind(t2);
+        t2 = substitute(ctx->sess, List::zip(ad->tvs, ts), finfo->type);
+      let t2_kind = type_kind(ctx->sess, t2);
       // the resulting value can be abstract only if we're in an abstract
       // context, or if it's an array (it'll be promoted to a pointer)
       // (this test should be redundant in the e.f case, but not e->f)
@@ -1875,14 +1973,14 @@ static type_t tcAggrMember2(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *
         }
       // if this is a non-tagged union and we are reading a pointer,
       // then need to be writing to this spot
-      if (ad->kind == UnionA && !ad->impl->tagged && !is_bits_only_type(t2) &&
+      if (ad->kind == UnionA && !ad->impl->tagged && !is_bits_only_type(ctx->sess, t2) &&
           !in_notreadctxt(te) && finfo->requires_clause == NULL)
         return expr_err(te, loc, topt, "cannot read union member ", *f,
                         " since it is not `bits-only'");
       if (ad->impl->exist_vars != NULL) {
         // this will force the result to not have a type containing any of the
         // existentially bound variables.
-        if (!Unify::unify(t2, wildtyp(lookup_opt_type_vars(te))))
+        if (!Unify::unify(ctx->sess, t2, wildtyp(ctx->sess, lookup_opt_type_vars(te))))
           return expr_err(te, loc, topt, "must use pattern-matching to access field ", *f,
                           "\n\tdue to existential type variables.");
       }
@@ -1893,7 +1991,7 @@ static type_t tcAggrMember2(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *
         return expr_err(te, loc, topt, "type ", aggr_type, " has no ", *f, " member");
       // if this is a non-tagged union and we are reading a pointer,
       // then either we need to be writing to this spot
-      if (k == UnionA && !is_bits_only_type(finfo->type) && !in_notreadctxt(te) &&
+      if (k == UnionA && !is_bits_only_type(ctx->sess, finfo->type) && !in_notreadctxt(te) &&
           finfo->requires_clause == NULL)
         return expr_err(te, loc, topt, "cannot read union member ", *f,
                         " since it is not `bits-only'");
@@ -1948,47 +2046,45 @@ static type_t tcSubscript(Tc::tc_context_t ctx, tenv_t te_orig, seg_t loc, type_
   tcExp(ctx, clear_abstract_val_ok(te), NULL, e2);
   type_t t1 = compress((type_t)e1->topt);
   type_t t2 = compress((type_t)e2->topt);
-  if (!coerce_sint_type(e2))
-    return expr_err(te, e2->loc, topt, "expecting int subscript, found ", t2);
+  if (!coerce_size_type(ctx->sess, e2))
+    return expr_err(te, e2->loc, topt, "expecting integral subscript, found ", t2);
   // the subscript could be on a tuple or a pointer -- any arrays
   // should've been coerced to pointers
   switch (t1) {
     case &PointerType(PtrInfo(t, tq, PtrAtts(rt, _, b, zt, _, _, _))):
-      if (is_cvar_type(b) &&
-          !BansheeIf::add_constraint(loc, BansheeIf::equality_constraint(b, fatconst()))) {
+      if (is_cvar_type(b) && !Bounds::add_constraint(
+                                 ctx->sess, loc, Bounds::equality_constraint(b, fatconst()))) {
         // this is heuristic, same as in tcPlus
-        Warn::err2(loc, "Unable to determine bound on pointer type ", t1);
+        Warn::error2(ctx->sess->diag, loc, "Unable to determine bound on pointer type ", t1);
       }
       // for zero-terminated, thin pointers we warn when doing subscripting
       // to remind the user that this is an expensive operation.
-      if (force_type2bool(false, zt)) {
+      if (force_type2bool(ctx->sess, false, zt)) {
         bool emit_warning = false;  // b should no longer be a cvar_type ... but
                                     // could be once the heuristics are gone
-        let eopt = get_bounds_exp(fat_bound_type, b);
+        let eopt = get_bounds_exp(ctx->sess, fat_bound_type, b);
         if (eopt != NULL) {
           let e3            = (exp_t)eopt;
-          let $(i, known_i) = Evexp::eval_const_uint_exp(e3);
+          let $(i, known_i) = Evexp::eval_const_uint_exp(ctx->sess, e3);
           if (known_i && i == 1)
             emit_warning = true;
           if (is_const_exp(e2)) {
-            let $(j, known_j) = Evexp::eval_const_uint_exp(e2);
-            if (known_j) {
-              let $(j, knownj) = Evexp::eval_const_uint_exp(e3);
-              if (known_i && j > i && i != 1)
-                Warn::err(loc, "subscript will fail at run-time");
-            }
+            let $(j, known_j) = Evexp::eval_const_uint_exp(ctx->sess, e2);
+            if (known_j && known_i && j > i && i != 1)
+              Warn::error(ctx->sess->diag, loc, "subscript will fail at run-time");
           }
         }
         if (emit_warning)
-          Warn::warn(e2->loc, "subscript on thin, zero-terminated pointer could be expensive.");
+          Warn::warning(ctx->sess->diag, Warn::WZeroterm, e2->loc,
+                     "subscript on thin, zero-terminated pointer could be expensive.");
       } else {
         // for nozero-terminated pointers
         if (is_const_exp(e2)) {
-          let $(i, known) = Evexp::eval_const_uint_exp(e2);
+          let $(i, known) = Evexp::eval_const_uint_exp(ctx->sess, e2);
           if (known)
             // FIX: hack! we know that when doing &e[i] that abstract_val_ok
             // is set; in this case a bounds failure can just be a warning
-            check_bound(loc, i, b, abstract_val_ok(te));
+            check_bound(ctx->sess, loc, i, b, abstract_val_ok(te));
         } else {
           // an easy warning that helps when porting C code
           // JGM: this is no longer right since the vcgen may be able to
@@ -1996,15 +2092,15 @@ static type_t tcSubscript(Tc::tc_context_t ctx, tenv_t te_orig, seg_t loc, type_
           // generated by vcgen instead.
           // if(is_bound_one(b) && !force_type2bool(false,zt))
           // warn(e1->loc,"subscript applied to pointer to one object");
-          check_nonzero_bound(loc, b);
+          check_nonzero_bound(ctx->sess, loc, b);
         }
       }
       check_effect_accessible_nodelay(te, loc, rt);
-      if (!Kinds::kind_leq(type_kind(t), &Kinds::mk) && !abstract_val_ok(te))
-        Warn::err2(e1->loc, "can't subscript an abstract pointer");
+      if (!Kinds::kind_leq(type_kind(ctx->sess, t), &Kinds::mk) && !abstract_val_ok(te))
+        Warn::error2(ctx->sess->diag, e1->loc, "can't subscript an abstract pointer");
       return t;
     case &AnonAggrType(StructA, is_tuple, fields) && is_tuple:
-      let $(i, known) = Evexp::eval_const_uint_exp(e2);
+      let $(i, known) = Evexp::eval_const_uint_exp(ctx->sess, e2);
       if (!known)
         return expr_err(te, loc, NULL, "tuple projection cannot use sizeof or offsetof");
       let &FieldName(n) = tuple_field_designator(i);
@@ -2046,17 +2142,17 @@ static type_t tcArray(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *elt_to
   type_t res_t2;
   let num_es       = List::length(des);
   list_t<exp_t> es = List::map(snd, des);
-  type_t res       = new_evar(&Kinds::mko, lookup_opt_type_vars(te));
+  type_t res       = new_evar(ctx->sess, &Kinds::mko, lookup_opt_type_vars(te));
   let sz_rexp      = new Const_e(Int_c(Unsigned, num_es));
   exp_t sz_exp     = new_exp(sz_rexp, loc);
   // if zero_term, check that last element in array is zero terminated.
   // Note that if we ever fix designators, then we need to fix this too.
   if (zero_term) {
     let e = List::nth(es, num_es - 1);
-    if (!Tcutil::is_zero(e))
-      Warn::err(e->loc, "zero-terminated array doesn't end with zero.");
+    if (!Tcutil::is_zero(ctx->sess, e))
+      Warn::error(ctx->sess->diag, e->loc, "zero-terminated array doesn't end with zero.");
   }
-  sz_exp->topt = uint_type;
+  sz_exp->topt = size_type;
   res_t2       = array_type(res, (elt_tqopt ? (*elt_tqopt) : (empty_tqual(0))), sz_exp,
                       zero_term ? true_type : false_type, 0);
 
@@ -2064,26 +2160,28 @@ static type_t tcArray(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *elt_to
     tcExpInitializer(ctx, te, elt_topt, es2->hd);
   // As in C, the elements convert to a declared arithmetic element type.
   if (elt_topt != NULL && Tcutil::is_arithmetic_type(*elt_topt))
-    Unify::unify(res, *elt_topt);
+    Unify::unify(ctx->sess, res, *elt_topt);
 
-  if (!coerce_list(curr_aquals_bounds(te), res, es))
+  if (!coerce_list(ctx->sess, curr_aquals_bounds(te), res, es))
     // JGMFIX: lousy error messages...
-    Warn::err2(es->hd->loc, "elements of array do not all have the same type (", res, ")");
+    Warn::error2(ctx->sess->diag, es->hd->loc, "elements of array do not all have the same type (",
+                 res, ")");
   // check that any designators make sense
   for (int offset = 0; des != NULL; offset++, des = des->tl) {
     list_t<designator_t> ds = (*des->hd)[0];
     if (ds != NULL)
       switch (ds->hd) {
         case &FieldName(_):
-          Warn::err2(loc, "only array index designators are supported");
+          Warn::error2(ctx->sess->diag, loc, "only array index designators are supported");
           break;
         case &ArrayElement(e):
           tcExpInitializer(ctx, te, NULL, e);
-          let $(i, known) = Evexp::eval_const_uint_exp(e);
+          let $(i, known) = Evexp::eval_const_uint_exp(ctx->sess, e);
           if (!known)
-            Warn::err2(e->loc, "index designator cannot use sizeof or offsetof");
+            Warn::error2(ctx->sess->diag, e->loc, "index designator cannot use sizeof or offsetof");
           else if (i != offset)
-            Warn::err2(e->loc, "expecting index designator ", offset, " but found ", i);
+            Warn::error2(ctx->sess->diag, e->loc, "expecting index designator ", offset,
+                         " but found ", i);
           break;
       }
   }
@@ -2115,14 +2213,14 @@ static type_t tcComprehension(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t
       // if we are in a new aggregate, then transitively we can update
       // the bounds to be the tag, to allow variable-length arrays
       if (new_status(te) == InNewAggr) {
-        let b   = cast_exp(uint_type, valueof_exp(t, 0), false, No_coercion, 0);
+        let b   = cast_exp(size_type, valueof_exp(t, 0), false, No_coercion, 0);
         b->topt = bound->topt;
         bound   = b;
       }
       break;
     default:
-      if (!coerce_uint_type(bound))
-        Warn::err2(bound->loc, "expecting unsigned int, found ", bound->topt);
+      if (!coerce_size_type(ctx->sess, bound))
+        Warn::error2(ctx->sess->diag, bound->loc, "expecting size_t, found ", bound->topt);
   }
   // double-check that the index variable x is declared const
   if (!vd->tq.real_const)
@@ -2137,26 +2235,26 @@ static type_t tcComprehension(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t
   type_t t = tcExp(ctx, te, topt2, body);
   // As in C, the body converts to a declared arithmetic element type.
   if (topt2 != NULL && Tcutil::is_arithmetic_type(*topt2) && Tcutil::is_arithmetic_type(t) &&
-      coerce_assign(curr_aquals_bounds(te), body, *topt2))
+      coerce_assign(ctx->sess, curr_aquals_bounds(te), body, *topt2))
     t = *topt2;
   // must ensure unique pointers aren't copied out of non-unique paths
-  check_consume(body->loc, curr_aquals_bounds(te), t, body);
+  check_consume(ctx->sess, body->loc, curr_aquals_bounds(te), t, body);
   if (te->le == NULL) {
     // the bound and the body must both be constant expressions at top-level
     if (!is_const_exp(bound))
-      Warn::err2(bound->loc, "bound is not constant");
+      Warn::error2(ctx->sess->diag, bound->loc, "bound is not constant");
     if (!is_const_exp(body))
-      Warn::err2(body->loc, "body is not constant");
+      Warn::error2(ctx->sess->diag, body->loc, "body is not constant");
   }
-  if (ztopt != NULL && force_type2bool(false, *ztopt)) {
+  if (ztopt != NULL && force_type2bool(ctx->sess, false, *ztopt)) {
     // for zero-terminated arrays, the result is 1 larger due to the implicit 0
     let e1        = uint_exp(1, 0);
-    e1->topt      = uint_type;
+    e1->topt      = size_type;
     bound         = add_exp(bound, e1, 0);
-    bound->topt   = uint_type;
+    bound->topt   = size_type;
     *is_zero_term = true;
   }
-  check_consume(body->loc, curr_aquals_bounds(te), (type_t)body->topt, body);
+  check_consume(ctx->sess, body->loc, curr_aquals_bounds(te), (type_t)body->topt, body);
   // FIX:  bound may not be a constant here...
   return array_type(t, (tqopt == NULL) ? empty_tqual(0) : *tqopt, bound,
                     (ztopt == NULL) ? false_type : *ztopt, 0);
@@ -2171,28 +2269,28 @@ static type_t tcComprehensionNoinit(Tc::tc_context_t ctx, tenv_t te, seg_t loc, 
       // if we are in a new aggregate, then transitively we can update
       // the bounds to be the tag, to allow variable-length arrays
       if (new_status(te) == InNewAggr) {
-        let b   = cast_exp(uint_type, valueof_exp(t, 0), false, No_coercion, 0);
+        let b   = cast_exp(size_type, valueof_exp(t, 0), false, No_coercion, 0);
         b->topt = bound->topt;
         bound   = b;
       }
       break;
     default:
-      if (!coerce_uint_type(bound))
-        Warn::err2(bound->loc, "expecting unsigned int, found ", bound->topt);
+      if (!coerce_size_type(ctx->sess, bound))
+        Warn::error2(ctx->sess->diag, bound->loc, "expecting size_t, found ", bound->topt);
   }
   let $(topt2, tqopt, ztopt) = ptrEltAtts(topt);
 
   // make sure the expected topt unifies with the declared one
   check_type(ctx, loc, te, lookup_type_vars(te), &Kinds::mk, true, true, t);
   if (topt2 != NULL)
-    Unify::unify(*topt2, t);
+    Unify::unify(ctx->sess, *topt2, t);
   // the bound must be a constant expression at top-level
   if (te->le == NULL && !is_const_exp(bound))
-    Warn::err2(bound->loc, "bound is not constant");
+    Warn::error2(ctx->sess->diag, bound->loc, "bound is not constant");
 
   // FIX: currently not supported ...
-  if (ztopt != NULL && force_type2bool(false, *ztopt))
-    Warn::err2(loc,
+  if (ztopt != NULL && force_type2bool(ctx->sess, false, *ztopt))
+    Warn::error2(ctx->sess->diag, loc,
                "non-initializing comprehensions do not currently support "
                "@zeroterm arrays");
 
@@ -2245,7 +2343,7 @@ static type_t tcAggregate(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *to
       ad    = *adptr;
     } catch {
       case &Dict::Absent:
-        Warn::err2(loc, "unbound struct/union name ", *tn);
+        Warn::error2(ctx->sess->diag, loc, "unbound struct/union name ", *tn);
         return topt != NULL ? *topt : void_type;
     }
     *ad_opt = ad;
@@ -2264,7 +2362,7 @@ static type_t tcAggregate(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *to
   //       te2 = set_new_status(rgn,NoneNew,te);
 
   // calculate the instantiation and final type
-  let env        = $(lookup_type_vars(te2), heap_region);
+  let env        = $(te2->sess, lookup_type_vars(te2), heap_region);
   let all_inst   = List::map_c(r_make_inst_var, &env, ad->tvs);
   let exist_inst = List::map_c(r_make_inst_var, &env, ad->impl->exist_vars);
   let all_typs   = List::map(snd, all_inst);
@@ -2272,7 +2370,8 @@ static type_t tcAggregate(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *to
   let inst       = List::append(all_inst, exist_inst);
   let qb_inst    = NULL;
   for (let qbit = ad->impl->qual_bnd; qbit != NULL; qbit = qbit->tl)
-    qb_inst = new List(new $(substitute(inst, (*qbit->hd)[0]), substitute(inst, (*qbit->hd)[1])),
+    qb_inst = new List(new $(substitute(ctx->sess, inst, (*qbit->hd)[0]),
+                             substitute(ctx->sess, inst, (*qbit->hd)[1])),
                        qb_inst);
   type_t res_typ;
   // this will instantiate the struct if we have type information in topt
@@ -2295,7 +2394,7 @@ static type_t tcAggregate(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *to
           fallthru;
         for (let ats = all_typs; ats != NULL && all_typs2 != NULL;
              ats = ats->tl, all_typs2 = all_typs2->tl) {
-          Unify::unify(ats->hd, all_typs2->hd);
+          Unify::unify(ctx->sess, ats->hd, all_typs2->hd);
         }
         res_typ = tp;
         break;
@@ -2311,54 +2410,56 @@ static type_t tcAggregate(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *to
   while (user_ex_ts != NULL && ex_ts != NULL) {
     // FIX: allow other kinds
     check_type(ctx, loc, te2, lookup_type_vars(te2), &Kinds::ak, true, false, user_ex_ts->hd);
-    check_no_qual(loc, user_ex_ts->hd);
-    if (!Unify::unify(user_ex_ts->hd, ex_ts->hd)) {
-      Warn::err2(loc, "bad instantiation of existential type");
-      Unify::explain_failure();
+    check_no_qual(ctx->sess, loc, user_ex_ts->hd);
+    if (!Unify::unify(ctx->sess, user_ex_ts->hd, ex_ts->hd)) {
+      Warn::error2(ctx->sess->diag, loc, "bad instantiation of existential type");
+      Unify::explain_failure(ctx->sess);
     }
     user_ex_ts = user_ex_ts->tl;
     ex_ts      = ex_ts->tl;
   }
   if (user_ex_ts != NULL)
-    Warn::err2(loc, "too many explicit witness types");
+    Warn::error2(ctx->sess->diag, loc, "too many explicit witness types");
 
   *ts = exist_typs;
 
   // make sure each argument has the right type
-  list_t<$(aggrfield_t, exp_t) @> fields =
-      resolve_aggregate_designators(heap_region, loc, args, ad->kind, ad->impl->fields);
+  list_t<$(aggrfield_t, exp_t) @> fields = resolve_aggregate_designators(
+      ctx->sess, heap_region, loc, args, ad->kind, ad->impl->fields);
   // if this is a top-level union or tagged union, give an error if the
   // field being defined isn't the first one (oh the joys of C...)
   if (te->le == NULL && ad->kind == UnionA) {
     let &$(f, _) = fields->hd;  // should have one field
     let fs       = ad->impl->fields;
     if (fs == NULL || f != fs->hd) {
-      Warn::err2(loc, "you can only initialize a union at top-level with the first member");
+      Warn::error2(ctx->sess->diag, loc,
+                   "you can only initialize a union at top-level with the first member");
     }
   }
   for (; fields != NULL; fields = fields->tl) {
     bool bogus               = false;
     let &$(field, field_exp) = fields->hd;
-    let inst_fieldtyp        = substitute(inst, field->type);
+    let inst_fieldtyp        = substitute(ctx->sess, inst, field->type);
     let ftyp = tcExpInitializer(ctx, clear_abstract_val_ok(te2), &inst_fieldtyp, field_exp);
-    if (!coerce_arg(curr_aquals_bounds(te), field_exp, inst_fieldtyp, &bogus)) {
-      Unify::unify(ftyp, inst_fieldtyp);
-      err_and_explain(field_exp->loc, "field ", *(field->name), " of ", ad, " expects type ",
-                      inst_fieldtyp, " != ", ftyp);
+    if (!coerce_arg(ctx->sess, curr_aquals_bounds(te), field_exp, inst_fieldtyp, &bogus)) {
+      Unify::unify(ctx->sess, ftyp, inst_fieldtyp);
+      err_and_explain(ctx->sess, field_exp->loc, "field ", *(field->name), " of ", ad,
+                      " expects type ", inst_fieldtyp, " != ", ftyp);
     }
     bool nothrow_fld = List::mem(Atts::attribute_cmp, field->attributes, &Atts::No_throw_att_val);
     if (nothrow_fld && !ensure_nothrow_initializer(field_exp)) {
-      Warn::err2(field_exp->loc, "field ", *(field->name), " can only hold a no_throw function");
+      Warn::error2(ctx->sess->diag, field_exp->loc, "field ", *(field->name),
+                   " can only hold a no_throw function");
     }
   }
   _ constraint_checks = NULL;
-  _ effc              = Tcutil::rsubst_effconstr(heap_region, inst, ad->impl->effconstr);
+  _ effc              = Tcutil::rsubst_effconstr(ctx->sess, heap_region, inst, ad->impl->effconstr);
   for (_ ec = effc; ec != NULL; ec = ec->tl) {
     switch (ec->hd) {
       case &SubsetConstraint(e1s, e2s):
-        let ev1 = evaluate_effect(curr_effect_constraints(te), e1s);
-        if (!Unify::unify(ev1, e2s) && !subset_effect(false, ev1, e2s)) {
-          Warn::err2(loc, "Effect equality constraint not satisfied");
+        let ev1 = evaluate_effect(ctx->sess, curr_effect_constraints(te), e1s);
+        if (!Unify::unify(ctx->sess, ev1, e2s) && !subset_effect(ctx->sess, false, ev1, e2s)) {
+          Warn::error2(ctx->sess->diag, loc, "Effect equality constraint not satisfied");
         }
         break;
       case &SingleConstraint(e1):
@@ -2389,7 +2490,7 @@ static type_t tcAnonStruct(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *t
   else if (topt != NULL)
     struct_type = *topt;
   else
-    struct_type = new_evar(&Kinds::mko, lookup_opt_type_vars(te));
+    struct_type = new_evar(ctx->sess, &Kinds::mko, lookup_opt_type_vars(te));
 
 loop:
   switch (compress(struct_type)) {
@@ -2430,26 +2531,26 @@ loop:
           default:
             Warn::impos("tcAnonStruct -- designator is array!");
         }
-        aggrfield_t f =
-            new Aggrfield(n, empty_tqual(0), new_evar(&Kinds::mko, tvs), NULL, NULL, NULL);
+        aggrfield_t f = new Aggrfield(
+            n, empty_tqual(0), new_evar(ctx->sess, &Kinds::mko, tvs), NULL, NULL, NULL);
         fs = new List{f, fs};
       }
       fs = List::imp_rev(fs);
-      Unify::unify(struct_type, new AnonAggrType(StructA, is_tuple, fs));
+      Unify::unify(ctx->sess, struct_type, new AnonAggrType(StructA, is_tuple, fs));
       *ts = struct_type;
       fallthru(StructA, fs);
     case &AnonAggrType(k, _, fs):
       if (k == UnionA)
-        Warn::err2(loc, "expecting struct but found union");
+        Warn::error2(ctx->sess->diag, loc, "expecting struct but found union");
       list_t<$(aggrfield_t, exp_t) @> fields =
-          resolve_aggregate_designators(heap_region, loc, args, StructA, fs);
+          resolve_aggregate_designators(ctx->sess, heap_region, loc, args, StructA, fs);
       for (; fields != NULL; fields = fields->tl) {
         bool bogus               = false;
         let &$(field, field_exp) = fields->hd;
         tcExpInitializer(ctx, clear_abstract_val_ok(te), &field->type, field_exp);
-        if (!coerce_arg(curr_aquals_bounds(te), field_exp, field->type, &bogus))
-          err_and_explain(field_exp->loc, "field ", *field->name, " of struct expects type ",
-                          field->type, " != ", field_exp->topt);
+        if (!coerce_arg(ctx->sess, curr_aquals_bounds(te), field_exp, field->type, &bogus))
+          err_and_explain(ctx->sess, field_exp->loc, "field ", *field->name,
+                          " of struct expects type ", field->type, " != ", field_exp->topt);
       }
       break;
     default:
@@ -2466,7 +2567,7 @@ loop:
 // f(es)   where f is a datatype and is tuf->name
 static type_t tcDatatype(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, exp_t e, list_t<exp_t> es,
                          datatypedecl_t tud, datatypefield_t tuf) {
-  let env      = $(lookup_type_vars(te), heap_region);
+  let env      = $(te->sess, lookup_type_vars(te), heap_region);
   let inst     = List::map_c(r_make_inst_var, &env, tud->tvs);
   let all_typs = List::map(snd, inst);
   type_t res   = datatype_field_type(KnownDatatypefield(tud, tuf), all_typs);
@@ -2474,7 +2575,7 @@ static type_t tcDatatype(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *top
   if (topt != NULL)
     switch (compress(*topt)) {
       case &AppType(&DatatypeFieldCon(_), _):
-        Unify::unify(*topt, res);
+        Unify::unify(ctx->sess, *topt, res);
         break;
       default:
         break;
@@ -2484,13 +2585,13 @@ static type_t tcDatatype(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *top
   for (; es != NULL && ts != NULL; es = es->tl, ts = ts->tl) {
     bool bogus = false;
     exp_t e    = es->hd;
-    type_t t   = substitute(inst, (*ts->hd)[1]);
+    type_t t   = substitute(ctx->sess, inst, (*ts->hd)[1]);
     tcExpInitializer(ctx, te, &t, e);
-    if (!coerce_arg(curr_aquals_bounds(te), e, t, &bogus)) {
-      Warn::err2(e->loc, "datatype constructor ", tuf->name, " expects argument of type ", t,
-                 " but this argument has type ",
-                 (e->topt == NULL) ? (string_t) "?" : Absynpp::typ2string((type_t)e->topt));
-      Unify::explain_failure();
+    if (!coerce_arg(ctx->sess, curr_aquals_bounds(te), e, t, &bogus)) {
+      Warn::error2(ctx->sess->diag, e->loc, "datatype constructor ", tuf->name,
+                   " expects argument of type ", t, " but this argument has type ",
+                   (e->topt == NULL) ? (string_t) "?" : Absynpp::typ2string((type_t)e->topt));
+      Unify::explain_failure(ctx->sess);
     }
   }
   if (es != NULL)
@@ -2502,16 +2603,17 @@ static type_t tcDatatype(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *top
 }
 
 // returns true when okay, false otherwise
-static bool check_malloc_type(bool allow_zero, seg_t loc, type_t *topt, type_t t) {
-  if (is_bits_only_type(t) || (allow_zero && zeroable_type(t)))
+static bool check_malloc_type(Session::session_t sess, bool allow_zero, seg_t loc, type_t *topt,
+                              type_t t) {
+  if (is_bits_only_type(sess, t) || (allow_zero && zeroable_type(sess, t)))
     return true;
   // try unifying t with the topt info to get better results
   if (topt == NULL)
     return false;
   switch (compress(*topt)) {
     case &PointerType(PtrInfo(elt_typ, ...)):
-      Unify::unify(elt_typ, t);
-      return check_malloc_type(allow_zero, loc, NULL, t);
+      Unify::unify(sess, elt_typ, t);
+      return check_malloc_type(sess, allow_zero, loc, NULL, t);
     default:
       return false;
   }
@@ -2533,7 +2635,8 @@ static type_t tcMalloc(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt,
   if (*ropt != NULL) {
     // check that the region handle is still valid
     // JGMFIX: should just unify here...
-    type_t expected_type = rgn_handle_type(new_evar(&Kinds::eko, lookup_opt_type_vars(te)));
+    type_t expected_type =
+        rgn_handle_type(new_evar(ctx->sess, &Kinds::eko, lookup_opt_type_vars(te)));
     type_t handle_type   = tcExp(ctx, te, &expected_type, (exp_t)*ropt);
     switch (compress(handle_type)) {
       case &AppType(&RgnHandleCon, &List{r, _}):
@@ -2541,7 +2644,8 @@ static type_t tcMalloc(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt,
         check_effect_accessible_nodelay(te, loc, rgn);
         break;
       default:
-        Warn::err2((*ropt)->loc, "expecting region_t type but found ", handle_type);
+        Warn::error2(ctx->sess->diag, (*ropt)->loc, "expecting region_t type but found ",
+                     handle_type);
         break;
     }
   }
@@ -2556,14 +2660,16 @@ static type_t tcMalloc(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt,
   // similarly for the aqual -- default is aliasable
   _ aqual_type = al_qual_type;
   if (*aqopt != NULL) {
-    type_t expected_type = aqual_handle_type(new_evar(&Kinds::aqko, lookup_opt_type_vars(te)));
+    type_t expected_type =
+        aqual_handle_type(new_evar(ctx->sess, &Kinds::aqko, lookup_opt_type_vars(te)));
     type_t qhandle_type  = tcExp(ctx, te, &expected_type, (exp_t)*aqopt);
     switch (compress(qhandle_type)) {
       case &AppType(&AqualHandleCon, &List{aq, _}):
         aqual_type = aq;
         break;
       default:
-        Warn::err2((*ropt)->loc, "expecting aqual_t type but found ", qhandle_type);
+        Warn::error2(ctx->sess->diag, (*aqopt)->loc, "expecting aqual_t type but found ",
+                     qhandle_type);
         break;
     }
   } else if (topt != NULL) {
@@ -2580,7 +2686,7 @@ static type_t tcMalloc(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt,
     }
   }
 
-  tcExp(ctx, clear_abstract_val_ok(te), &uint_type, *e);
+  tcExp(ctx, clear_abstract_val_ok(te), &size_type, *e);
   // crawl over e and look for the following cases:
   //   sizeof(T):  result is T@ or T* depending upon topt
   //   sizeof(T)*n or n*sizeof(T):
@@ -2597,9 +2703,9 @@ static type_t tcMalloc(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt,
       Warn::impos2("calloc with empty type");
     elt_type = **t;
     check_type(ctx, loc, te, lookup_type_vars(te), &Kinds::mk, true, false, elt_type);
-    check_no_qual(loc, elt_type);
-    if (!check_malloc_type(true, loc, topt, elt_type))
-      Warn::err2(loc, "calloc cannot be used with type ", elt_type,
+    check_no_qual(ctx->sess, loc, elt_type);
+    if (!check_malloc_type(ctx->sess, true, loc, topt, elt_type))
+      Warn::error2(ctx->sess->diag, loc, "calloc cannot be used with type ", elt_type,
                  "\n\t(type needs initialization)");
     num_elts = *e;
     one_elt  = false;
@@ -2611,7 +2717,7 @@ static type_t tcMalloc(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt,
         elt_type = t2;
         *t       = new elt_type;
         num_elts = uint_exp(1, 0);
-        tcExp(ctx, te, &uint_type, num_elts);
+        tcExp(ctx, te, &size_type, num_elts);
         one_elt = true;
         break;
       case &Primop_e(Times, &List(e1, &List(e2, NULL))):
@@ -2621,11 +2727,11 @@ static type_t tcMalloc(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt,
             fallthru(t1);
           case $(_, &Sizeoftype_e(t2)):
             // check the element type to see if its bits only
-            if (!check_malloc_type(false, loc, topt, t2)) {
+            if (!check_malloc_type(ctx->sess, false, loc, topt, t2)) {
               // if it's not bits only but admits zero as a value, we can change
               // the malloc to a calloc.  otherwise, we're out of luck.
-              if (!check_malloc_type(true, loc, topt, t2))
-                Warn::err2(loc, "malloc cannot be used with type ", t2,
+              if (!check_malloc_type(ctx->sess, true, loc, topt, t2))
+                Warn::error2(ctx->sess->diag, loc, "malloc cannot be used with type ", t2,
                            "\n\t(type needs initialization)");
               else
                 *mknd = Calloc;
@@ -2677,7 +2783,7 @@ static type_t tcMalloc(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt,
   switch (elt_type) {
     case &AppType(&AggrCon({.KnownAggr = &ad}), _):
       if (ad->impl != NULL && ad->impl->exist_vars != NULL)
-        Warn::err2(loc, "malloc with existential types not yet implemented");
+        Warn::error2(ctx->sess->diag, loc, "malloc with existential types not yet implemented");
       break;
     default:
       break;
@@ -2690,31 +2796,32 @@ static type_t tcMalloc(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt,
     switch (compress(*topt)) {
       case &PointerType(PtrInfo(_, _, PtrAtts(_, n, b, zt, _, rel, _))):
         zero_term = zt;
-        if (force_type2bool(false, rel))
-          Warn::err2(loc, "cannot malloc() an autoreleased pointer");
-        if (force_type2bool(false, n))
+        if (force_type2bool(ctx->sess, false, rel))
+          Warn::error2(ctx->sess->diag, loc, "cannot malloc() an autoreleased pointer");
+        if (force_type2bool(ctx->sess, false, n))
           ptr_maker = star_type;
         // for zero-terminated arrays, rewrite malloc to calloc to ensure
         // we're actually zero-terminated.
-        if (force_type2bool(false, zt) && !(*mknd == Calloc)) {
-          Warn::warn2(loc, "converting malloc to calloc to ensure zero-termination");
+        if (force_type2bool(ctx->sess, false, zt) && !(*mknd == Calloc)) {
+          Warn::warning2(ctx->sess->diag, Warn::WZeroterm, loc,
+                      "converting malloc to calloc to ensure zero-termination");
           *mknd = Calloc;
         }
         // here, we're seeing if what's expected is T@{e}.  If so, we
         // check to see if e is the same as upper_exp or its type.
         if (!is_cvar_type(b)) {
-          let eopt = get_bounds_exp(bounds_one(), b);
+          let eopt = get_bounds_exp(ctx->sess, bounds_one(), b);
           if (eopt != NULL && !one_elt) {
             let upper_exp   = eopt;
-            let is_constant = Evexp::c_can_eval(num_elts);
-            if (is_constant && Evexp::same_uint_const_exp(upper_exp, num_elts)) {
+            let is_constant = Evexp::c_can_eval(ctx->sess, num_elts);
+            if (is_constant && Evexp::same_uint_const_exp(ctx->sess, upper_exp, num_elts)) {
               *is_fat = false;
               return atb_type(elt_type, rgn, aqual_type, empty_tqual(0), b, zero_term, false_type);
             }
             switch (compress((type_t)num_elts->topt)) {
               case &AppType(&TagCon, &List(tagtyp, _)):
-                let tagtyp_exp = cast_exp(uint_type, valueof_exp(tagtyp, 0), false, No_coercion, 0);
-                if (Evexp::same_uint_const_exp(tagtyp_exp, upper_exp)) {
+                let tagtyp_exp = cast_exp(size_type, valueof_exp(tagtyp, 0), false, No_coercion, 0);
+                if (Evexp::same_uint_const_exp(ctx->sess, tagtyp_exp, upper_exp)) {
                   *is_fat = false;
                   return atb_type(elt_type, rgn, aqual_type, empty_tqual(0), b, zero_term,
                                   false_type);
@@ -2724,13 +2831,13 @@ static type_t tcMalloc(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt,
                 break;
             }
           }
-        } else if (*mknd == Malloc && !Tcutil::is_bits_only_type(elt_type)) {
+        } else if (*mknd == Malloc && !Tcutil::is_bits_only_type(ctx->sess, elt_type)) {
           // a fat pointer cannot be properly initialized by malloc
           // we can either set *mknd to Calloc, or force the pointer to thin
-          if (!BansheeIf::add_constraint(
-                  loc, BansheeIf::equality_constraint((cvartype_t)ptrbnd_cvar_equivalent(b),
+          if (!Bounds::add_constraint(ctx->sess,
+                  loc, Bounds::equality_constraint((cvartype_t)ptrbnd_cvar_equivalent(b),
                                                       thinconst()))) {
-            Warn::err2(loc, "Unable to constrain pointer bound", *topt);
+            Warn::error2(ctx->sess->diag, loc, "Unable to constrain pointer bound", *topt);
           }
         }
         break;
@@ -2753,14 +2860,14 @@ static type_t tcSwap(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, e
   // Check to see that the type is not an array type
   switch (compress(t1)) {
     case &ArrayType(_):
-      Warn::err2(loc, "cannot assign to an array");
+      Warn::error2(ctx->sess->diag, loc, "cannot assign to an array");
       break;
     default:
       break;
   }
   // check to see that the type is an integer, word-sized or a pointer
-  if (!is_boxed(t1) && !is_pointer_type(t1) && !is_integral_type(t1))
-    Warn::err2(loc, "swap not allowed for non-pointer or non-word-sized types");
+  if (!is_boxed(ctx->sess, t1) && !is_pointer_type(t1) && !is_integral_type(t1))
+    Warn::error2(ctx->sess->diag, loc, "swap not allowed for non-pointer or non-word-sized types");
   // Check to see if e1 is an lvalue after typechecking, so that
   // UnknownIds have been resolved.
   if (!is_lvalue(e1))
@@ -2771,7 +2878,7 @@ static type_t tcSwap(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, e
   check_writable(te, e1);
   check_writable(te, e2);
   //  if (!Unify::unify(t1,t2))
-  if (Subtype::coercible_exact(loc, t1, t2) == Unknown_coercion)
+  if (Subtype::coercible_exact(ctx->sess, loc, t1, t2) == Unknown_coercion)
     return expr_err(te, loc, topt, "type mismatch: ", t1, " != ", t2);
   return void_type;
 }
@@ -2785,8 +2892,8 @@ static type_t tcStmtExp(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt
       case &Exp_s(e):
         // must check that e does not allow any type variables to escape
         let t = (type_t)e->topt;
-        if (!Unify::unify(t, wildtyp(lookup_opt_type_vars(te))))
-          err_and_explain(loc, "statement expression returns type ", t);
+        if (!Unify::unify(ctx->sess, t, wildtyp(ctx->sess, lookup_opt_type_vars(te))))
+          err_and_explain(ctx->sess, loc, "statement expression returns type ", t);
         return t;
       case &Seq_s(_, s2):
         s = s2;
@@ -2807,7 +2914,7 @@ static type_t tcTagcheck(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *top
         break;
       fallthru;
     default:
-      Warn::err2(loc, "expecting @tagged union but found ", t);
+      Warn::error2(ctx->sess->diag, loc, "expecting @tagged union but found ", t);
       break;
   }
   return uint_type;
@@ -2836,7 +2943,8 @@ static type_t tcNew(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, ex
   if (*rgn_handle != NULL) {
     // check that the region handle is still valid
     // JGMFIX: should just unify here
-    type_t expected_type = rgn_handle_type(new_evar(&Kinds::eko, lookup_opt_type_vars(te)));
+    type_t expected_type =
+        rgn_handle_type(new_evar(ctx->sess, &Kinds::eko, lookup_opt_type_vars(te)));
     type_t handle_type   = tcExp(ctx, te, &expected_type, (exp_t)*rgn_handle);
     switch (compress(handle_type)) {
       case &AppType(&RgnHandleCon, &List{r, _}):
@@ -2844,7 +2952,8 @@ static type_t tcNew(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, ex
         check_effect_accessible_nodelay(te, loc, rgn);
         break;
       default:
-        Warn::err2((*rgn_handle)->loc, "expecting region_t type but found ", handle_type);
+        Warn::error2(ctx->sess->diag, (*rgn_handle)->loc, "expecting region_t type but found ",
+                     handle_type);
         break;
     }
   } else if (topt != NULL) {
@@ -2862,14 +2971,15 @@ static type_t tcNew(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, ex
     // constrain as AppType(AqualHandleCon, Evar(`q::Q))
     type_t expected_type =  //?what's the point of expected type ... ignored by
                             // tcVar
-        aqual_handle_type(new_evar(&Kinds::aqko, lookup_opt_type_vars(te)));
+        aqual_handle_type(new_evar(ctx->sess, &Kinds::aqko, lookup_opt_type_vars(te)));
     type_t qhndl_type = tcExp(ctx, te, &expected_type, (exp_t)*qual_hndl);
     switch (compress(qhndl_type)) {  // ensure expectation
       case &AppType(&AqualHandleCon, &List{aq, _}):
         aqual = aq;
         break;
       default:
-        Warn::err2((*qual_hndl)->loc, "expecting aqual_t type but found ", qhndl_type);
+        Warn::error2(ctx->sess->diag, (*qual_hndl)->loc, "expecting aqual_t type but found ",
+                     qhndl_type);
         break;
     }
   } else if (topt != NULL) {
@@ -2896,11 +3006,11 @@ static type_t tcNew(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, ex
         Warn::impos2("tcNew: comprehension returned non-array type");
       res_typ = promote_array(res_typ, rgn, aqual, true);
       if (topt != NULL) {
-        let c = Subtype::coercible(loc, res_typ,
+        let c = Subtype::coercible(ctx->sess, loc, res_typ,
                                    *topt);  // includes non-silent casts now
         if (c != Unknown_coercion && c != No_coercion) {
           e->topt = res_typ;
-          unchecked_cast(e, *topt, Other_coercion);
+          unchecked_cast(ctx->sess, e, *topt, Other_coercion);
           res_typ = *topt;
         }
       }
@@ -2916,7 +3026,7 @@ static type_t tcNew(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, ex
           case &PointerType(PtrInfo(*elt_typ, _, PtrAtts(_, _, _, zt, _, _, _))):
             // tcArray only needs the element type, so the bound is bogus
             elt_typ_opt = elt_typ;
-            zero_term   = force_type2bool(false, zt);
+            zero_term   = force_type2bool(ctx->sess, false, zt);
             break;
           default:
             break;
@@ -2930,10 +3040,10 @@ static type_t tcNew(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, ex
         // try unifying res_typ and topt -- if that fails, then see if we
         // can cast res_typ to topt, and insert the cast so that the code
         // generator knows what to do.
-        let c = Subtype::coercible(loc, res_typ, *topt);
+        let c = Subtype::coercible(ctx->sess, loc, res_typ, *topt);
         if (c != Unknown_coercion && c != No_coercion) {
           e->topt = res_typ;
-          unchecked_cast(e, *topt, Other_coercion);
+          unchecked_cast(ctx->sess, e, *topt, Other_coercion);
           res_typ = *topt;
         }
       }
@@ -2978,7 +3088,7 @@ static type_t tcNew(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, ex
       }
       type_t telt = tcExp(ctx, te, topt2, e1);
       // must prevent copy of unique pointer
-      check_consume(e1->loc, curr_aquals_bounds(te), telt, e1);
+      check_consume(ctx->sess, e1->loc, curr_aquals_bounds(te), telt, e1);
       let pi             = fresh_pointer_type_with_aqual(te, aqual);  // save allocation of new evar
       pi.elt_type        = telt;
       pi.ptr_atts.eff    = rgn;
@@ -2987,10 +3097,10 @@ static type_t tcNew(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, ex
       pi.ptr_atts.autoreleased = false_type;
       type_t res_typ           = pointer_type(pi);
       if (topt != NULL) {
-        let c = Subtype::coercible(loc, res_typ, *topt);
+        let c = Subtype::coercible(ctx->sess, loc, res_typ, *topt);
         if (c != Unknown_coercion && c != No_coercion) {
           e->topt = res_typ;
-          unchecked_cast(e, *topt, c);
+          unchecked_cast(ctx->sess, e, *topt, c);
           res_typ = *topt;
         }
       }
@@ -3004,13 +3114,13 @@ static type_t tcNew(Tc::tc_context_t ctx, tenv_t te, seg_t loc, type_t *topt, ex
 type_t tcExp(Tc::tc_context_t ctx, tenv_t te, type_t *topt, exp_t e) {
   type_t t = tcExpNoPromote(ctx, te, topt, e);
   if (is_array_type(t))
-    e->topt = t = promote_array(t, addressof_props(e)[1], al_qual_type, false);
+    e->topt = t = promote_array(t, addressof_props(ctx->sess, e)[1], al_qual_type, false);
   while (true) {
     switch (compress(t)) {
       case &SubsetType(vd, ...):
         if (topt == NULL) {
           t = vd->type;
-          unchecked_cast(e, t, No_coercion);
+          unchecked_cast(ctx->sess, e, t, No_coercion);
           continue;
         } else {
           switch (compress(*topt)) {
@@ -3018,7 +3128,7 @@ type_t tcExp(Tc::tc_context_t ctx, tenv_t te, type_t *topt, exp_t e) {
               break;
             default:
               t = vd->type;
-              unchecked_cast(e, t, No_coercion);
+              unchecked_cast(ctx->sess, e, t, No_coercion);
               continue;
           }
         }
@@ -3038,7 +3148,7 @@ type_t tcExpInitializer(Tc::tc_context_t ctx, tenv_t te, type_t *topt, exp_t e) 
   type_t t = tcExpNoPromote(ctx, te, topt, e);
   // expression initializers are copied, and therefore consumed,
   // so check for uniqueness
-  check_consume(e->loc, curr_aquals_bounds(te), t, e);
+  check_consume(ctx->sess, e->loc, curr_aquals_bounds(te), t, e);
   switch (e->r) {
     case &Array_e(_):
     case &Comprehension_e(...):
@@ -3048,7 +3158,8 @@ type_t tcExpInitializer(Tc::tc_context_t ctx, tenv_t te, type_t *topt, exp_t e) 
       return t;
     default:
       if (is_array_type(t))
-        e->topt = t = promote_array(t, addressof_props(e)[1], al_qual_type, false);
+        e->topt = t =
+            promote_array(t, addressof_props(ctx->sess, e)[1], al_qual_type, false);
       return t;
   }
 }
@@ -3063,7 +3174,7 @@ type_t tcExpInitializer(Tc::tc_context_t ctx, tenv_t te, type_t *topt, exp_t e) 
 static type_t tcExpNoPromote(Tc::tc_context_t ctx, tenv_t te, type_t *topt, exp_t e) {
   tcExpNoInst(ctx, te, topt, e);
   type_t cached_type = (type_t)e->topt;
-  type_t t = e->topt = compress(pointer_expand((type_t)e->topt, false));
+  type_t t = e->topt = compress(pointer_expand(ctx->sess, (type_t)e->topt, false));
   // see if the user has asked not to implicitly instantiate any quantifiers
   switch (e->r) {
     case &NoInstantiate_e(e2):
@@ -3076,7 +3187,7 @@ static type_t tcExpNoPromote(Tc::tc_context_t ctx, tenv_t te, type_t *topt, exp_
     case &PointerType(PtrInfo(t2, ...)):
       switch (compress(t2)) {
         case &FnType(info):
-          let env  = $(lookup_type_vars(te), heap_region);
+          let env  = $(te->sess, lookup_type_vars(te), heap_region);
           let inst = List::map_c(r_make_inst_var, &env, info.tvars);
           // inst is an assoc-list mapping each tvars in fndecl
           // to a fresh evars of the same kind1
@@ -3099,7 +3210,7 @@ static type_t tcExpNoPromote(Tc::tc_context_t ctx, tenv_t te, type_t *topt, exp_
 // that, and then update the expression e.  Assumes that
 // alias_arg_exps is sorted in ascending order.
 // bool return value indicates if the recheck has any chance of success
-static bool insert_alias_stmts(tenv_t te, exp_t e, exp_t fn_exp, list_t<intptr_t> alias_arg_exps) {
+static bool insert_alias_stmts(tenv_t te, exp_t e, exp_t fn_exp, list_t<int> alias_arg_exps) {
   let decls = NULL;
   // first update the function's arguments to include the coercions
   switch (fn_exp->r) {
@@ -3117,7 +3228,8 @@ static bool insert_alias_stmts(tenv_t te, exp_t e, exp_t fn_exp, list_t<intptr_t
               es2 = es2->tl;
             }
             // create the coercion here
-            let $(d, ve, succ) = insert_alias(es->hd, copy_type((type_t)es2->hd->topt));
+            let $(d, ve, succ) =
+                insert_alias(te->sess, es->hd, copy_type((type_t)es2->hd->topt));
             if (!succ)
               return false;
             es->hd   = ve;                  // update the argument expression
@@ -3219,7 +3331,7 @@ static void tcExpNoInst(Tc::tc_context_t ctx, tenv_t te, type_t *topt, exp_t e) 
           fn_exp = e;
           break;
       }
-      list_t<intptr_t> alias_arg_exps = NULL;
+      list_t<int> alias_arg_exps = NULL;
       t = tcFnCall(ctx, te, loc, topt, e, e1, es, vci, &alias_arg_exps);
       if (alias_arg_exps != NULL && ok) {
         alias_arg_exps = imp_rev(alias_arg_exps);
@@ -3281,7 +3393,7 @@ static void tcExpNoInst(Tc::tc_context_t ctx, tenv_t te, type_t *topt, exp_t e) 
           case &ArrayType(ArrayInfo{*et, *etq, _, zt, _}):
             elt_topt  = et;
             elt_tqopt = etq;
-            zero_term = force_type2bool(false, zt);
+            zero_term = force_type2bool(ctx->sess, false, zt);
             break;
           default:
             break;
@@ -3338,14 +3450,14 @@ static void tcExpNoInst(Tc::tc_context_t ctx, tenv_t te, type_t *topt, exp_t e) 
       break;
     case &Valueof_e(t2):
       if (!te->allow_valueof)
-        Warn::err2(e->loc, "valueof(-) can only occur within types");
+        Warn::error2(ctx->sess->diag, e->loc, "valueof(-) can only occur within types");
       // we do *not* check t2 here -- valueof(T) can only occur within
       // a type, so we've called tcExp from within i_check_valid_type
       // (either because of a bound expression on a pointer, or a
       // valueof_t(exp) type.)  These routines run through the expression
       // again and check that the type is well-formed (and extract free
       // type variables and so forth.)
-      t = sint_type;
+      t = size_type;
       break;
     case &Asm_e(...):
       // ignore asm expressions for now

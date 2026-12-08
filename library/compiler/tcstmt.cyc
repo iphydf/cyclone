@@ -17,6 +17,7 @@
    write to the Free Software Foundation, Inc., 59 Temple Place -
    Suite 330, Boston, MA 02111-1307, USA. */
 #include "attributes.h"
+#include "session.h"
 #include "kinds.h"
 #include "subtype.h"
 #include "tcexp.h"
@@ -52,14 +53,13 @@ static void simplify_unused_result_exp(exp_t e) {
   }
 }
 
-static qvar_t stmt_temp_var() {  // COUNTER
-  static int counter = 0;
-  return new $(Loc_n(), new (string_t) aprintf("_tmpS%X", counter++));
+static qvar_t stmt_temp_var(Tc::tc_context_t ctx) {
+  return new $(Loc_n(), new (string_t) aprintf("_tmpS%X", ctx->stmt_temps++));
 }
 // For pattern-matches,
 // if e is not a variable expression, add an assignment and recurse.
 // This is needed for interpreting patterns cleanly in the flow analysis.
-static bool make_var_exp(exp_t @eptr, stmt_t s0) {
+static bool make_var_exp(Tc::tc_context_t ctx, exp_t @eptr, stmt_t s0) {
   let e2    = *eptr;
   bool done = false;
   while (!done)
@@ -75,7 +75,7 @@ static bool make_var_exp(exp_t @eptr, stmt_t s0) {
         done = true;
     }
   let e  = *eptr;
-  let vd = new_vardecl(0, stmt_temp_var(), new_evar(NULL, NULL), NULL, NULL);
+  let vd = new_vardecl(0, stmt_temp_var(ctx), new_evar(ctx->sess, NULL, NULL), NULL, NULL);
   let d  = let_decl(new_pat(new Var_p(vd, new_pat(&Wild_p_val, e->loc)), e->loc), e, s0->loc);
   s0->r  = decl_stmt(d, new_stmt(s0->r, s0->loc), s0->loc)->r;
   *eptr  = varb_exp(new Local_b(vd), e->loc);
@@ -87,9 +87,9 @@ static void pattern_synth(Tc::tc_context_t ctx, seg_t loc, tenv_t te, tcpat_resu
                           exp_opt_t where_opt, bool new_block) {
   let TcPatResult(p, vse, aqb) = pat_res;
   let vs                       = map(fst, vse);
-  let tvs                      = (p == NULL) ? NULL : map(fst, (*p)[0]);
+  let tvs                      = (p == NULL) ? NULL : map(pair_tvar, (*p)[0]);
   let ecs                      = (p == NULL) ? NULL : (*p)[1];
-  let rgns                     = (p == NULL) ? NULL : map(fst, filter(snd, (*p)[0]));
+  let rgns                     = (p == NULL) ? NULL : map(pair_tvar, filter(pair_bool, (*p)[0]));
   te                           = add_type_vars(loc, te, tvs);
   for (; rgns != NULL; rgns = rgns->tl)
     te = add_region(te, new VarType(rgns->hd), false, false);
@@ -114,9 +114,16 @@ static void pattern_synth(Tc::tc_context_t ctx, seg_t loc, tenv_t te, tcpat_resu
   if (where_opt != NULL) {
     tcTest(ctx, te, where_opt, "switch clause guard");
     if (!no_side_effects_exp(where_opt))
-      Warn::err2(where_opt->loc, "cannot show &&-clause in pattern has no effects");
+      Warn::error2(ctx->sess->diag, where_opt->loc,
+                   "cannot show &&-clause in pattern has no effects");
   }
   tcStmt(ctx, te, s, false);  // pattern vars are in a different region from body ??
+}
+
+// A type with the instantiation of a case for `fallthru`.
+static type_t substitute_with($(Session::session_t, list_t<$(tvar_t, type_t) @`H, `H>) @env,
+                              type_t t) {
+  return substitute(env->f0, env->f1, t);
 }
 
 static bool is_case_default(switch_clause_t c) {
@@ -128,6 +135,17 @@ static bool is_case_default(switch_clause_t c) {
     default:
       return false;
   }
+}
+
+// Check a pattern. Clears `*ok` when the pattern has an error: the checks for
+// exhaustive patterns can't read such a pattern.
+static tcpat_result_t tc_pat(Tc::tc_context_t ctx, tenv_t te, pat_t p, type_t @topt, exp_opt_t e,
+                             bool @ok) {
+  unsigned errors = Warn::num_errors(ctx->sess->diag);
+  let result      = tcPat(ctx, te, p, topt, e);
+  if (Warn::num_errors(ctx->sess->diag) != errors)
+    *ok = false;
+  return result;
 }
 
 // new_block is a kludge because the abstract syntax doesn't group the
@@ -159,19 +177,21 @@ void tcStmt(Tc::tc_context_t ctx, tenv_t te, stmt_t s0, bool new_block) {
       if (eopt == NULL) {
         if (!is_void_type(t)) {
           if (is_any_float_type(t) || is_any_int_type(t))
-            Warn::warn2(s0->loc, "should return a value of type ", t);
+            Warn::warning2(ctx->sess->diag, Warn::WReturnValue, s0->loc,
+                           "should return a value of type ", t);
           else
-            Warn::err2(s0->loc, "must return a value of type ", t);
+            Warn::error2(ctx->sess->diag, s0->loc, "must return a value of type ", t);
         }
         return;
       }
       // don't introduce alias expressions here; would be useless
       tcExp(ctx, te, &t, eopt);
-      if (!coerce_arg(curr_aquals_bounds(te), eopt, t, NULL)) {
-        Warn::err2(s0->loc, "returns value of type ", eopt->topt, " but requires ", t);
-        Unify::explain_failure();
+      if (!coerce_arg(ctx->sess, curr_aquals_bounds(te), eopt, t, NULL)) {
+        Warn::error2(ctx->sess->diag, s0->loc, "returns value of type ", eopt->topt,
+                     " but requires ", t);
+        Unify::explain_failure(ctx->sess);
       }
-      check_consume(eopt->loc, curr_aquals_bounds(te), t, eopt);
+      check_consume(ctx->sess, eopt->loc, curr_aquals_bounds(te), t, eopt);
       return;
 
     case &IfThenElse_s(e, s1, s2):
@@ -206,7 +226,7 @@ void tcStmt(Tc::tc_context_t ctx, tenv_t te, stmt_t s0, bool new_block) {
     case &Label_s(l, s):
       // We make new_block false because we explicitly create a new block here
       // Note: NewControlFlow requires we add the label with s, not s0 !!
-      let tv = new Tvar(new (string_t) aprintf("`%s", *l), new_tvar_id(),
+      let tv = new Tvar(new (string_t) aprintf("`%s", *l), new_tvar_id(ctx->sess),
                         Kinds::kind_to_bound(&Kinds::ek), NULL);
       tcStmt(ctx, new_named_block(s0->loc, te, tv), s, false);
       return;
@@ -214,32 +234,34 @@ void tcStmt(Tc::tc_context_t ctx, tenv_t te, stmt_t s0, bool new_block) {
     case &Fallthru_s(es, *clauseopt):
       let trip_opt = process_fallthru(te, s0, clauseopt);
       if (trip_opt == NULL) {
-        Warn::err2(s0->loc, "fallthru in a last case");
+        Warn::error2(ctx->sess->diag, s0->loc, "fallthru in a last case");
         return;
       }
       let $(_, tvs, ts_orig) = *trip_opt;
-      let instantiation      = List::map_c(make_inst_var, lookup_type_vars(te), tvs);
-      let ts                 = List::map_c(substitute, instantiation, ts_orig);
+      let inst_env           = $(te->sess, lookup_type_vars(te));
+      let instantiation      = List::map_c(make_inst_var, &inst_env, tvs);
+      let subst_env          = $(te->sess, instantiation);
+      let ts                 = List::map_c(substitute_with, &subst_env, ts_orig);
       for (; ts != NULL && es != NULL; ts = ts->tl, es = es->tl) {
         // don't introduce alias expression here, would be useless
         tcExp(ctx, te, NULL, es->hd);
-        if (!coerce_arg(curr_aquals_bounds(te), es->hd, ts->hd, NULL)) {
-          Warn::err2(s0->loc, "fallthru argument has type ", es->hd->topt,
+        if (!coerce_arg(ctx->sess, curr_aquals_bounds(te), es->hd, ts->hd, NULL)) {
+          Warn::error2(ctx->sess->diag, s0->loc, "fallthru argument has type ", es->hd->topt,
                      "but pattern variable has type ", ts->hd);
-          Unify::explain_failure();
+          Unify::explain_failure(ctx->sess);
         }
-        check_consume(es->hd->loc, curr_aquals_bounds(te), ts->hd,
+        check_consume(ctx->sess, es->hd->loc, curr_aquals_bounds(te), ts->hd,
                       es->hd);  // JGM: no test case
       }
       if (es != NULL)
-        Warn::err2(s0->loc, "too many arguments in explicit fallthru");
+        Warn::error2(ctx->sess->diag, s0->loc, "too many arguments in explicit fallthru");
       if (ts != NULL)
-        Warn::err2(s0->loc, "too few arguments in explicit fallthru");
+        Warn::error2(ctx->sess->diag, s0->loc, "too few arguments in explicit fallthru");
       return;
 
     case &Switch_s(*exp, scs0, *dtp):
 
-      if (make_var_exp(exp, s0)) {
+      if (make_var_exp(ctx, exp, s0)) {
         tcStmt(ctx, te, s0, new_block);
         return;
       }
@@ -247,22 +269,23 @@ void tcStmt(Tc::tc_context_t ctx, tenv_t te, stmt_t s0, bool new_block) {
       let e = *exp;
       let t = tcExp(ctx, te, NULL, e);
 
-      check_consume(e->loc, curr_aquals_bounds(te), t, e);
+      check_consume(ctx->sess, e->loc, curr_aquals_bounds(te), t, e);
       // DJG: I finally got tired of checking cases in reverse order.  It is
       //      a bit more convoluted to go in order...
       // Fallthru is not allowed in the last case, even if in a nested switch
       tcpat_result_t this_pattern;
       tcpat_result_t *next_pattern = NULL;  // NULL in last case
       bool first_case              = true;
+      bool pats_ok                 = true;
       for (let scs = scs0; scs != NULL; scs = scs->tl) {
         if (first_case) {
           first_case   = false;
-          this_pattern = tcPat(ctx, te, scs->hd->pattern, &t, e);
+          this_pattern = tc_pat(ctx, te, scs->hd->pattern, &t, e, &pats_ok);
         } else
           this_pattern = *next_pattern;
 
         if (scs->tl != NULL) {
-          next_pattern = new tcPat(ctx, te, scs->tl->hd->pattern, &t, e);
+          next_pattern = new tc_pat(ctx, te, scs->tl->hd->pattern, &t, e, &pats_ok);
           if (next_pattern->tvars_and_effconstr_opt != NULL &&
               (*next_pattern->tvars_and_effconstr_opt)[1] != NULL)
             te = clear_fallthru(te);
@@ -270,25 +293,28 @@ void tcStmt(Tc::tc_context_t ctx, tenv_t te, stmt_t s0, bool new_block) {
             let vs      = imp_rev(filter_nulls(List::split(next_pattern->patvars)[0]));
             let new_tvs = next_pattern->tvars_and_effconstr_opt == NULL
                               ? NULL
-                              : map(fst, (*next_pattern->tvars_and_effconstr_opt)[0]);
+                              : map(pair_tvar, (*next_pattern->tvars_and_effconstr_opt)[0]);
             te = set_fallthru(te, new_tvs, vs, scs->tl->hd);
           }
         } else
           te = clear_fallthru(te);
 
         let p  = scs->hd->pattern;
-        let _c = Subtype::coercible_exact(scs->hd->loc, t, (type_t)p->topt);
+        let _c = Subtype::coercible_exact(ctx->sess, scs->hd->loc, t, (type_t)p->topt);
         if (_c == Unknown_coercion) {  //! Unify::unify((type_t)p->topt,exception_type))
                                        //! { // allow silent_castable?
-          Warn::err2(scs->hd->loc, "switch on type ", t, " but case expects type ", p->topt);
-          Unify::explain_failure();
+          Warn::error2(ctx->sess->diag, scs->hd->loc, "switch on type ", t,
+                       " but case expects type ", p->topt);
+          Unify::explain_failure(ctx->sess);
+          pats_ok = false;
         } else
           check_pat_regions(te, p, &this_pattern);
 
         scs->hd->pat_vars = new Opt(this_pattern.patvars);
         pattern_synth(ctx, scs->hd->loc, te, this_pattern, scs->hd->body, scs->hd->where_clause, true);
       }
-      check_switch_exhaustive(s0->loc, te, scs0, dtp);
+      if (pats_ok)
+        check_switch_exhaustive(s0->loc, te, scs0, dtp);
       return;
 
     case &TryCatch_s(s, *scs0, *dtp):
@@ -316,15 +342,16 @@ void tcStmt(Tc::tc_context_t ctx, tenv_t te, stmt_t s0, bool new_block) {
       tcpat_result_t this_pattern;
       tcpat_result_t *next_pattern = NULL;  // NULL in last case
       bool first_case              = true;
+      bool pats_ok                 = true;
       for (let scs = *scs0; scs != NULL; scs = scs->tl) {
         if (first_case) {
           first_case   = false;
-          this_pattern = tcPat(ctx, te, scs->hd->pattern, &exception_type, NULL);
+          this_pattern = tc_pat(ctx, te, scs->hd->pattern, &exception_type, NULL, &pats_ok);
         } else
           this_pattern = *next_pattern;
 
         if (scs->tl != NULL) {
-          next_pattern = new tcPat(ctx, te, scs->tl->hd->pattern, &exception_type, NULL);
+          next_pattern = new tc_pat(ctx, te, scs->tl->hd->pattern, &exception_type, NULL, &pats_ok);
           if (next_pattern->tvars_and_effconstr_opt != NULL &&
               (*next_pattern->tvars_and_effconstr_opt)[1] != NULL)
             te = clear_fallthru(te);
@@ -332,26 +359,29 @@ void tcStmt(Tc::tc_context_t ctx, tenv_t te, stmt_t s0, bool new_block) {
             let vs      = imp_rev(filter_nulls(List::split(next_pattern->patvars)[0]));
             let new_tvs = next_pattern->tvars_and_effconstr_opt == NULL
                               ? NULL
-                              : map(fst, (*next_pattern->tvars_and_effconstr_opt)[0]);
+                              : map(pair_tvar, (*next_pattern->tvars_and_effconstr_opt)[0]);
             te = set_fallthru(te, new_tvs, vs, scs->tl->hd);
           }
         } else
           te = clear_fallthru(te);
 
         let p  = scs->hd->pattern;
-        let _c = Subtype::coercible_exact(scs->hd->loc, exception_type, (type_t)p->topt);
+        let _c = Subtype::coercible_exact(ctx->sess, scs->hd->loc, exception_type,
+                                          (type_t)p->topt);
         if (_c == Unknown_coercion) {  //! Unify::unify((type_t)p->topt,exception_type))
                                        //! { // allow silent_castable?
-          Warn::err2(scs->hd->loc, "switch on type ", exception_type, " but case expects type ",
-                     p->topt);
-          Unify::explain_failure();
+          Warn::error2(ctx->sess->diag, scs->hd->loc, "switch on type ", exception_type,
+                       " but case expects type ", p->topt);
+          Unify::explain_failure(ctx->sess);
+          pats_ok = false;
         } else
           check_pat_regions(te, p, &this_pattern);
 
         scs->hd->pat_vars = new Opt(this_pattern.patvars);
         pattern_synth(ctx, scs->hd->loc, te, this_pattern, scs->hd->body, scs->hd->where_clause, true);
       }
-      check_catch_overlap(s0->loc, te, *scs0, dtp);
+      if (pats_ok)
+        check_catch_overlap(s0->loc, te, *scs0, dtp);
       return;
 
     case &Decl_s(d, s):
@@ -370,7 +400,7 @@ void tcStmt(Tc::tc_context_t ctx, tenv_t te, stmt_t s0, bool new_block) {
               is_local    = false;
               break;
             case Abstract:
-              Warn::err2(d->loc, "bad abstract scope for local variable");
+              Warn::error2(ctx->sess->diag, d->loc, "bad abstract scope for local variable");
               fallthru;
             case Register:
             case Public:
@@ -394,7 +424,7 @@ void tcStmt(Tc::tc_context_t ctx, tenv_t te, stmt_t s0, bool new_block) {
               exp_opt_t len;
               switch (vd->initializer->r) {
                 case &Const_e({.String_c = s}):
-                  len = uint_exp(numelts(s), 0);
+                  len = uint_exp((unsigned int)numelts(s), 0);
                   break;
                 case &Const_e({.Wstring_c = s}):
                   len = uint_exp(1, 0);
@@ -425,21 +455,24 @@ void tcStmt(Tc::tc_context_t ctx, tenv_t te, stmt_t s0, bool new_block) {
           let bound_vars  = (!is_local) ? NULL : lookup_type_vars(te);
           let allow_evars = is_local;
           Tctyp::check_type(ctx, s0->loc, te, bound_vars, &Kinds::mk, allow_evars, true, t);
-          vd->tq.real_const = extract_const_from_typedef(s0->loc, vd->tq.print_const, t);
+          Tctyp::check_aligned_atts(ctx, te, vd->attributes);
+          vd->tq.real_const =
+              extract_const_from_typedef(ctx->sess, s0->loc, vd->tq.print_const, t);
           if (sc == Extern || sc == ExternC)
-            Warn::err2(d->loc, "extern declarations are not yet supported within functions");
+            Warn::error2(ctx->sess->diag, d->loc,
+                         "extern declarations are not yet supported within functions");
           if (initializer != NULL) {
             tcExpInitializer(ctx, te, &t, initializer);
             // te is only used by is_const_exp for globals and function names
             if (!is_local && !is_const_exp(initializer))
-              Warn::err2(d->loc,
+              Warn::error2(ctx->sess->diag, d->loc,
                          "initializer for static variable needs to be a "
                          "constant expression");
-            if (!coerce_assign(curr_aquals_bounds(te), initializer, t)) {
-              Warn::err2(d->loc, vd, " was declared with type ", t, " but initialized with type ",
-                         initializer->topt);
-              Unify::unify(t, (type_t)initializer->topt);
-              Unify::explain_failure();
+            if (!coerce_assign(ctx->sess, curr_aquals_bounds(te), initializer, t)) {
+              Warn::error2(ctx->sess->diag, d->loc, vd, " was declared with type ", t,
+                           " but initialized with type ", initializer->topt);
+              Unify::unify(ctx->sess, t, (type_t)initializer->topt);
+              Unify::explain_failure(ctx->sess);
             }
           }
           tcStmt(ctx, te, s, false);
@@ -453,7 +486,7 @@ void tcStmt(Tc::tc_context_t ctx, tenv_t te, stmt_t s0, bool new_block) {
             case &UnknownId_p(...):
               break;
             default:
-              if (make_var_exp(exp, s0)) {
+              if (make_var_exp(ctx, exp, s0)) {
                 tcStmt(ctx, te, s0, new_block);
                 return;
               }
@@ -464,17 +497,22 @@ void tcStmt(Tc::tc_context_t ctx, tenv_t te, stmt_t s0, bool new_block) {
           // FIX: can pass region if e an lvalue
           type_t pat_type = (type_t)e->topt;
           // XXX: need to check that e is a unique path?
-          let pat_res = tcPat(ctx, te, p, &pat_type, e);
+          bool pat_ok = true;
+          let pat_res = tc_pat(ctx, te, p, &pat_type, e, &pat_ok);
           *vds        = new Opt(pat_res.patvars);
           let pt      = (type_t)p->topt;
           let et      = (type_t)e->topt;
-          if (!Unify::unify(pt, et) && !coerce_assign(curr_aquals_bounds(te), e, pt)) {
-            Warn::err2(d->loc, "pattern type ", pt, " does not match definition type ", et);
-            Unify::unify(pt, et);
-            Unify::explain_failure();
+          if (!Unify::unify(ctx->sess, pt, et) &&
+              !coerce_assign(ctx->sess, curr_aquals_bounds(te), e, pt)) {
+            Warn::error2(ctx->sess->diag, d->loc, "pattern type ", pt,
+                         " does not match definition type ", et);
+            Unify::unify(ctx->sess, pt, et);
+            Unify::explain_failure(ctx->sess);
+            pat_ok = false;
           } else
             check_pat_regions(te, p, &pat_res);
-          check_let_pat_exhaustive(p->loc, te, p, dtp);
+          if (pat_ok)
+            check_let_pat_exhaustive(p->loc, te, p, dtp);
           pattern_synth(ctx, s0->loc, te, pat_res, s, NULL, false);
           return;
 
@@ -501,20 +539,21 @@ void tcStmt(Tc::tc_context_t ctx, tenv_t te, stmt_t s0, bool new_block) {
             // the open expression should have type
             // struct Core::DynamicRegion<`r1::R> @aqual(RESTRICTED) @`r2
             let drname    = new $(Abs_n(list(new "Core"), false), new "DynamicRegion");
-            let outer_rgn = new_evar(new Opt(&Kinds::ek), NULL);
-            rgn_typ       = new_evar(new Opt(&Kinds::ek), NULL);
-            let aq        = new_evar(new Opt(&Kinds::aqk), NULL);
+            let outer_rgn = new_evar(ctx->sess, new Opt(&Kinds::ek), NULL);
+            rgn_typ       = new_evar(ctx->sess, new Opt(&Kinds::ek), NULL);
+            let aq        = new_evar(ctx->sess, new Opt(&Kinds::aqk), NULL);
             let dr_type   = aggr_type(UnknownAggr(StructA, drname, NULL), list(rgn_typ));
             let exp_type  = at_type(dr_type, outer_rgn, aq, empty_tqual(0), false_type, false_type);
             Tctyp::check_type(ctx, s0->loc, te, lookup_type_vars(te), &Kinds::mk, true, false, exp_type);
             let key_typ = tcExp(ctx, te, &exp_type, open_exp_opt);
-            if (!Unify::unify(exp_type, key_typ) &&
-                !coerce_assign(curr_aquals_bounds(te), open_exp_opt, exp_type))
-              Warn::err2(s0->loc, "expected ", exp_type, " but found ", key_typ);
+            if (!Unify::unify(ctx->sess, exp_type, key_typ) &&
+                !coerce_assign(ctx->sess, curr_aquals_bounds(te), open_exp_opt, exp_type))
+              Warn::error2(ctx->sess->diag, s0->loc, "expected ", exp_type, " but found ", key_typ);
             /* 	if (!Unify::unify(outer_rgn,unique_rgn_type) &&  */
             /* 	    !Unify::unify(outer_rgn,refcnt_rgn_type)) */
             if (Tcutil::is_aliasable_qual(aq))
-              Warn::err2(s0->loc, "open is allowed only on unique or reference-counted keys");
+              Warn::error2(ctx->sess->diag, s0->loc,
+                           "open is allowed only on unique or reference-counted keys");
             *t  = rgn_handle_type(rgn_typ);
             te2 = add_region(te2, rgn_typ, true, false);
           } else {
@@ -523,15 +562,17 @@ void tcStmt(Tc::tc_context_t ctx, tenv_t te, stmt_t s0, bool new_block) {
             te2     = add_region(te2, rgn_typ, false, true);
           }
           Tctyp::check_type(ctx, s0->loc, te, lookup_type_vars(te2), &Kinds::bk, true, false, *t);
-          if (!Unify::unify(*t, rgn_handle_type(rgn_typ)))
+          if (!Unify::unify(ctx->sess, *t, rgn_handle_type(rgn_typ)))
             Warn::impos("region stmt: type of region handle is wrong!");
           tcStmt(ctx, te2, s, false);
           return;
 
         case &Fn_d(fd):
+          // The passes after the translation to C can't read one.
+          Warn::error2(ctx->sess->diag, d->loc, "nested functions are not supported");
           if (fd->sc != Public)
-            Warn::err2(d->loc, "bad storage class for inner function");
-          Atts::check_fndecl_atts(d->loc, fd->i.attributes, true);
+            Warn::error2(ctx->sess->diag, d->loc, "bad storage class for inner function");
+          Atts::check_fndecl_atts(ctx->sess, d->loc, fd->i.attributes, true);
           Tctyp::check_fndecl_valid_type(ctx, d->loc, te, fd);
           type_t t         = fndecl2type(fd);
           fd->i.attributes = Atts::transfer_fn_type_atts(t, fd->i.attributes);
@@ -550,7 +591,7 @@ void tcStmt(Tc::tc_context_t ctx, tenv_t te, stmt_t s0, bool new_block) {
                           NULL};
           fd->fn_vardecl  = vd;
           fenv_t old_fenv = (fenv_t)te->le;
-          te->le          = nested_fenv(d->loc, old_fenv, fd);
+          te->le          = nested_fenv(ctx->sess, d->loc, old_fenv, fd);
           tcStmt(ctx, te, fd->body, false);
           check_delayed_effects(te);
           check_delayed_constraints(te);

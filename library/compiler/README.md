@@ -16,7 +16,7 @@ The compiler operates as a source-to-source translator, converting Cyclone sourc
 2.  **Type Checking (`tc*.cyc`)**:
     *   The type checker is split across multiple files (`tc.cyc`, `tcdecl.cyc`, `tcstmt.cyc`, etc.).
     *   It enforces Cyclone's safety guarantees (memory safety, thread safety).
-    *   Integrates with the **Banshee** constraint solver for flow-sensitive analysis.
+    *   Under `--inf`, infers the bounds of pointers with its own solver (`bounds.cyc`).
 
 3.  **Lowering / Transformation**:
     *   `lower.cyc`: Performs high-level transformations.

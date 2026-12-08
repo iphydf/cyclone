@@ -1,0 +1,18 @@
+#include <stdio.h>
+#include "cyclone/library/std/core.h"
+
+// On a 32-bit target, 2^30 elements of 8 bytes are 2^33 bytes, which wraps to 0
+// in a size_t. calloc has to throw Bad_alloc, not return a block that small.
+int main() {
+  unsigned n = 1u << 30;
+  try {
+    long long ?a = calloc(n, sizeof(long long));
+    a[n - 1] = 1;
+  } catch {
+    case &Bad_alloc:
+      printf("calloc overflow test succeeded.\n");
+      return 0;
+  }
+  printf("calloc overflow test failed: no Bad_alloc\n");
+  return 1;
+}

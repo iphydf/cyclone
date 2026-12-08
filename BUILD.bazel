@@ -1,3 +1,12 @@
+load("@bazel_skylib//rules:common_settings.bzl", "string_list_flag")
 load("//tools/project:build_defs.bzl", "project")
 
 project(license = "gpl3-https")
+
+# Extra flags for every Cyclone compilation. With them we can test the
+# compiler's options, e.g. --//cyclone:cycopts=--no-lower,-pp.
+string_list_flag(
+    name = "cycopts",
+    build_setting_default = [],
+    visibility = ["//visibility:public"],
+)

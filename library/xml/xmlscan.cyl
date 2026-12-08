@@ -155,7 +155,7 @@ static void gobble(Lexbuf<`a> lbuf) {
       newbuf[i] = buf_buf[i];
     buf_len = newlen;
     buf_buf :=: newbuf;
-    if (newbuf) ufree((char ?@nozeroterm)newbuf);
+    if (newbuf) ufree((char *@nozeroterm)newbuf);
   }
   char ?from = lbuf->lex_buffer + lbuf->lex_start_pos;
   for (int i = 0; i < howmuch; i++,from++,buf_pos++)

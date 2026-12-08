@@ -7,7 +7,7 @@ void begin() { }
 void end() { }
 
 void test_ints_as_varargs() {
-  List::list_t<intptr_t> l = List::list(1, -2, 3);
+  List::list_t<int> l = List::list(1, -2, 3);
   CT_ASSERT(List::length(l) == 3);
   CT_ASSERT(List::nth(l, 1) == -2);
   CT_ASSERT(List::nth(l, 2) == 3);

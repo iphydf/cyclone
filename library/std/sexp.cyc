@@ -257,8 +257,8 @@ Object_t fromfilename(const char @filename) {
 // environment for parsing strings.
 struct StringEnv<`r> {
   const char ?`r str;  // string source
-  uint_t length;       // it's strlen
-  uint_t offset;       // current offset
+  size_t length;       // it's strlen
+  size_t offset;       // current offset
 };
 
 // get a char from the string
@@ -560,7 +560,7 @@ static void print_symbol(Obj_t<symbol_t> @`H self, struct Printer<`p> @`r p) {
 // parse a symbol -- we skip white space at the front and at the end,
 // The symbol can contain any character except whitespace or ')'.
 static Obj_t<symbol_t> @parse_symbol(struct Parser<`a> @p) {
-  List::list_t<intptr_t> chars = NULL;
+  List::list_t<int> chars = NULL;
   int ch                  = pgetc(p);
   while (whitespace(ch))
     ch = pgetc(p);
@@ -583,16 +583,16 @@ static Obj_t<symbol_t> @parse_symbol(struct Parser<`a> @p) {
 
 // used in printing strings to escape key characters
 static const char ? escape(const char ?`H s) {
-  unsigned n  = strlen(s);
+  size_t n    = strlen(s);
   int escapes = 0;
-  for (unsigned i = 0; i < n; i++) {
+  for (size_t i = 0; i < n; i++) {
     if (s[i] == '"' || s[i] == '\\')
       escapes++;
   }
   if (escapes == 0)
     return s;
   char ? news = new {for
-      i < n + escapes + 1 : '\0'
+      i < (unsigned)(n + escapes + 1) : '\0'
   };
   uint_t pos = 0;
   for (unsigned i = 0; i < n; i++) {
@@ -624,7 +624,7 @@ static int cmp_symbol(Obj_t<symbol_t> @x, Obj_t<symbol_t> @y) { return strcmp(x-
 // or '\' unless escaped.
 static Obj_t<str_t> @parse_str(struct Parser<`a> @p) {
   expectws(p, '"');
-  List::list_t<intptr_t> chars = NULL;
+  List::list_t<int> chars = NULL;
   while (true) {
     int ch = pgetc(p);
     if (ch == EOF)

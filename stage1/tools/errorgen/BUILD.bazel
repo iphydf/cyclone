@@ -4,6 +4,9 @@ cyc_binary(
     name = "errorgen",
     srcs = ["//cyclone/tools/errorgen:srcs"],
     stage = 1,
-    visibility = ["//cyclone/stage1/library/compiler:__pkg__"],
+    visibility = [
+        "//cyclone/stage1:__pkg__",
+        "//cyclone/stage1/library/compiler:__pkg__",
+    ],
     deps = ["//cyclone/stage1/library/std"],
 )

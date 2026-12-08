@@ -21,6 +21,7 @@
 #define _BINDING_H
 
 #include "absyn.h"
+#include "session.h"
 
 #include "cyclone/library/std/dict.h"
 
@@ -28,8 +29,11 @@ namespace Binding {
   using Dict;
   using List;
 
-  void resolve_all(list_t<Absyn::decl_t, `H> tds);
-  list_t<Absyn::exp_t> resolve_all_interproc(list_t<Absyn::decl_t, `H> tds);
+  // Thrown after the error for a name that doesn't resolve.
+  extern datatype exn{extern BindingError};
+
+  void resolve_all(Session::session_t, list_t<Absyn::decl_t, `H> tds);
+  list_t<Absyn::exp_t> resolve_all_interproc(Session::session_t, list_t<Absyn::decl_t, `H> tds);
 
   // only the lexer needs the rest of this
   typedef list_t<Absyn::var_t> namespace_name_t;
@@ -49,10 +53,14 @@ namespace Binding {
 
   nsctxt_t<`a> mt_nsctxt(`b, `a mkdata(`b));
   void enter_ns(nsctxt_t<`a>, Absyn::var_t, `b, `a mkdata(`b));
-  namespace_name_t enter_using(Absyn::seg_t loc, nsctxt_t ctxt, Absyn::qvar_t usename);
+  namespace_name_t enter_using(Session::session_t, Absyn::seg_t loc, nsctxt_t ctxt,
+                               Absyn::qvar_t usename);
   void leave_ns(nsctxt_t ctxt);
   void leave_using(nsctxt_t ctxt);
-  namespace_name_t resolve_rel_ns(Absyn::seg_t, nsctxt_t, namespace_name_t);
+  namespace_name_t resolve_rel_ns(Session::session_t, Absyn::seg_t, nsctxt_t, namespace_name_t);
+  // Find the namespace that a relative name means here. Returns `false` when
+  // there is none.
+  bool find_rel_ns(nsctxt_t, namespace_name_t rel_ns, namespace_name_t @abs_ns);
 }  // namespace Binding
 
 #endif

@@ -15,9 +15,9 @@ int @@aqual(`q) `r my_alloc(aqual_t<`q> aqh, region_t<`r> r :  RESTRICTED >= `q)
 //   return unew 1; // no good
 }
 
-int my_deref(int *`r::R x) { return *x; }
+int my_deref(int *`r::E x) { return *x; }
 
-struct foo<`q::Q, `r::R> {
+struct foo<`q::Q, `r::E> {
   int *@aqual(`q) `r x;
   int *@aqual(`q) `r y;
 };

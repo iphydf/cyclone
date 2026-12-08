@@ -1,0 +1,10 @@
+// A parser error that ends the parse: old-style parameter in a namespace.
+namespace Ns {
+  int member;
+}
+int old_style(a)
+  int Ns::a;  // expect-error {{namespaces forbidden in parameter declarations}}
+{
+  return 0;
+}
+int not_reached = ;

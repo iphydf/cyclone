@@ -54,13 +54,6 @@ rule token "enum token_val" = parse
 using Core;
 using Lexing;
 
-struct Pos {
-  string_t logical_file;
-  mstring_t line;
-  int line_no;
-  int col;
-};
-
 static $(mstring_t, int) * parse_linedef(mstring_t line) {
   try {
     int i = 0;
@@ -134,7 +127,7 @@ void poss_of_abss(string_t<`r> filename, List::list_t<$(int, pos_t) @,`H> places
         p->logical_file = strdup(source_file);
         p->line = this_line;
         p->line_no = line;
-        p->col = strlen(this_line) - (eol - (*places->hd)[0]);
+        p->col = (int)strlen(this_line) - (eol - (*places->hd)[0]);
         if (p->col < 0)
           p->col = 0;
         places = places->tl;

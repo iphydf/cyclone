@@ -49,7 +49,7 @@ int main(int argc, const char ?`H ? argv) {
   FILE @inf = stdin;
   int lineno = 1;
   // hash table maps state*token pairs to linenumbers
-  table_t<$(int,int)@`H,intptr_t> table = create(101,cmp_pair,hash_pair);
+  table_t<$(int,int)@`H,int> table = create(101,cmp_pair,hash_pair);
 
   argv++;
   if (*argv != NULL && strcmp(*argv,"-c") == 0) {
@@ -124,9 +124,8 @@ int main(int argc, const char ?`H ? argv) {
     // see if we've already seen this state/token pair and if so, generate
     // an error, otherwise record the lineno for this state/token pair.
     let p = new $(state,token);
-    let r = lookup_opt(table,p);
-    if (r != NULL) {
-      error("duplicate parse states for input lines %ld and %d\n",*r,lineno);
+    if (member(table,p)) {
+      error("duplicate parse states for input lines %d and %d\n",lookup(table,p),lineno);
     } else {
       insert(table, p, lineno);
     }

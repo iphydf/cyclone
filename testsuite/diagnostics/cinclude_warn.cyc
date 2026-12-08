@@ -1,0 +1,33 @@
+// Overrides of `extern "C include"` declarations (`cifc.cyc`). The warnings are
+// reported at the start of the block.
+
+extern "C include" {  // expect-warning {{User-defined type for Undefined incompatible with system version : no definition for system version}}
+  struct Undefined;
+} cyclone_override {
+  struct Undefined { int x; };
+} export { * }
+
+extern "C include" {  // expect-warning {{User-defined type for Width incompatible with system version : ignoring width of user definition of field int}}
+  struct Width { int x : 3; };
+} cyclone_override {
+  struct Width { int x : 3; };
+} export { * }
+
+extern "C include" {  // expect-warning {{User-defined type for Extra_field incompatible with system version : no definition of field z in system version}}
+  struct Extra_field { int x; };
+} cyclone_override {
+  struct Extra_field { int x; int z; };
+} export { * }
+
+extern "C include" {  // expect-warning {{Removed tvar `ovr_}}
+  struct Param { int a; void *field; };
+  struct Shared_field_type { struct Param *a, *b; };
+} cyclone_override {
+  struct Param<`a> { int a; `a field; };
+} export { * }
+
+extern "C include" {
+  int unnamed;
+} cyclone_override {
+  namespace Unnamed { int q; }  // expect-warning {{Overriding decl without a name}}
+} export { * }

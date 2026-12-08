@@ -20,6 +20,7 @@
 #define _TCENV_H_
 
 #include "absyn.h"
+#include "session.h"
 #include "cyclone/library/std/dict.h"
 //#include "rgnorder.h"
 
@@ -43,6 +44,9 @@ namespace Tcenv {
     Dict::dict_t<qvar_t, typedefdecl_t> typedefs;
     // bool for tree-shaking, binding_t really only for interface.cyc (FIX)
     Dict::dict_t<qvar_t, $(binding_t, bool) @> ordinaries;
+    // The uses of an aggregate without a definition that need the size.
+    // `Tc::tc` checks at the end that each one got a definition.
+    list_t<$(seg_t, aggrdecl_t @) @> sized_uses;
   };
   typedef struct Genv @genv_t;
 
@@ -52,6 +56,7 @@ namespace Tcenv {
 
   // Type environments
   extern struct Tenv {
+    Session::session_t sess;
     list_t<var_t> ns;        // current namespace
     genv_t ae;               // absolute environment
     struct Fenv *le;         // local environment
@@ -65,11 +70,12 @@ namespace Tcenv {
 
   `a env_err(string_t msg) __attribute__((noreturn));
 
-  tenv_t tc_init();
-  fenv_t new_fenv(seg_t, fndecl_t);
-  fenv_t nested_fenv(seg_t, fenv_t old_fenv, fndecl_t new_fn);
+  tenv_t tc_init(Session::session_t);
+  fenv_t new_fenv(Session::session_t sess, seg_t, fndecl_t);
+  fenv_t nested_fenv(Session::session_t sess, seg_t, fenv_t old_fenv, fndecl_t new_fn);
   // bogus fenv is used for a hack in Tctyp
-  fenv_t bogus_fenv(type_t ret_type, list_t<$(var_opt_t, tqual_t, type_t) @> args);
+  fenv_t bogus_fenv(Session::session_t sess, type_t ret_type,
+                    list_t<$(var_opt_t, tqual_t, type_t) @> args);
 
   // when is_use is true, we are looking up a free occurrence of the variable
   binding_t lookup_ordinary_global(tenv_t, seg_t, qvar_t, bool is_use);

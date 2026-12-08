@@ -74,10 +74,6 @@
 #include "cyclone/library/std/lexing.h"
 #include "cyclone/library/std/set.h"
 
-namespace Lex {
-  extern void lex_init(bool use_cyclone_keywords);
-}
-
 using Lexing;
 using List;
 using Core;
@@ -191,7 +187,7 @@ static stringptr_t<`H> add_user_prefix(stringptr_t<`H> symbol) {
   return new s;
 }
 static string_t<`H> remove_user_prefix(string_t<`H> symbol) {
-  unsigned int prefix_len = strlen(user_prefix);
+  size_t prefix_len = strlen(user_prefix);
   if (strncmp(symbol, user_prefix, prefix_len) != 0) {
     fprintf(stderr, "Internal error: bad user type name %s\n", symbol);
     return symbol;
@@ -468,6 +464,8 @@ and slurp = parse /* returns 1 if more to do, 0 if all done */
 { log("Warning: use of __asm__ on declaration deleted\n");
   return 1; }
 | "__restrict" /* Used in linux in libio.h; an undocumented gcc extension?? */
+{ return 1; }
+| "__restrict__" /* Used in mingw */
 { return 1; }
 | "__restrict_arr" /* glibc C99 restrict array */
 { return 1; }
@@ -1186,6 +1184,12 @@ void scan_decl(decl_t d, dep_t dep) {
     case &Typedef_d(x):
       let &$(_, v) = x->name;
       current_source = v;
+      // size_t and ptrdiff_t are built into Cyclone, so they don't depend on
+      // the host headers.
+      if (strcmp(*v, "size_t") == 0)
+        x->defn = Absyn::size_type;
+      else if (strcmp(*v, "ptrdiff_t") == 0)
+        x->defn = Absyn::ptrdiff_type;
       if (x->defn)
         scan_type((type_t)x->defn, dep);
       break;
@@ -1288,7 +1292,7 @@ Set::set_t<stringptr_t> reachable(list_t<stringptr_t<`H,`H>> init, dep_t t) {
 int force_directory(string_t d) {
   /* We could do this with stat, but stat is more
       platform dependent; this is more portable. */
-  let fd = open(d, O_RDONLY);
+  let fd = open((const char *)d, O_RDONLY);
   if (fd == -1) {
     if (mkdir((const char @)d, 0700) == -1) {
       fprintf(stderr, "Error: could not create directory %s\n", d);
@@ -1373,7 +1377,7 @@ static string_t sh_escape_string(string_t<`H> s) {
   /* We'll quote all special chars by prefixing with a backslash */
   let len2 = len + single_quotes + other_special;
   mstring_t s2 = new {for
-      i < len2 + 1 : '\0'
+      i < (unsigned)(len2 + 1) : '\0'
   };  // add trailing NUL
   let i = 0;
   let j = 0;
@@ -1524,14 +1528,14 @@ int process_file(const char @ output_prefix, const char @`H filename, list_t<str
     if (verbose)
       fprintf(stderr, "Parsing declarations...");
     in_file = (FILE @)maybe;
-    Warn::reset(filtereddeclsfile);
-    Lex::lex_init(false);            // must forget typedefs, may as well flush symbols too
+    let sess = Session::new_session(Warn::reset(filtereddeclsfile));
     Warn::print_warnings = verbose;  // people get worked up if they see errors during the build
     let decls = NULL;
     try {
-      decls = Parse::parse_file(in_file);
+      let lines = Lex::new_lines();
+      Position::set_resolver(Lex::resolver(lines));
+      decls = Parse::parse_file(sess, lines, false, in_file);
       Warn::print_warnings = 1;
-      Lex::lex_init(false);  // garbage collect those big tries
       fclose(in_file);
       if (verbose)
         fprintf(stderr, "done.\n");
@@ -1539,7 +1543,6 @@ int process_file(const char @ output_prefix, const char @`H filename, list_t<str
     } catch {
       case x:
         Warn::print_warnings = 1;
-        Lex::lex_init(false);  // garbage collect those big tries
         fclose(in_file);
         if (verbose)
           fprintf(stderr, "exception thrown.\n");
@@ -1633,7 +1636,7 @@ int process_file(const char @ output_prefix, const char @`H filename, list_t<str
 
     // reachable_decls = imp_rev(reachable_decls);
     if (!do_setjmp) {
-      maybe = fopen(full_filename, "w");
+      maybe = fopen((const char @)full_filename, "w");
       if (!maybe)
         return 1;
       out_file = (FILE @)maybe;
@@ -1729,9 +1732,9 @@ int process_file(const char @ output_prefix, const char @`H filename, list_t<str
 
     /* make sure the declarations are well-formed */
     try {
-      Binding::resolve_all(print_decls);
-      Tc::tc_context_t ctx = Tc::tc_init();
-      Tc::tc(ctx, Tcenv::tc_init(), true, print_decls);
+      Binding::resolve_all(sess, print_decls);
+      Tc::tc_context_t ctx = Tc::tc_init(sess);
+      Tc::tc(ctx, Tcenv::tc_init(sess), true, print_decls);
     } catch {
       default:
         throw new NO_SUPPORT("can't typecheck acquired declarations");
@@ -1745,8 +1748,6 @@ int process_file(const char @ output_prefix, const char @`H filename, list_t<str
       if (!name)
         anon_enum = true;
 
-      // set up the pretty printer to emit interfaces
-      Absynpp::set_params(&Absynpp::cyc_params_r);
       if (name) {
         enum name_kind kind;
         switch (decl->r) {
@@ -1764,11 +1765,11 @@ int process_file(const char @ output_prefix, const char @`H filename, list_t<str
         fprintf(out_file, "#ifndef %s\n", ifdefmacro);
         fprintf(out_file, "#define %s\n", ifdefmacro);
         // Because there's no decl2file and I'm lazy
-        Absynpp::decllist2file(list(decl), out_file);
+        Absynpp::decllist2file(&Absynpp::cyc_params_r, list(decl), out_file);
         fprintf(out_file, "#endif\n");
       } else {
         // Anonymous enum
-        Absynpp::decllist2file(list(decl), out_file);
+        Absynpp::decllist2file(&Absynpp::cyc_params_r, list(decl), out_file);
       }
     }
 
@@ -1877,7 +1878,7 @@ int process_file(const char @ output_prefix, const char @`H filename, list_t<str
   /* We could get here because of a throw NO_SUPPORT or because of
      a parse error or other error.  In either case, we create a
      default header and don't otherwise signal an error. */
-  maybe = fopen(full_filename, "w");
+  maybe = fopen((const char @)full_filename, "w");
   if (!maybe) {
     fprintf(stderr, "Error: could not create file %s\n", full_filename);
     return 1;
@@ -2003,8 +2004,8 @@ int main(int argc, const char ?`H?`H argv) {
   /* Fix up compiler path if necessary (if it contains a slash but is relative) */
   {
     bool has_slash = false;
-    int len = strlen(cyclone_cc);
-    for (int i=0; i<len; i++) {
+    size_t len = strlen(cyclone_cc);
+    for (size_t i=0; i<len; i++) {
         if (cyclone_cc[i] == '/') {
             has_slash = true;
             break;
@@ -2035,7 +2036,7 @@ int main(int argc, const char ?`H?`H argv) {
   /* Create an empty log file -- most importantly, any previous log
   file will be truncated */
   if (log_file_name != NULL)
-    log_file = fopen(log_file_name, "w");
+    log_file = fopen((const char @)log_file_name, "w");
   else
     log_file = fopen((const char @)(Filename::concat(output_dir, "BUILDLIB.LOG")), "w");
   if (!log_file) {
@@ -2046,7 +2047,7 @@ int main(int argc, const char ?`H?`H argv) {
   if (!do_setjmp) {
     /* Create an empty cstubs.cyc file */
     if (cstubs_file_name != NULL)
-      cstubs_file = fopen(cstubs_file_name, "w");
+      cstubs_file = fopen((const char @)cstubs_file_name, "w");
     else
       cstubs_file = fopen((const char @)(Filename::concat(output_dir, "cstubs.c")), "w");
     if (!cstubs_file) {
@@ -2056,7 +2057,7 @@ int main(int argc, const char ?`H?`H argv) {
 
     /* Create a cycstubs.cyc file with the standard prologue */
     if (cycstubs_file_name != NULL)
-      cycstubs_file = fopen(cycstubs_file_name, "w");
+      cycstubs_file = fopen((const char @)cycstubs_file_name, "w");
     else
       cycstubs_file = fopen((const char @)(Filename::concat(output_dir, "cycstubs.cyc")), "w");
     if (!cycstubs_file) {

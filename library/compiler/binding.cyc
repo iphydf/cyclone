@@ -28,7 +28,6 @@
 
 #include "binding.h"
 
-#include "bansheeif.h"
 #include "cifc.h"
 #include "flags.h"
 #include "tcutil.h"
@@ -54,12 +53,6 @@ datatype exn{BindingError};
 datatype NSDirective {
   Namespace(namespace_name_t);  // absolute
   Using(namespace_name_t);      // absolute
-};
-
-struct NSCtxt<`a> {
-  namespace_name_t curr_ns;              // current namespace (absolute)
-  list_t<nsdirective_t> availables;      // current using/namespace stack
-  dict_t<namespace_name_t, `a> ns_data;  // maps absolute names to info
 };
 
 nsctxt_t<`a> mt_nsctxt(`b env, `a mkdata(`b)) {
@@ -91,29 +84,42 @@ static `a get_ns_data(nsctxt_t<`a> ctxt, Absyn::nmspace_t abs_ns) {
 //
 // It's a bit more complicated because how we lookup a relative qvar
 // depends on whether the namespace-list is empty (this has always been true)
-namespace_name_t resolve_rel_ns(seg_t loc, nsctxt_t<`a> ctxt, namespace_name_t rel_ns) {
+bool find_rel_ns(nsctxt_t<`a> ctxt, namespace_name_t rel_ns, namespace_name_t @abs_ns) {
   // check for result due to current namespace
   let fullname = List::append(ctxt->curr_ns, rel_ns);
 
-  if (Dict::member(ctxt->ns_data, fullname))
-    return fullname;
+  if (Dict::member(ctxt->ns_data, fullname)) {
+    *abs_ns = fullname;
+    return true;
+  }
   for (let as = ctxt->availables; as != NULL; as = as->tl)
     switch (as->hd) {
       case &Using(ns):
         fallthru(ns);
       case &Namespace(ns):
         let fullname = List::append(ns, rel_ns);
-        if (Dict::member(ctxt->ns_data, fullname))
-          return fullname;
+        if (Dict::member(ctxt->ns_data, fullname)) {
+          *abs_ns = fullname;
+          return true;
+        }
         break;
     }
-  err2(loc, "namespace ", str_sepstr(rel_ns, "::"), " not found");
+  return false;
+}
+
+namespace_name_t resolve_rel_ns(Session::session_t sess, seg_t loc, nsctxt_t<`a> ctxt,
+                                namespace_name_t rel_ns) {
+  namespace_name_t abs_ns = NULL;
+  if (find_rel_ns(ctxt, rel_ns, &abs_ns))
+    return abs_ns;
+  error2(sess->diag, loc, "namespace ", str_sepstr(rel_ns, "::"), " not found");
   throw new BindingError;
 }
 
 // no need to absolutize because we replace bound occurrence with reference
 // to (absolutized) declaration
-static `b resolve_lookup(seg_t loc, nsctxt_t<`a> ctxt, qvar_t qv, `b lookup(`a, var_t)) {
+static `b resolve_lookup(Session::session_t sess, seg_t loc, nsctxt_t<`a> ctxt, qvar_t qv,
+                          `b lookup(`a, var_t)) {
   let &$(ns, v) = qv;
   switch (ns) {
     case {.Rel_n = NULL}:
@@ -139,7 +145,7 @@ static `b resolve_lookup(seg_t loc, nsctxt_t<`a> ctxt, qvar_t qv, `b lookup(`a, 
       throw new BindingError;
     case {.Rel_n = ns}:  // ns not NULL.  FIX: look for multiple matches?!?
       try {
-        let abs_ns = resolve_rel_ns(loc, ctxt, ns);
+        let abs_ns = resolve_rel_ns(sess, loc, ctxt, ns);
         return lookup(Dict::lookup(ctxt->ns_data, abs_ns), v);
       } catch {
         case &Dict::Absent:
@@ -182,12 +188,12 @@ void leave_ns(nsctxt_t ctxt) {
   }
 }
 
-namespace_name_t enter_using(seg_t loc, nsctxt_t ctxt, qvar_t usename) {
+namespace_name_t enter_using(Session::session_t sess, seg_t loc, nsctxt_t ctxt, qvar_t usename) {
   let &$(nsl, v) = usename;
   let ns;
   switch (nsl) {
     case {.Rel_n = vs}:
-      ns            = resolve_rel_ns(loc, ctxt, List::append(vs, new List(v, NULL)));
+      ns            = resolve_rel_ns(sess, loc, ctxt, List::append(vs, new List(v, NULL)));
       let abs_vs    = List::rev(List::rev(ns)->tl);
       (*usename)[0] = Abs_n(abs_vs, false);
       break;
@@ -245,6 +251,10 @@ typedef struct ResolveNSEnv @renv_t;
 // FIX: scope of types declared inside functions isn't right,
 // but type-checker throws Unimplemented on it anyway
 static struct Env {
+  Session::session_t sess;
+  // Collect the uses of functions that only have a prototype.
+  bool interproc;
+  list_t<exp_t> extern_functions;
   bool in_cinclude;
   bool in_cyc_override;
   nsctxt_t<renv_t> ns;
@@ -296,7 +306,7 @@ static resolved_t lookup_ordinary(seg_t loc, env_t env, qvar_t qv) {
         return Dict::lookup(*env->local_vars, v);
       fallthru;
     default:
-      return resolve_lookup(loc, env->ns, qv, lookup_ordinary_global);
+      return resolve_lookup(env->sess, loc, env->ns, qv, lookup_ordinary_global);
   }
 }
 
@@ -337,7 +347,7 @@ static void absolutize_decl(seg_t loc, env_t env, qvar_t qv, scope_t sc) {
         fallthru;
       break;  // happens with extensible datatypes
     default:
-      err2(loc, "qualified names in declarations unimplemented (", qv, ")");
+      error2(env->sess->diag, loc, "qualified names in declarations unimplemented (", qv, ")");
   }
 }
 
@@ -354,6 +364,14 @@ static void absolutize_topdecl(seg_t loc, env_t env, qvar_t qv, scope_t sc) {
 
 static void check_warn_override(seg_t loc, env_t env, qvar_t q) {
   string_t hides_what;
+  // A local name hides whatever a use of the plain name finds here.
+  switch ((*q)[0]) {
+    case {.Loc_n = _}:
+      q = new $(Rel_n(NULL), (*q)[1]);
+      break;
+    default:
+      break;
+  }
 
   try {
     switch (lookup_ordinary(loc, env, q)) {
@@ -393,7 +411,7 @@ static void check_warn_override(seg_t loc, env_t env, qvar_t q) {
         hides_what = "enum tag";
         break;
     }
-    warn2(loc, "declaration hides ", hides_what);
+    warning2(env->sess->diag, Warn::WOverride, loc, "declaration hides ", hides_what);
     return;
   } catch {
     case &BindingError:
@@ -401,11 +419,25 @@ static void check_warn_override(seg_t loc, env_t env, qvar_t q) {
   }
 }
 
+// The argument of an `aligned` attribute is an expression.
+static void resolve_atts(env_t env, attributes_t atts) {
+  for (; atts != NULL; atts = atts->tl)
+    switch (atts->hd) {
+      case &Aligned_att(e):
+        if (e != NULL)
+          resolve_exp(env, (exp_t)e);
+        break;
+      default:
+        break;
+    }
+}
+
 static void resolve_and_add_vardecl(seg_t loc, env_t env, vardecl_t vd) {
   absolutize_decl(loc, env, vd->name, vd->sc);
   let &$(decl_ns, decl_name) = vd->name;
   resolve_type(loc, env, vd->type);
-  if (Flags::warn_override)
+  resolve_atts(env, vd->attributes);
+  if (Warn::enabled(Warn::WOverride))
     check_warn_override(loc, env, vd->name);
   if (!at_toplevel(env))
     *env->local_vars = Dict::insert(*env->local_vars, decl_name, new VarRes(new Local_b(vd)));
@@ -444,12 +476,12 @@ static bool resolve_visit_f1(env_t env, exp_t e) {
                 break;
 
               case &AggrRes(ad):
-                err2(e->loc, "bad occurrence of type name ", q);
+                error2(env->sess->diag, e->loc, "bad occurrence of type name ", q);
                 break;
             }
           catch {
             case &BindingError:
-              err2(e->loc, "undeclared identifier ", q);
+              error2(env->sess->diag, e->loc, "undeclared identifier ", q);
               break;
           }
           return false;
@@ -480,12 +512,12 @@ static bool resolve_visit_f1(env_t env, exp_t e) {
                     return false;
                   case &DatatypeRes(tud, tuf):
                     if (tuf->typs == NULL)  // Don't allow "foo()", require "foo"
-                      err2(e->loc, tuf->name, " is a constant, not a function");
+                      error2(env->sess->diag, e->loc, tuf->name, " is a constant, not a function");
                     e->r = new Datatype_e(es, tud, tuf);
                     return false;
                   case &AnonEnumRes(...):
                   case &EnumRes(...):
-                    err2(e->loc, q, " is an enum constructor, not a function");
+                    error2(env->sess->diag, e->loc, q, " is an enum constructor, not a function");
                     return false;
                 }
               catch {
@@ -503,12 +535,12 @@ static bool resolve_visit_f1(env_t env, exp_t e) {
 
     case &Aggregate_e(*tn, ts, dles, *adopt):
       try {
-        *adopt = resolve_lookup(e->loc, env->ns, *tn, lookup_aggrdecl);
+        *adopt = resolve_lookup(env->sess, e->loc, env->ns, *tn, lookup_aggrdecl);
         *tn    = (*adopt)->name;
         return true;
       } catch {
         case &BindingError:
-          err2(e->loc, "unbound struct/union name ", *tn);
+          error2(env->sess->diag, e->loc, "unbound struct/union name ", *tn);
           return true;
       }
 
@@ -609,6 +641,7 @@ static void resolve_aggrfields(seg_t loc, env_t env, list_t<aggrfield_t> fs) {
   for (; fs != NULL; fs = fs->tl) {
     let &Aggrfield(fn, tq, t, width, atts, requires_clause) = fs->hd;
     resolve_type(loc, env, t);
+    resolve_atts(env, atts);
     if (width != NULL)
       resolve_exp(env, (exp_t)width);
     if (requires_clause != NULL)
@@ -637,7 +670,7 @@ static list_t<vardecl_opt_t> get_fun_vardecls(bool need_va_name, seg_t loc, env_
     let VarargInfo(v, tq, t, i) = *vai;
     if (v == NULL) {
       if (need_va_name)
-        err2(loc, "missing name for vararg");
+        error2(env->sess->diag, loc, "missing name for vararg");
     } else {
       // HeapRegion is wrong -- changed by type-checker!
       let typ = fatptr_type(t, heap_rgn_type, al_qual_type, tq, false_type, false_type);
@@ -695,7 +728,7 @@ static void resolve_type(seg_t loc, env_t env, type_t t) {
         case {.UnknownDatatype = UnknownDatatypeInfo(qv, b)}:
           try  // FIX: sort of a hack just to grab more recent when extensible
           {
-            let tud = resolve_lookup(loc, env->ns, qv, lookup_datatypedecl)->hd;
+            let tud = resolve_lookup(env->sess, loc, env->ns, qv, lookup_datatypedecl)->hd;
             *info   = UnknownDatatype(UnknownDatatypeInfo(tud->name, b));
             return;
           } catch {
@@ -717,10 +750,10 @@ static void resolve_type(seg_t loc, env_t env, type_t t) {
           try
             switch (lookup_ordinary(loc, env, qvf)) {
               case &DatatypeRes(tud, tuf):
-                let tud2 = resolve_lookup(loc, env->ns, qvd, lookup_datatypedecl)->hd;
+                let tud2 = resolve_lookup(env->sess, loc, env->ns, qvd, lookup_datatypedecl)->hd;
                 if (qvar_cmp(tud->name, tud2->name) != 0) {
-                  err2(loc, tuf->name, " is a variant of ", tud2->name, " not ", tud->name,
-                       " (shadowing not yet implemented properly)");
+                  error2(env->sess->diag, loc, tuf->name, " is a variant of ", tud2->name, " not ",
+                         tud->name, " (shadowing not yet implemented properly)");
                   return;
                 }
                 *info = UnknownDatatypefield(UnknownDatatypeFieldInfo(tud->name, tuf->name, b));
@@ -732,7 +765,7 @@ static void resolve_type(seg_t loc, env_t env, type_t t) {
             case &BindingError:
               break;
           }
-          err2(loc, qvf, " is not a datatype field");
+          error2(env->sess->diag, loc, qvf, " is not a datatype field");
           return;
         case {.KnownDatatypefield = _}:
           return;
@@ -744,12 +777,12 @@ static void resolve_type(seg_t loc, env_t env, type_t t) {
       switch (*info) {
         case {.UnknownAggr = $(ak, qv, bo)}:
           try {
-            let ad = resolve_lookup(loc, env->ns, qv, lookup_aggrdecl);
+            let ad = resolve_lookup(env->sess, loc, env->ns, qv, lookup_aggrdecl);
             if (ad->kind != ak)
-              err2(loc, "struct vs. union mismatch with earlier declaration");
+              error2(env->sess->diag, loc, "struct vs. union mismatch with earlier declaration");
             if (ak == UnionA && bo != NULL && ad->impl != NULL  // ???
                 && ad->impl->tagged != bo->v)
-              err2(loc, "@tagged mismatch with earlier declaration");
+              error2(env->sess->diag, loc, "@tagged mismatch with earlier declaration");
             *info = UnknownAggr(ak, ad->name, bo);
             return;
           } catch {
@@ -765,7 +798,7 @@ static void resolve_type(seg_t loc, env_t env, type_t t) {
       if (edo != NULL)
         return;
       try {
-        let ed = resolve_lookup(loc, env->ns, *qv, lookup_enumdecl);
+        let ed = resolve_lookup(env->sess, loc, env->ns, *qv, lookup_enumdecl);
         *qv    = ed->name;
         return;
       } catch {
@@ -778,7 +811,7 @@ static void resolve_type(seg_t loc, env_t env, type_t t) {
       for (; targs != NULL; targs = targs->tl)
         resolve_type(loc, env, targs->hd);
       try {
-        let td = resolve_lookup(loc, env->ns, *tdn, lookup_typedefdecl);
+        let td = resolve_lookup(env->sess, loc, env->ns, *tdn, lookup_typedefdecl);
 #if 0
           *tdo = td;   // FIX: TYPEDEF PROBLEM (defn already resolved for now)
 #endif
@@ -788,7 +821,7 @@ static void resolve_type(seg_t loc, env_t env, type_t t) {
         case &BindingError:
           break;
       }
-      err2(loc, "unbound typdef name ", *tdn);
+      error2(env->sess->diag, loc, "unbound typdef name ", *tdn);
       return;
 
     case &TypeDeclType(td, *to):
@@ -830,13 +863,7 @@ static void resolve_type(seg_t loc, env_t env, type_t t) {
       }
       return;
     case &Cvar(_, to, ...):
-      if (Flags::resolve)  // Cvar names are already set by parser when in
-                           // --resolve mode
-      {
-        BansheeIf::register_toplevel_cvar(t);
-        break;
-      } else
-        fallthru(to);  // binding needs to be smarter with Cvars
+      fallthru(to);  // binding needs to be smarter with Cvars
     case &Evar(_, to, ...):
       if (to != NULL)
         resolve_type(loc, env, (type_t)to);
@@ -910,7 +937,7 @@ static void resolve_pat(env_t env, pat_t p) {
           case &VarRes(_):
             break;  // legal shadowing, same as BindingError
           case &AggrRes(_):
-            err2(loc, "struct tag used without arguments in pattern");
+            error2(env->sess->diag, loc, "struct tag used without arguments in pattern");
             return;
           case &DatatypeRes(tud, tuf):
             p->r = new Datatype_p(tud, tuf, NULL, false);
@@ -950,14 +977,14 @@ static void resolve_pat(env_t env, pat_t p) {
             return;
           case &EnumRes(_, _):
           case &AnonEnumRes(_, _):
-            err2(loc, "enum tag used with arguments in pattern");
+            error2(env->sess->diag, loc, "enum tag used with arguments in pattern");
             return;
         }
       catch {
         case &BindingError:
           break;
       }
-      err2(loc, qv, " is not a constructor in pattern");
+      error2(env->sess->diag, loc, qv, " is not a constructor in pattern");
       return;
 
     case &Wild_p:
@@ -995,11 +1022,11 @@ static void resolve_pat(env_t env, pat_t p) {
             switch (*info) {
               case {.UnknownAggr = $(ak, n, _)}:
                 try {
-                  let ad = resolve_lookup(loc, env->ns, n, lookup_aggrdecl);
+                  let ad = resolve_lookup(env->sess, loc, env->ns, n, lookup_aggrdecl);
                   *info  = KnownAggr(new ad);
                 } catch {
                   case &BindingError:
-                    err2(p->loc, n, " is an undefined aggregate");
+                    error2(env->sess->diag, p->loc, n, " is an undefined aggregate");
                     break;
                 }
                 break;
@@ -1093,7 +1120,7 @@ static void export_all_symbols(struct ExportSymsEnv @cenv, var_t name, resolved_
     case &AnonEnumRes(t, ef):
       break;
     case &DatatypeRes(dd, df):  // impos for extern C
-      err(wcloc, "Unexpected binding from extern C Include");
+      error(env->sess->diag, wcloc, "Unexpected binding from extern C Include");
       break;
   }
 }
@@ -1123,7 +1150,8 @@ static void resolve_decl(env_t env, decl_t d) {
 
     case &Fn_d(fd):  // should never be in cyc_override
       if (env->in_cyc_override)
-        err2(loc, "Function declaration not permitted within cyclone_override block");
+        error2(env->sess->diag, loc,
+               "Function declaration not permitted within cyclone_override block");
       absolutize_decl(loc, env, fd->name, fd->sc);
       let &$(decl_ns, decl_name) = fd->name;
       let argit                  = fd->i.args;
@@ -1135,7 +1163,7 @@ static void resolve_decl(env_t env, decl_t d) {
       vds                = List::imp_rev(vds);
       fd->param_vardecls = new Core::Opt(vds);
       fd->i.arg_vardecls = vdsopts;
-      if (Flags::warn_override)  // need to do before changing env->local_vars
+      if (Warn::enabled(Warn::WOverride))  // need to do before changing env->local_vars
         check_warn_override(loc, env, fd->name);
 
       let old_locals = env->local_vars;  // non-NULL only for nested functions
@@ -1167,7 +1195,7 @@ static void resolve_decl(env_t env, decl_t d) {
 
     case &Let_d(p, _, exp, _):  // leave it to tcpat mess to set vds field
       if (at_toplevel(env)) {
-        err2(loc, "let not allowed at top-level");
+        error2(env->sess->diag, loc, "let not allowed at top-level");
         break;
       }
       resolve_exp(env, exp);
@@ -1180,6 +1208,10 @@ static void resolve_decl(env_t env, decl_t d) {
       break;
 
     case &Region_d(tv, vd, open_exp_opt):
+      if (at_toplevel(env)) {
+        error2(env->sess->diag, loc, "region not allowed at top-level");
+        break;
+      }
       if (open_exp_opt != NULL)
         resolve_exp(env, (exp_t)open_exp_opt);
       resolve_and_add_vardecl(loc, env, vd);
@@ -1187,7 +1219,7 @@ static void resolve_decl(env_t env, decl_t d) {
 
     case &Typedef_d(td):  // DJG: I think extern_c is always false at this stage
       if (!at_toplevel(env)) {
-        err2(loc, "nested type definitions are not yet supported");
+        error2(env->sess->diag, loc, "nested type definitions are not yet supported");
         break;
       }
       absolutize_decl(loc, env, td->name, (td->extern_c ? ExternC : Public));
@@ -1196,6 +1228,7 @@ static void resolve_decl(env_t env, decl_t d) {
       let decl_ns_data = get_ns_data(env->ns, decl_ns);
       if (td->defn != NULL)
         resolve_type(loc, env, (type_t)td->defn);
+      resolve_atts(env, td->atts);
       // type-checker rejects redeclared typedef, but not our concern
       if (!env->in_cyc_override)
         decl_ns_data->typedefs = Dict::insert(decl_ns_data->typedefs, decl_name, td);
@@ -1203,7 +1236,7 @@ static void resolve_decl(env_t env, decl_t d) {
 
     case &Aggr_d(ad):
       if (!at_toplevel(env)) {
-        err2(loc, "nested type definitions are not yet supported");
+        error2(env->sess->diag, loc, "nested type definitions are not yet supported");
         break;
       }
       absolutize_decl(loc, env, ad->name, ad->sc);
@@ -1213,6 +1246,7 @@ static void resolve_decl(env_t env, decl_t d) {
       // ignore abstract-after-concrete
       if (Dict::member(decl_ns_data->aggrdecls, decl_name) && ad->impl == NULL)
         break;
+      resolve_atts(env, ad->attributes);
       // otherwise just add aggrdecl and constructor, and resolve fields
       if (!env->in_cyc_override) {
         decl_ns_data->aggrdecls = Dict::insert(decl_ns_data->aggrdecls, decl_name, ad);
@@ -1232,7 +1266,7 @@ static void resolve_decl(env_t env, decl_t d) {
 
     case &Enum_d(ed):
       if (!at_toplevel(env)) {
-        err2(loc, "nested type definitions are not yet supported");
+        error2(env->sess->diag, loc, "nested type definitions are not yet supported");
         break;
       }
       absolutize_decl(loc, env, ed->name, ed->sc);
@@ -1262,7 +1296,7 @@ static void resolve_decl(env_t env, decl_t d) {
     case &Datatype_d(tud):
       // see tc.cyc, line 876 for why we do a lookup first...
       try {
-        let decls     = resolve_lookup(loc, env->ns, tud->name, lookup_datatypedecl);
+        let decls     = resolve_lookup(env->sess, loc, env->ns, tud->name, lookup_datatypedecl);
         let last_decl = decls->hd;  // most recent is at head but doesn't matter
         if (!last_decl->is_extensible)
           throw new BindingError;
@@ -1299,7 +1333,7 @@ static void resolve_decl(env_t env, decl_t d) {
                 (*f->name)[0] = (*tud->name)[0];
               break;
             case {.Rel_n = _}:
-              err2(f->loc, "qualified datatype field declarations not allowed");
+              error2(env->sess->diag, f->loc, "qualified datatype field declarations not allowed");
               return;
             case {.Abs_n = _}:
               break;
@@ -1318,7 +1352,7 @@ static void resolve_decl(env_t env, decl_t d) {
       leave_ns(env->ns);
       break;
     case &Using_d(qv, ds2):  // qv a parsing quirk -- it isn't a qv
-      enter_using(d->loc, env->ns, qv);
+      enter_using(env->sess, d->loc, env->ns, qv);
       resolve_decls(env, ds2);
       leave_using(env->ns);
       break;
@@ -1345,7 +1379,7 @@ static void resolve_decl(env_t env, decl_t d) {
       // reasons, it's impossible to have namespace, using, or nested exports
       // inside an extern "C include"
       if (!at_toplevel(env)) {
-        err2(loc, "extern \"C include\" not at toplevel");
+        error2(env->sess->diag, loc, "extern \"C include\" not at toplevel");
         break;
       }
       let data         = Dict::lookup(env->ns->ns_data, env->ns->curr_ns);
@@ -1363,7 +1397,7 @@ static void resolve_decl(env_t env, decl_t d) {
       if ((*hides)[0] > 0)  // wildcard case -- export all symbols in new_dict
       {
         if (*exports)
-          err((*hides)[0], "export wildcard expects empty export list");
+          error(env->sess->diag, (*hides)[0], "export wildcard expects empty export list");
         env->in_cinclude = old;
         Dict::iter_c(export_all_symbols, new ExportSymsEnv(exports, &out_dict, env, hides),
                      Dict::difference(new_dict, old_dict));
@@ -1373,7 +1407,7 @@ static void resolve_decl(env_t env, decl_t d) {
           if (!Dict::member(new_dict, v) ||
               (Dict::member(old_dict, v) &&
                (Dict::lookup(old_dict, v) == Dict::lookup(new_dict, v))))
-            err(loc, "%s is exported but not defined", *v);
+            error(env->sess->diag, loc, "%s is exported but not defined", *v);
           out_dict = Dict::insert(out_dict, v, Dict::lookup(new_dict, v));
         }
       data->ordinaries = out_dict;
@@ -1393,15 +1427,12 @@ static void resolve_decls(env_t env, list_t<decl_t> tds) {
     resolve_decl(env, tds->hd);
 }
 
-void resolve_all(list_t<Absyn::decl_t, `H> tds) {
-  let env = new Env(false, false, mt_nsctxt(true, mt_renv), NULL);
+void resolve_all(Session::session_t sess, list_t<Absyn::decl_t, `H> tds) {
+  let env = new Env(sess, false, NULL, false, false, mt_nsctxt(true, mt_renv), NULL);
 
   resolve_decl(env, new Decl(new Datatype_d(exn_tud()), 0));
   resolve_decls(env, tds);
 }
-
-static list_t<exp_t> extern_functions;
-static bool enable_interproc = false;
 
 static void interproc_binding_handler(seg_t loc, env_t env, exp_t e) {
   switch (e->r) {
@@ -1411,11 +1442,11 @@ static void interproc_binding_handler(seg_t loc, env_t env, exp_t e) {
           // still require prototypes for binding ...
           // otherwise it is a mess dealing with reordering the decls
           // inside namespaces etc.
-          err2(e->loc, "undeclared identifier ", q);
+          error2(env->sess->diag, e->loc, "undeclared identifier ", q);
           return;
         case &Global_b(vd):  // binding resolved to prototype
-          if (enable_interproc && Tcutil::is_function_type(vd->type))
-            extern_functions = new List{e, extern_functions};
+          if (env->interproc && Tcutil::is_function_type(vd->type))
+            env->extern_functions = new List{e, env->extern_functions};
           break;
         case &Funname_b(_):  // ok ... bound to definition
         case &Param_b(_):    // ok ... function ptr
@@ -1425,21 +1456,15 @@ static void interproc_binding_handler(seg_t loc, env_t env, exp_t e) {
       }
       break;
     default:
-      if (enable_interproc)
+      if (env->interproc)
         impos2("Interproc binding got unsupported expression: ", e);
       break;
   }
 }
 
-list_t<exp_t> resolve_all_interproc(list_t<Absyn::decl_t, `H> tds) {
-  enable_interproc = true;
-  extern_functions = NULL;
-
-  let env = new Env(false, false, mt_nsctxt(true, mt_renv), NULL);
+list_t<exp_t> resolve_all_interproc(Session::session_t sess, list_t<Absyn::decl_t, `H> tds) {
+  let env = new Env(sess, true, NULL, false, false, mt_nsctxt(true, mt_renv), NULL);
   resolve_decl(env, new Decl(new Datatype_d(exn_tud()), 0));
   resolve_decls(env, tds);
-
-  let ret = NULL;
-  ret :=: extern_functions;
-  return ret;
+  return env->extern_functions;
 }

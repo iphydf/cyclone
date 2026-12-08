@@ -59,12 +59,12 @@ int test_list_cmp(int cmp(`a,`a),list_t<`a> x,list_t<`a> y) {
 }
 
 int array_cmp(int cmp(`a,`a),`a ?x,`a ?y) {
-  int sx = numelts(x);
-  int sy = numelts(y);
+  size_t sx = numelts(x);
+  size_t sy = numelts(y);
   if (sx > sy) return 1;
   if (sx < sy) return -1;
   int c;
-  for(int i = 0; i < sx; i++) {
+  for(size_t i = 0; i < sx; i++) {
     c = cmp(x[i],y[i]);
     if (c != 0) return c;
   }

@@ -437,7 +437,7 @@ static bool proc_event(struct ProcEnv @env, aprof_event_t event) {
         if (!omitted("other"))
           mark_delta(env->other_live, time, count);
         let rname_p    = new rname;
-        unsigned int x = 0;
+        uintptr_t x = 0;
         try {
           x = Hashtable::lookup((_ @)allocation_in_region_table, rname_p);
           Hashtable::remove((_ @)allocation_in_region_table, rname_p);
@@ -485,7 +485,7 @@ static bool proc_event(struct ProcEnv @env, aprof_event_t event) {
 
       mark_gc_over();
       let rname_p    = new rname;
-      unsigned int x = 0;
+      uintptr_t x = 0;
       try {
         x = Hashtable::lookup((_ @)allocation_in_region_table, rname_p);
         Hashtable::remove((_ @)allocation_in_region_table, rname_p);
@@ -855,7 +855,7 @@ int generate_svg(string_t<`H> file) {
 
   int num_curves = length(all_curves);
   coord_t ??zz = new { for
-      i < num_curves : nth(all_curves, i)->points
+      i < num_curves : nth(all_curves, (int)i)->points
   };
   output_comment(aprintf("max_time = %u, max_y = %u", max_time, max_y));
 

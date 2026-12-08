@@ -12,7 +12,7 @@ void end() {
 
 
 void pr_binding(intptr_t i, intptr_t j) {
-  printf("%ld -> %ld; ",i,j);
+  printf("%ld -> %ld; ",(long)i,(long)j);
 }
 
 void dict_test() {

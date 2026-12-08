@@ -4,5 +4,7 @@ buildlib(
     name = "libc",
     src = "libc.cys",
     hdrs = ["link.h"],
+    # Only ELF systems have `link.h`.
+    target_compatible_with = ["@platforms//os:linux"],
     visibility = ["//visibility:public"],
 )

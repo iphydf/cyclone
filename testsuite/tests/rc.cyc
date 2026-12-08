@@ -952,7 +952,7 @@ table_t<`a::B\T,`b::B\T> create(int sz, int (@`H cmp)(`a,`a), int (@`H hash)(`a)
 }
 
 static
- void insert_bucket(list_t<$(`a,`b::B\T)@`RC> ?`RC tab, int (@hash)(`a),
+ void insert_bucket(list_t<$(`a,`b::P\T)@`RC> ?`RC tab, int (@hash)(`a),
                    list_t<$(`a,`b)@`RC> elems) __attribute__((consume(3))) {
   if (elems == NULL) return;
   let tl = NULL;
@@ -1207,12 +1207,12 @@ void pr_counts(list_t x) {
   }
   printf("\n");
 }
-intptr_t inc(intptr_t x) { return x+1; }
-intptr_t pr(intptr_t x) { printf(" %ld",(long)x); return 0; }
-void pr2(intptr_t x) { printf("%ld",(long)x); }
-static int inthash(intptr_t x) { return (int)x; }
+int inc(int x) { return x+1; }
+int pr(int x) { printf(" %d",x); return 0; }
+void pr2(int x) { printf("%d",x); }
+static int inthash(int x) { return x; }
 void test_hashtable() {
-  let t = Hashtable::create(17,intptrcmp,inthash);
+  let t = Hashtable::create(17,intcmp,inthash);
   for (int i = 0; i<50; i++)
     Hashtable::insert(t,2*i,4*i);
   for (int i = 0; i<50; i++)
@@ -1244,7 +1244,7 @@ int main() {
   app(pr,s); printf("\n");
   pr_counts(s);
   printf("Result of sort\n");
-  list_t t = merge_sort(intptrcmp,s);
+  list_t t = merge_sort(intcmp,s);
   app(pr,t); printf("\n");
   pr_counts(t);
   printf("Before sort again\n");

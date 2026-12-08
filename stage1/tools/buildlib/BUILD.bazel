@@ -11,6 +11,9 @@ cyc_binary(
     name = "buildlib",
     srcs = [":buildlib_lex"],
     stage = 1,
-    visibility = ["//cyclone/library/std/libc:__pkg__"],
+    visibility = [
+        "//cyclone/library/std/libc:__pkg__",
+        "//cyclone/stage1:__pkg__",
+    ],
     deps = ["//cyclone/stage1/library/compiler"],
 )

@@ -18,6 +18,7 @@
    Suite 330, Boston, MA 02111-1307, USA. */
 
 #include "formatstr.h"
+#include "session.h"
 
 #include "kinds.h"
 #include "tcutil.h"
@@ -31,9 +32,9 @@ using List;
 
 namespace Formatstr;
 
-static `a::A *err_null(seg_t loc, string_t fmt, ... inject parg_t ap)
-    __attribute__((format(printf, 2, 3))) {
-  Warn::verr(loc, fmt, ap);
+static `a::A *err_null(Session::session_t sess, seg_t loc, string_t fmt, ... inject parg_t ap)
+    __attribute__((format(printf, 3, 4))) {
+  Warn::verror(sess->diag, loc, fmt, ap);
   return NULL;
 }
 
@@ -220,14 +221,14 @@ get_format_types(Tcenv::tenv_t te, string_t s, bool isCproto, seg_t loc) {
       continue;
     let cs = parse_conversion_specification(temp, s, i + 1);
     if (cs == NULL)
-      return err_null(loc, "bad format string");  // bad conversion spec
+      return err_null(te->sess, loc, "bad format string");  // bad conversion spec
     let $(flags, width, precision, lenmod, c, j) = *cs;
     i = j - 1;  // Subtract 1 because for-loop ends with i++
     switch (lenmod) {
-      case &List(x, NULL) && (x == 'j' || x == 'z' || x == 't'):
+      case &List(x, NULL) && (x == 'j' || x == 't'):
         // These length modifiers are OK in C99 but we don't support them yet
         // FIX: is this true now?
-        return err_null(loc, "length modifier '%c' is not supported", x);
+        return err_null(te->sess, loc, "length modifier '%c' is not supported", (char)x);
       default:
         break;
     }
@@ -251,7 +252,7 @@ get_format_types(Tcenv::tenv_t te, string_t s, bool isCproto, seg_t loc) {
       case 'i':
         for (_ f = flags; f != NULL; f = f->tl)
           if (f->hd == '#')
-            return err_null(loc, "flag '#' is not valid with %%%c", c);
+            return err_null(te->sess, loc, "flag '#' is not valid with %%%c", c);
         switch (lenmod) {
           case NULL:
             t = sint_type;
@@ -262,6 +263,9 @@ get_format_types(Tcenv::tenv_t te, string_t s, bool isCproto, seg_t loc) {
           case &List(x, &List(y, NULL)) && x == 'l' && y == 'l':
             t = slonglong_type;
             break;
+          case &List(x, NULL) && x == 'z':
+            t = ptrdiff_type;
+            break;
           case &List(x, NULL) && x == 'h':
             t = sshort_type;
             break;
@@ -269,15 +273,15 @@ get_format_types(Tcenv::tenv_t te, string_t s, bool isCproto, seg_t loc) {
             t = schar_type;
             break;
           default:  // We don't support ll
-            return err_null(loc, "length modifier '%s' is not allowed with %%%c", implode(lenmod),
-                            c);
+            return err_null(te->sess, loc, "length modifier '%s' is not allowed with %%%c",
+                            implode(lenmod), c);
         }
         typs = new List(t, typs);
         break;
       case 'u':
         for (_ f = flags; f != NULL; f = f->tl)
           if (f->hd == '#')
-            return err_null(loc, "Flag '#' not valid with %%u");
+            return err_null(te->sess, loc, "Flag '#' not valid with %%u");
         fallthru;
       case 'o':
       case 'x':
@@ -292,6 +296,9 @@ get_format_types(Tcenv::tenv_t te, string_t s, bool isCproto, seg_t loc) {
           case &List(x, &List(y, NULL)) && x == 'l' && y == 'l':
             t = ulonglong_type;
             break;
+          case &List(x, NULL) && x == 'z':
+            t = size_type;
+            break;
           case &List(x, NULL) && x == 'h':
             t = ushort_type;
             break;
@@ -300,8 +307,8 @@ get_format_types(Tcenv::tenv_t te, string_t s, bool isCproto, seg_t loc) {
             break;
           // We don't support ll
           default:
-            return err_null(loc, "length modifier '%s' is not allowed with %%%c", implode(lenmod),
-                            c);
+            return err_null(te->sess, loc, "length modifier '%s' is not allowed with %%%c",
+                            implode(lenmod), c);
         }
         typs = new List(t, typs);
         break;
@@ -330,41 +337,42 @@ get_format_types(Tcenv::tenv_t te, string_t s, bool isCproto, seg_t loc) {
             typs = new List(long_double_type, typs);
             break;
           default:
-            return err_null(loc, "length modifier '%s' is not allowed with %%%c", implode(lenmod),
-                            c);
+            return err_null(te->sess, loc, "length modifier '%s' is not allowed with %%%c",
+                            implode(lenmod), c);
         }
         break;
       case 'c':
         for (_ f = flags; f != NULL; f = f->tl)
           if (f->hd == '#' || f->hd == '0')
-            return err_null(loc, "flag '%c' not allowed with %%c", f->hd);
+            return err_null(te->sess, loc, "flag '%c' not allowed with %%c", (char)f->hd);
         // We don't allow any length modifiers for characters;
         // in particular, we don't allow l (wint_t)
         if (lenmod != NULL)
-          return err_null(loc, "length modifier '%s' not allowed with %%c", implode(lenmod));
+          return err_null(te->sess, loc, "length modifier '%s' not allowed with %%c",
+                          implode(lenmod));
         if (precision != NULL)
-          return err_null(loc, "precision '%s' not allowed with %%c", implode(precision));
+          return err_null(te->sess, loc, "precision '%s' not allowed with %%c", implode(precision));
         typs = new List(sint_type, typs);
         break;
       case 's':
         // Only flag '-' is allowed for %s
         for (_ f = flags; f != NULL; f = f->tl)
           if (f->hd != '-')
-            return err_null(loc, "a flag not allowed with %%s");
+            return err_null(te->sess, loc, "a flag not allowed with %%s");
         // We don't allow any length modifiers for %s;
         // in particular, we don't allow l (wchar_t[?])
         if (lenmod != NULL)
-          return err_null(loc, "length modifiers not allowed with %%s");
+          return err_null(te->sess, loc, "length modifiers not allowed with %%s");
         // We make this a buffer_t (i.e., NOZEROTERM) because more things
         // will then match, but only if Cyclone vararg function
         type_t ptr;
         let tvs = Tcenv::lookup_type_vars(te);
         if (!isCproto)
-          ptr = fatptr_type(char_type, new_evar(&Kinds::eko, new Opt(tvs)), al_qual_type,
-                            const_tqual(0), false_type, Tcutil::any_bool(tvs));
+          ptr = fatptr_type(char_type, new_evar(te->sess, &Kinds::eko, new Opt(tvs)), al_qual_type,
+                            const_tqual(0), false_type, Tcutil::any_bool(te->sess, tvs));
         else
-          ptr = at_type(char_type, new_evar(&Kinds::eko, new Opt(tvs)), al_qual_type,
-                        const_tqual(0), true_type, Tcutil::any_bool(tvs));
+          ptr = at_type(char_type, new_evar(te->sess, &Kinds::eko, new Opt(tvs)),
+                        al_qual_type, const_tqual(0), true_type, Tcutil::any_bool(te->sess, tvs));
         typs = new List(ptr, typs);
         break;
       case 'p':
@@ -374,9 +382,9 @@ get_format_types(Tcenv::tenv_t te, string_t s, bool isCproto, seg_t loc) {
       case 'n':
         for (_ f = flags; f != NULL; f = f->tl)
           if (f->hd == '#' || f->hd == '0')
-            return err_null(loc, "flag '%c' not allowed with %%n", f->hd);
+            return err_null(te->sess, loc, "flag '%c' not allowed with %%n", (char)f->hd);
         if (precision != NULL)
-          return err_null(loc, "precision '%s' not allowed with %%n", implode(precision));
+          return err_null(te->sess, loc, "precision '%s' not allowed with %%n", implode(precision));
         let tvs = Tcenv::lookup_type_vars(te);
         switch (lenmod) {
           case NULL:
@@ -393,22 +401,24 @@ get_format_types(Tcenv::tenv_t te, string_t s, bool isCproto, seg_t loc) {
             t = schar_type;
             break;
           default:  // We don't support ll
-            return err_null(loc, "length modifier '%s' is not allowed with %%%c", implode(lenmod),
-                            c);
+            return err_null(te->sess, loc, "length modifier '%s' is not allowed with %%%c",
+                            implode(lenmod), c);
         }
-        t    = at_type(t, new_evar(&Kinds::eko, new Opt(tvs)), al_qual_type, empty_tqual(0),
-                    false_type, Tcutil::any_bool(tvs));
+        t = at_type(t, new_evar(te->sess, &Kinds::eko, new Opt(tvs)), al_qual_type,
+                    empty_tqual(0), false_type, Tcutil::any_bool(te->sess, tvs));
         typs = new List(t, typs);
         break;
       case '%':
         if (flags != NULL)
-          return err_null(loc, "flags '%s' not allowed with %%%%", implode(flags));
+          return err_null(te->sess, loc, "flags '%s' not allowed with %%%%", implode(flags));
         if (width != NULL)
-          return err_null(loc, "width '%s' not allowed with %%%%", implode(width));
+          return err_null(te->sess, loc, "width '%s' not allowed with %%%%", implode(width));
         if (precision != NULL)
-          return err_null(loc, "precision '%s' not allowed with %%%%", implode(precision));
+          return err_null(te->sess, loc, "precision '%s' not allowed with %%%%",
+                          implode(precision));
         if (lenmod != NULL)
-          return err_null(loc, "length modifier '%s' not allowed with %%%%", implode(lenmod));
+          return err_null(te->sess, loc, "length modifier '%s' not allowed with %%%%",
+                          implode(lenmod));
         break;
       default:
         return NULL;  // impossible
@@ -545,18 +555,21 @@ list_t<type_t> get_scanf_types(Tcenv::tenv_t te, string_t s, bool isCproto, seg_
       continue;
     let x = parse_input_format(temp, s, i + 1);
     if (x == NULL)
-      return err_null(loc, "bad format string");  // bad conversion spec
+      return err_null(te->sess, loc, "bad format string");  // bad conversion spec
     let $(suppress, width, lenmod, c, j) = *x;
     i                                    = j - 1;  // Subtract 1 because for-loop ends with i++
     switch (lenmod) {
       case &List(x, NULL) && (x == 'j' || x == 'z' || x == 't'):
         // These length modifiers are OK in C99 but we don't support them yet
-        return err_null(loc, "length modifier '%c' is not supported", x);
+        return err_null(te->sess, loc, "length modifier '%c' is not supported", (char)x);
       default:
         break;
     }
-    if (suppress)
+    if (suppress) {
+      if (c == '%')
+        return err_null(te->sess, loc, "Assignment suppression (*) is not allowed with %%%%");
       continue;
+    }
     type_t t;
     switch (c) {
       case 'd':
@@ -579,11 +592,11 @@ list_t<type_t> get_scanf_types(Tcenv::tenv_t te, string_t s, bool isCproto, seg_
             t = schar_type;
             break;
           default:  // We don't support ll
-            return err_null(loc, "length modifier '%s' is not allowed with %%%c", implode(lenmod),
-                            c);
+            return err_null(te->sess, loc, "length modifier '%s' is not allowed with %%%c",
+                            implode(lenmod), c);
         }
-        t    = at_type(t, new_evar(&Kinds::eko, new Opt(tvs)), al_qual_type, empty_tqual(0),
-                    false_type, Tcutil::any_bool(tvs));
+        t = at_type(t, new_evar(te->sess, &Kinds::eko, new Opt(tvs)), al_qual_type,
+                    empty_tqual(0), false_type, Tcutil::any_bool(te->sess, tvs));
         typs = new List(t, typs);
         break;
       case 'u':
@@ -608,11 +621,11 @@ list_t<type_t> get_scanf_types(Tcenv::tenv_t te, string_t s, bool isCproto, seg_
             t = uchar_type;
             break;
           default:  // We don't support ll
-            return err_null(loc, "length modifier '%s' is not allowed with %%%c", implode(lenmod),
-                            c);
+            return err_null(te->sess, loc, "length modifier '%s' is not allowed with %%%c",
+                            implode(lenmod), c);
         }
-        t    = at_type(t, new_evar(&Kinds::eko, new Opt(tvs)), al_qual_type, empty_tqual(0),
-                    false_type, Tcutil::any_bool(tvs));
+        t = at_type(t, new_evar(te->sess, &Kinds::eko, new Opt(tvs)), al_qual_type,
+                    empty_tqual(0), false_type, Tcutil::any_bool(te->sess, tvs));
         typs = new List(t, typs);
         break;
       case 'f':
@@ -633,11 +646,11 @@ list_t<type_t> get_scanf_types(Tcenv::tenv_t te, string_t s, bool isCproto, seg_
             t = double_type;
             break;
           default:  // We don't support L
-            return err_null(loc, "length modifier '%s' is not allowed with %%%c", implode(lenmod),
-                            c);
+            return err_null(te->sess, loc, "length modifier '%s' is not allowed with %%%c",
+                            implode(lenmod), c);
         }
-        t    = at_type(t, new_evar(&Kinds::eko, new Opt(tvs)), al_qual_type, empty_tqual(0),
-                    false_type, Tcutil::any_bool(tvs));
+        t = at_type(t, new_evar(te->sess, &Kinds::eko, new Opt(tvs)), al_qual_type,
+                    empty_tqual(0), false_type, Tcutil::any_bool(te->sess, tvs));
         typs = new List(t, typs);
         break;
       // JGM: need to fix and synch up with lib/scanf.cyc
@@ -645,11 +658,11 @@ list_t<type_t> get_scanf_types(Tcenv::tenv_t te, string_t s, bool isCproto, seg_
         let tvs = Tcenv::lookup_type_vars(te);
         type_t ptr;
         if (!isCproto)
-          ptr = fatptr_type(char_type, new_evar(&Kinds::eko, new Opt(tvs)), al_qual_type,
-                            empty_tqual(0), false_type, Tcutil::any_bool(tvs));
+          ptr = fatptr_type(char_type, new_evar(te->sess, &Kinds::eko, new Opt(tvs)), al_qual_type,
+                            empty_tqual(0), false_type, Tcutil::any_bool(te->sess, tvs));
         else
-          ptr = at_type(char_type, new_evar(&Kinds::eko, new Opt(tvs)), al_qual_type,
-                        empty_tqual(0), false_type, Tcutil::any_bool(tvs));
+          ptr = at_type(char_type, new_evar(te->sess, &Kinds::eko, new Opt(tvs)),
+                        al_qual_type, empty_tqual(0), false_type, Tcutil::any_bool(te->sess, tvs));
         typs = new List(ptr, typs);
         break;
       case 's':
@@ -657,16 +670,16 @@ list_t<type_t> get_scanf_types(Tcenv::tenv_t te, string_t s, bool isCproto, seg_
         // we use a mbuffer_t here because this matches more things.
         type_t ptr;
         if (!isCproto)
-          ptr = fatptr_type(char_type, new_evar(&Kinds::eko, new Opt(tvs)), al_qual_type,
-                            empty_tqual(0), false_type, Tcutil::any_bool(tvs));
+          ptr = fatptr_type(char_type, new_evar(te->sess, &Kinds::eko, new Opt(tvs)), al_qual_type,
+                            empty_tqual(0), false_type, Tcutil::any_bool(te->sess, tvs));
         else
-          ptr = at_type(char_type, new_evar(&Kinds::eko, new Opt(tvs)), al_qual_type,
-                        empty_tqual(0), true_type, Tcutil::any_bool(tvs));
+          ptr = at_type(char_type, new_evar(te->sess, &Kinds::eko, new Opt(tvs)),
+                        al_qual_type, empty_tqual(0), true_type, Tcutil::any_bool(te->sess, tvs));
         typs = new List(ptr, typs);
         break;
       case '[':
       case 'p':
-        return err_null(loc, "%%%c is not supported", c);
+        return err_null(te->sess, loc, "%%%c is not supported", c);
       case 'n':
         let tvs = Tcenv::lookup_type_vars(te);
         switch (lenmod) {
@@ -684,21 +697,20 @@ list_t<type_t> get_scanf_types(Tcenv::tenv_t te, string_t s, bool isCproto, seg_
             t = schar_type;
             break;
           default:  // We don't support ll
-            return err_null(loc, "length modifier '%s' is not allowed with %%%c", implode(lenmod),
-                            c);
+            return err_null(te->sess, loc, "length modifier '%s' is not allowed with %%%c",
+                            implode(lenmod), c);
         }
-        t = at_type(t, new_evar(&Kinds::eko, new Opt(tvs)), al_qual_type, empty_tqual(0),
-                    false_type, Tcutil::any_bool(tvs));
+        t = at_type(t, new_evar(te->sess, &Kinds::eko, new Opt(tvs)), al_qual_type,
+                    empty_tqual(0), false_type, Tcutil::any_bool(te->sess, tvs));
 
         typs = new List(t, typs);
         break;
       case '%':
-        if (suppress)
-          return err_null(loc, "Assignment suppression (*) is not allowed with %%%%");
         if (width != NULL)
-          return err_null(loc, "width '%s' not allowed with %%%%", implode(width));
+          return err_null(te->sess, loc, "width '%s' not allowed with %%%%", implode(width));
         if (lenmod != NULL)
-          return err_null(loc, "length modifier '%s' not allowed with %%%%", implode(lenmod));
+          return err_null(te->sess, loc, "length modifier '%s' not allowed with %%%%",
+                          implode(lenmod));
         break;
       default:
         return NULL;  // impossible

@@ -1,0 +1,9 @@
+// The current region `` `C `` (`currgn.cyc`).
+
+struct Abstracts<`C> { int x; };  // expect-error {{Cannot abstract special type variable `C}}
+
+datatype Abstracts_datatype<`C> { Abstracts_con(int); };  // expect-error {{Cannot abstract special type variable `C}}
+
+typedef int abstracts_t<`C>;  // expect-error {{Cannot abstract special type variable `C}}
+
+struct Abstracts_exist { <`C> int x; };  // expect-error {{Cannot abstract special type variable `C}}

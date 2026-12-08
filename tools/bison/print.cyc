@@ -282,7 +282,7 @@ print_grammar()
 	  {
             //	    buffer[0] = 0;
             buffer = strdup("");
-	    column = strlen ((string_t)tags[token_translations[i]]);
+	    column = (int)strlen ((string_t)tags[token_translations[i]]);
 	    fprintf((FILE @)foutput, "%s", (string_t)tags[token_translations[i]]);
 	    END_TEST (50);
             //	    sprintf (buffer, " (%d)", i);
@@ -309,7 +309,7 @@ print_grammar()
       {
         //	buffer[0] = 0;
         buffer = strdup("");
-	column = strlen ((string_t)tags[i]);
+	column = (int)strlen ((string_t)tags[i]);
 	fprintf((FILE @)foutput, "%s", (string_t)tags[i]);
 	END_TEST (50);
         //	sprintf (buffer, " (%d)", i);
@@ -351,7 +351,7 @@ print_grammar()
       //      buffer[0] = 0;
       buffer = strdup("");
       fprintf((FILE @)foutput, "%s", (string_t)tags[i]);
-      column = strlen ((string_t)tags[i]);
+      column = (int)strlen ((string_t)tags[i]);
       //      sprintf (buffer, " (%d)", i);
       buffer = aprintf(" (%d)", i);
       END_TEST (0);

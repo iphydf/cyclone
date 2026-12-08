@@ -83,7 +83,7 @@ init_lex()
 
 char ? grow_token_buffer (char ?`H p)
 {
-  int offset = p - token_buffer;
+  int offset = (int)(p - token_buffer);
   maxtoken *= 2;
   //  token_buffer = (char *) xrealloc(token_buffer, maxtoken + 1);
   char ? new_token_buffer = new {for _temp_<maxtoken+1: 0};

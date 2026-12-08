@@ -37,6 +37,7 @@
 #include <string.h>
 //#include "rgnorder.h"
 #include "absyn.h"
+#include "session.h"
 #include "absynpp.h"
 #include "currgn.h"
 #include "kinds.h"
@@ -55,28 +56,6 @@ datacon(exn, Env_error);
 `a env_err(string_t msg) __attribute__((noreturn)) { throw &Env_error_val; }
 
 /////////////////////////// Type Definitions /////////////////////////////////
-
-// Type environments
-struct Tenv {
-  list_t<var_t> ns;        // current namespace
-  genv_t ae;               // absolute identifiers -- now 5 big dicts
-  struct Fenv *le;         // local environment
-  bool allow_valueof : 1;  // controls whether we allow valueof(T) in an expr
-  bool in_extern_c_include : 1;
-  bool in_tempest : 1;
-  bool tempest_generalize : 1;
-  bool in_extern_c_inc_repeat : 1;
-};
-
-// Global environments -- what's declared in a global scope
-struct Genv {
-  Dict::dict_t<qvar_t, aggrdecl_t @> aggrdecls;
-  Dict::dict_t<qvar_t, datatypedecl_t @> datatypedecls;
-  Dict::dict_t<qvar_t, enumdecl_t @> enumdecls;
-  Dict::dict_t<qvar_t, typedefdecl_t> typedefs;
-  // bool for tree-shaking, binding_t for interface.cyc (FIX)
-  Dict::dict_t<qvar_t, $(binding_t, bool) @> ordinaries;
-};
 
 typedef $(switch_clause_t, list_t<tvar_t>, list_t<type_t>) const *ftclause_t;
 
@@ -132,15 +111,16 @@ abstract struct Fenv {
 };
 
 //////////////////////// Top-level Environment Manipulation //////////////////
-tenv_t tc_init() {
+tenv_t tc_init(Session::session_t sess) {
   // Set up initial environment so that datatype exn, etc. is defined
   let ae            = new Genv{.aggrdecls     = Dict::empty(qvar_cmp),
                     .datatypedecls = Dict::empty(qvar_cmp),
                     .enumdecls     = Dict::empty(qvar_cmp),
                     .typedefs      = Dict::empty(qvar_cmp),
-                    .ordinaries    = Dict::empty(qvar_cmp)};
+                    .ordinaries    = Dict::empty(qvar_cmp),
+                    .sized_uses    = NULL};
   ae->datatypedecls = Dict::insert(ae->datatypedecls, exn_name, new exn_tud());
-  return new Tenv(NULL, ae, NULL, false, false, false, false, false);
+  return new Tenv(sess, NULL, ae, NULL, false, false, false, false, false);
 }
 binding_t lookup_ordinary_global(tenv_t te, seg_t loc, qvar_t q, bool is_use) {
   let ans = Dict::lookup(te->ae->ordinaries, q);
@@ -199,9 +179,9 @@ Core::opt_t<list_t<tvar_t>> lookup_opt_type_vars(tenv_t te) {
 
 tenv_t add_type_vars(seg_t loc, tenv_t te, list_t<tvar_t> tvs) {
   let fe = new *get_fenv(te, "add_type_vars");
-  add_tvar_identities(tvs);
+  add_tvar_identities(te->sess, tvs);
   let new_tvs = append(tvs, fe->type_vars);
-  check_unique_tvars(loc, new_tvs);  // DJG: wasteful, old were unique
+  check_unique_tvars(te->sess, loc, new_tvs);  // DJG: wasteful, old were unique
   fe->type_vars = new_tvs;
   return put_fenv(te, fe);
 }
@@ -378,7 +358,9 @@ tenv_t add_region(tenv_t te, type_t rgn, bool opened, bool lifo) {
           }
           break;
       }
-      ans->effconstr = new List{new SingleConstraint(rgn), new List{dj, ans->effconstr}};
+      if (dj != NULL)
+        ans->effconstr = new List{dj, ans->effconstr};
+      ans->effconstr = new List{new SingleConstraint(rgn), ans->effconstr};
     }
   }
   return put_fenv(te, ans);
@@ -388,7 +370,7 @@ tenv_t new_named_block(seg_t loc, tenv_t te, tvar_t block_rgn) {
   let ans        = new *get_fenv(te, "new_named_block");
   let block_typ  = new VarType(block_rgn);
   ans->type_vars = new List(block_rgn, ans->type_vars);
-  check_unique_tvars(loc, ans->type_vars);  // DJG: FIX -- very wasteful
+  check_unique_tvars(te->sess, loc, ans->type_vars);  // DJG: FIX -- very wasteful
   //  ans->region_order = add_youngest(ans->region_order, block_rgn, false);
   ans->capability = join_eff(new List(block_typ, new List(ans->capability, NULL)));
   ans->curr_rgn   = block_typ;
@@ -398,8 +380,8 @@ tenv_t new_named_block(seg_t loc, tenv_t te, tvar_t block_rgn) {
 static datatype KindBound.Eq_kb eff_kb = Eq_kb(&Kinds::ek);
 
 tenv_t new_block(seg_t loc, tenv_t te) {
-  tvar_t t = new_tvar(&eff_kb);
-  add_tvar_identity(t);
+  tvar_t t = new_tvar(te->sess, &eff_kb);
+  add_tvar_identity(te->sess, t);
   return new_named_block(loc, te, t);
 }
 
@@ -466,18 +448,19 @@ void check_effect_accessible_nodelay(tenv_t te, seg_t loc, type_t rgn) {
   if (te->allow_valueof)
     return;
   fenv_t fe = get_fenv(te, "check_rgn_accessible");
-  if (subset_effect(false, rgn, fe->capability) || subset_effect(true, rgn, fe->capability))
+  if (subset_effect(te->sess, false, rgn, fe->capability) ||
+      subset_effect(te->sess, true, rgn, fe->capability))
     return;
   // In the case of existentials we will need to use the equality
   // constraints to decide if the value is accessible
   // But, typically this should be handled by check_effect_accessible
-  if (check_eff_in_cap(loc, false, rgn, fe->effconstr, fe->capability) ||
-      check_eff_in_cap(loc, true, rgn, fe->effconstr, fe->capability))
+  if (check_eff_in_cap(te->sess, loc, false, rgn, fe->effconstr, fe->capability) ||
+      check_eff_in_cap(te->sess, loc, true, rgn, fe->effconstr, fe->capability))
     return;
   /*   if(eff_outlives_eff(loc,
    * fe->region_order,access_eff(rgn),fe->capability)) */
   /*     return; */
-  Warn::err2(loc, "Expression accesses unavailable region ", rgn);
+  Warn::error2(te->sess->diag, loc, "Expression accesses unavailable region ", rgn);
 }
 
 // Check that a function call's effect is contained in the current capability.
@@ -488,9 +471,9 @@ void check_effect_accessible(tenv_t te, seg_t loc, type_t eff) {
     return;
   let &Fenv{.capability = capability, .shared = shared, .effconstr = effc, ...} =
       get_fenv(te, "check_effect_accessible");
-  if (subset_effect(false, eff, capability))
+  if (subset_effect(te->sess, false, eff, capability))
     return;
-  if (check_eff_in_cap(loc, false, eff, effc, capability))
+  if (check_eff_in_cap(te->sess, loc, false, eff, effc, capability))
     return;
   shared->delayed_effect_checks =
       new List(new $(capability, eff, effc, loc), shared->delayed_effect_checks);
@@ -499,23 +482,24 @@ void check_delayed_effects(tenv_t te) {
   let checks = get_fenv(te, "check_delayed_constraints")->shared->delayed_effect_checks;
   for (; checks != NULL; checks = checks->tl) {
     let &$(capability, eff, constr, loc) = checks->hd;
-    if (subset_effect(true, eff, capability))
+    if (subset_effect(te->sess, true, eff, capability))
       continue;
-    if (check_eff_in_cap(loc, true, eff, constr, capability))
+    if (check_eff_in_cap(te->sess, loc, true, eff, constr, capability))
       continue;
-    Warn::err2(loc, "Capability \n", capability, "\ndoes not cover function's effect\n", eff);
+    Warn::error2(te->sess->diag, loc, "Capability \n", capability,
+                 "\ndoes not cover function's effect\n", eff);
   }
 }
 void print_delayed_checks(list_t<$(list_t<effconstr_t>, list_t<effconstr_t>, seg_t) @> dcc);
 void check_effect_constraints(tenv_t te, seg_t loc, list_t<effconstr_t,`H> ec) {
   if (te->le == NULL) {
-    if (!satisfies_effect_constraints(loc, ec, NULL)) {
-      Warn::err2(loc, "the effect constraints are not satisfied here");
+    if (!satisfies_effect_constraints(te->sess, loc, ec, NULL)) {
+      Warn::error2(te->sess->diag, loc, "the effect constraints are not satisfied here");
     }
     return;
   }
   let Fenv{.effconstr = env_ec, .shared = shared, ...} = *te->le;
-  if (!satisfies_effect_constraints(loc, ec, env_ec)) {
+  if (!satisfies_effect_constraints(te->sess, loc, ec, env_ec)) {
     shared->delayed_constraint_checks =
         new List(new $(ec, env_ec, loc), shared->delayed_constraint_checks);
   }
@@ -525,8 +509,8 @@ void check_delayed_constraints(tenv_t te) {
   let checks = get_fenv(te, "check_delayed_constraints")->shared->delayed_constraint_checks;
   for (; checks != NULL; checks = checks->tl) {
     let &$(ec, env_ec, loc) = checks->hd;
-    if (!satisfies_effect_constraints(loc, ec, env_ec))
-      Warn::err2(loc, "the effect constraints are not satisfied here");
+    if (!satisfies_effect_constraints(te->sess, loc, ec, env_ec))
+      Warn::error2(te->sess->diag, loc, "the effect constraints are not satisfied here");
   }
 }
 
@@ -556,16 +540,17 @@ storeconstraint_t make_init_store_constraint(list_t<tvar_t> tvs, storeconstraint
   return new InitialConstraint(es);
 }
 
-fenv_t new_fenv(seg_t loc, fndecl_t fd) {
-  tvar_t rgn0 = new Tvar(new ((string_t)aprintf("`%s", *(*fd->name)[1])), new_tvar_id(), &eff_kb,
+fenv_t new_fenv(Session::session_t sess, seg_t loc, fndecl_t fd) {
+  tvar_t rgn0 = new Tvar(new ((string_t)aprintf("`%s", *(*fd->name)[1])),
+                         new_tvar_id(sess), &eff_kb,
                          NULL);  // this has always been ::rk
   //   let $(tvs1,cap,ret_t,f_rgn_po) = CurRgn::add_curr_tvar(fd);
   let $(tvs1, cap, ret_t) =
-      $(new List(CurRgn::curr_rgn_tvar(), fd->i.tvars),
-        join_eff(new List(CurRgn::curr_rgn_type(), new List((type_t)fd->i.effect, NULL))),
+      $(new List(CurRgn::curr_rgn_tvar(sess), fd->i.tvars),
+        join_eff(new List(CurRgn::curr_rgn_type(sess), new List((type_t)fd->i.effect, NULL))),
         fd->i.ret_type);
   let tvs = new List(rgn0, tvs1);
-  Tcutil::check_unique_tvars(loc, tvs);
+  Tcutil::check_unique_tvars(sess, loc, tvs);
   storeconstraint_t init_store_constraint = make_init_store_constraint(tvs, NULL);
   //  let rgn_po = initial_fn_po(tvs1,f_rgn_po,cap,rgn0,loc);
   type_t param_rgn = new VarType(rgn0);
@@ -590,13 +575,13 @@ fenv_t new_fenv(seg_t loc, fndecl_t fd) {
                   .ctrl_env       = NULL,
                   .capability     = join_eff(new List(param_rgn, new List(cap, NULL))),
                   .curr_rgn       = param_rgn,
-                  .curr_lifo_rgn  = CurRgn::curr_rgn_type(),
+                  .curr_lifo_rgn  = CurRgn::curr_rgn_type(sess),
                   .flags          = FenvFlags{NoneNew, false, false, false, false},
                   .lastconstraint = init_store_constraint,
                   .effconstr      = fd->i.effconstr};
 }
 
-fenv_t nested_fenv(seg_t loc, fenv_t old_fenv, fndecl_t fd) {
+fenv_t nested_fenv(Session::session_t sess, seg_t loc, fenv_t old_fenv, fndecl_t fd) {
   let &Fenv{.aquals_bounds  = aqb,
             .type_vars      = type_vars,
             .shared         = shared,
@@ -604,10 +589,10 @@ fenv_t nested_fenv(seg_t loc, fenv_t old_fenv, fndecl_t fd) {
             .effconstr      = ec_old,
             ...} = old_fenv;
 
-  tvar_t rgn0 =
-      new Tvar(new ((string_t)aprintf("`%s", *(*fd->name)[1])), new_tvar_id(), &eff_kb, NULL);
+  tvar_t rgn0 = new Tvar(new ((string_t)aprintf("`%s", *(*fd->name)[1])),
+                         new_tvar_id(sess), &eff_kb, NULL);
   let tvs = new List(rgn0, append(fd->i.tvars, type_vars));
-  check_unique_tvars(loc, tvs);
+  check_unique_tvars(sess, loc, tvs);
   storeconstraint_t initconstr = make_init_store_constraint(tvs, lc);
   type_t param_rgn             = new VarType(rgn0);
   for (let vds = fd->param_vardecls->v; vds != NULL; vds = vds->tl)
@@ -630,14 +615,15 @@ fenv_t nested_fenv(seg_t loc, fenv_t old_fenv, fndecl_t fd) {
                   .ctrl_env      = NULL,
                   .capability = join_eff(new List(param_rgn, new List((type_t)fd->i.effect, NULL))),
                   .curr_rgn   = param_rgn,
-                  .curr_lifo_rgn  = CurRgn::curr_rgn_type(),
+                  .curr_lifo_rgn  = CurRgn::curr_rgn_type(sess),
                   .flags          = FenvFlags{NoneNew, false, false, false, false},
                   .lastconstraint = initconstr,
                   .effconstr      = List::append(fd->i.effconstr, ec_old)};
 }
 
-fenv_t bogus_fenv(type_t ret_type, list_t<$(var_opt_t, tqual_t, type_t) @> args) {
-  tvar_t rgn0 = new Tvar(new "bogus", new_tvar_id(), &eff_kb, NULL);
+fenv_t bogus_fenv(Session::session_t sess, type_t ret_type,
+                  list_t<$(var_opt_t, tqual_t, type_t) @> args) {
+  tvar_t rgn0 = new Tvar(new "bogus", new_tvar_id(sess), &eff_kb, NULL);
   let tvs     = new List(rgn0, NULL);
   //  let rgn_po = initial_fn_po(NULL,NULL,join_eff(NULL),rgn0,0);
   type_t param_rgn = new VarType(rgn0);
@@ -648,7 +634,7 @@ fenv_t bogus_fenv(type_t ret_type, list_t<$(var_opt_t, tqual_t, type_t) @> args)
                   .ctrl_env       = NULL,
                   .capability     = join_eff(new List(param_rgn, NULL)),
                   .curr_rgn       = param_rgn,
-                  .curr_lifo_rgn  = CurRgn::curr_rgn_type(),
+                  .curr_lifo_rgn  = CurRgn::curr_rgn_type(sess),
                   .flags          = FenvFlags{NoneNew, false, false, false, false},
                   .lastconstraint = new InitialConstraint(NULL),
                   .effconstr      = NULL};

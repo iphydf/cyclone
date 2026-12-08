@@ -321,7 +321,8 @@ int main(int argc, const char ?`H?argv) {
       copy_up_to(fin, fout, &cur_line, &cur_off, rewrites->hd->line, rewrites->hd->offset,
                  &firstspcs, &inmidspace);
       fprintf(fout, "%s", rewrites->hd->new_str);
-      skip_input(fin, &cur_line, &cur_off, strlen(rewrites->hd->old_str), &firstspcs, &inmidspace);
+      skip_input(fin, &cur_line, &cur_off, (int)strlen(rewrites->hd->old_str), &firstspcs,
+                 &inmidspace);
     }
     copy_rest(fin, fout);
     fclose(fin);

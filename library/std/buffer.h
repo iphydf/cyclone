@@ -46,7 +46,7 @@ namespace Buffer {
   typedef struct t @T;
   /** [T] is the type of buffers. */
 
-  extern T create(unsigned int n);
+  extern T create(size_t n);
   /** [create(n)] returns a fresh buffer, initially empty.  [n] is the
       initial size of an internal character array that holds the
       buffer's contents.  The internal array grows when more than [n]
@@ -79,7 +79,7 @@ namespace Buffer {
       or reset can be freed. */
   extern void add_char(T, char);
   /** [add_char(b,c)] appends character [c] to the end of [b]. */
-  extern void add_substring(T, string_t, int offset, int len);
+  extern void add_substring(T, string_t, size_t offset, size_t len);
   /** [add_substring(b,s,ofs,len)] takes [len] characters starting at
       offset [ofs] in string [s] and appends them to the end of [b].
       If [ofs] and [len] do not specify a valid substring of [s], then

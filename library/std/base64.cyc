@@ -37,14 +37,14 @@ static char encode_map[] =
     "abcdefghijklmnopqrstuvwxyz"
     "0123456789+/";
 
-unsigned int encoding_length(unsigned int len) { return 4 * ((len / 3) + ((len % 3) ? 1 : 0)); }
+size_t encoding_length(size_t len) { return 4 * ((len / 3) + ((len % 3) ? 1 : 0)); }
 
 int encode(const char ?@nozeroterm src,
            char ?dest,
-           unsigned int src_len) {
+           size_t src_len) {
   try {
-    unsigned int i = 0;
-    unsigned int j = 0;
+    size_t i = 0;
+    size_t j = 0;
     while (i < src_len) {
       let b1 = src[i++];
       let b2 = (i < src_len) ? src[i] : 0;
@@ -71,7 +71,7 @@ int encode(const char ?@nozeroterm src,
   }
 }
 
-static char ? encode_n(const char ? @nozeroterm src, unsigned int src_len) {
+static char ? encode_n(const char ? @nozeroterm src, size_t src_len) {
   if (!src)
     return NULL;
   if (!src_len)
@@ -114,7 +114,7 @@ static int decode_char(char c) {
   return -1;
 }
 
-unsigned int decoding_length(const char ?src) {
+size_t decoding_length(const char ?src) {
   let len = strlen(src);
   if (!len)
     return 0;
@@ -134,8 +134,8 @@ unsigned int decoding_length(const char ?src) {
 int decode(const char ?src, char?@nozeroterm dest) {
   let src_len    = strlen(src);  // NB: expects zeroterm src
   let dest_len   = decoding_length(src);
-  unsigned int i = 0;
-  unsigned int j = 0;
+  size_t i = 0;
+  size_t j = 0;
   while (i < src_len) {
     let a = decode_char(src[i++]);
     if (a < 0)

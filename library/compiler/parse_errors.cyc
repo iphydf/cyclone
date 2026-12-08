@@ -23,7 +23,8 @@ namespace ParseErrors {
 }  // namespace ParseErrors
 using ParseErrors;
 
-void yyerror(string_t<`H> s, int state, int token) {
+void yyerror(string_t<`H> s, int state, int token, Lex::state_t ls, Session::session_t sess,
+             Position::seg_t loc) {
   if (Flags::print_parser_state_and_token) {
     printf("parse error: state [%d], token [%d]\n", state, token);
     exit(1);
@@ -38,9 +39,9 @@ void yyerror(string_t<`H> s, int state, int token) {
     } else if (msg_table[i].state == state)
       s = msg_table[i].msg;
   }
-  let ts = token2string(token);
+  let ts = token2string(ls, token);
   if (ts != NULL)
-    Warn::err(yylloc.first_line, "%s (found %s instead)", s, token2string(token));
+    Warn::error(sess->diag, loc, "%s (found %s instead)", s, ts);
   else
-    Warn::err(yylloc.first_line, "%s ", s);
+    Warn::error(sess->diag, loc, "%s ", s);
 }

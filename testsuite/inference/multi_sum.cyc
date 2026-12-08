@@ -1,0 +1,9 @@
+#include "multi.h"
+
+int sum(int *p, int n) {
+  int *q = p;
+  int s  = 0;
+  for (int i = 0; i < n; i++, q++)
+    s += *q;
+  return s;
+}

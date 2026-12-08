@@ -1,16 +1,13 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
-load("//cyclone:build_defs.bzl", "CYC_COPTS", "MACHINE")
+load("//cyclone:build_defs.bzl", "CYC_COPTS")
 
 cc_library(
     name = "compiler",
     srcs = glob(["*.c"]),
     copts = CYC_COPTS,
-    linkopts = [MACHINE],
-    tags = ["no-cross"],
     visibility = ["//cyclone/stage0/tools:__subpackages__"],
     deps = [
         "//cyclone/library/compiler:config",
-        "//cyclone/library/compiler/inference",
         "//cyclone/library/runtime",
         "//cyclone/library/std/cyc-lib",
         "//cyclone/stage0/library/std",

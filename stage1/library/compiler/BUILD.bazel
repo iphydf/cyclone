@@ -31,7 +31,6 @@ cyc_library(
     visibility = ["//cyclone/stage1/tools:__subpackages__"],
     deps = [
         "//cyclone/library/compiler:config",
-        "//cyclone/library/compiler/inference",
         "//cyclone/stage1/library/std",
     ],
 )

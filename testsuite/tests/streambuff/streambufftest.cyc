@@ -30,7 +30,7 @@ int stb_cmp(streambuff_t<`H,`q1\T> stb1, streambuff_t<`H,`q2\T> stb2) {
 void bufqueue_test() {
   Queue::queue_t<streambuff_opt_t<`H,\U>> q = Queue::create();
   //  Queue::queue_t<streambuff_opt_t> q = Queue::create();
-  for (uintptr_t i = 0; i < 10; i++) {
+  for (unsigned int i = 0; i < 10; i++) {
     streambuff_t<`H, UNIQUE> stb = alloc_stb(Core::heap_region, Core::unique_qual, Packet, "eth0",
                                              i, new { for i < 10 * i : char });
     Queue::add(q, stb);

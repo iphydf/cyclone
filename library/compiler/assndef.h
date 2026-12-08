@@ -143,8 +143,8 @@ namespace AssnDef {
 
   extern int termcmp(datatype Term @`r1 _t1, datatype Term @`r2 _t2);
   extern int termhash(datatype Term @t);
-  extern unsigned term_size(term_t t);
-  extern string_t term2string(term_t t);
+  extern unsigned term_size(Session::session_t sess, term_t t);
+  extern string_t term2string(Session::session_t sess, term_t t);
 
   // a distinguished program variable representing memory -- when we
   // write to an escaping variable, we substitute a fresh logic variable
@@ -162,32 +162,36 @@ namespace AssnDef {
   extern term_t one();
 
   // functions to create terms using hash_cons
-  extern term_t uint(unsigned int);
-  extern term_t cnst(exp_t e);
-  extern term_t select(term_t mem, term_t addr, type_opt_t);
-  extern term_t update(term_t mem, term_t addr, term_t value);
-  extern term_t logicvar(vardecl_opt_t, int, type_opt_t);
-  extern term_t unop(Absyn::primop_t p, term_t, type_opt_t);
-  extern term_t binop(Absyn::primop_t p, term_t t1, term_t t2, type_opt_t);
-  extern term_t cast(type_t tp, term_t tm);
-  extern term_t aggr(bool is_union, unsigned tag, List::list_t<term_t, `H>, type_opt_t tp);
-  extern term_t tagof_tm(term_t);
-  extern term_t proj(term_t t, unsigned i, type_opt_t);
-  extern term_t aggr_update(term_t t1, unsigned i, term_t t3);
-  extern term_t addr(vardecl_t, term_t invok);
-  extern term_t alloc(exp_t, term_t nelts, term_t invok, type_opt_t);
-  extern term_t raw_alloc(exp_t, int id, term_t nelts, term_t invok, type_opt_t);
-  extern term_t offsetf(term_t t, unsigned i, type_opt_t);
-  extern term_t offseti(term_t t, term_t i, type_opt_t);
+  extern term_t uint(Session::session_t sess, unsigned int);
+  extern term_t cnst(Session::session_t sess, exp_t e);
+  extern term_t select(Session::session_t sess, term_t mem, term_t addr, type_opt_t);
+  extern term_t update(Session::session_t sess, term_t mem, term_t addr, term_t value);
+  extern term_t logicvar(Session::session_t sess, vardecl_opt_t, int, type_opt_t);
+  extern term_t unop(Session::session_t sess, Absyn::primop_t p, term_t, type_opt_t);
+  extern term_t binop(Session::session_t sess, Absyn::primop_t p, term_t t1, term_t t2, type_opt_t);
+  extern term_t cast(Session::session_t sess, type_t tp, term_t tm);
+  extern term_t aggr(Session::session_t sess, bool is_union, unsigned tag, List::list_t<term_t, `H>,
+                     type_opt_t tp);
+  extern term_t tagof_tm(Session::session_t sess, term_t);
+  extern term_t proj(Session::session_t sess, term_t t, unsigned i, type_opt_t);
+  extern term_t aggr_update(Session::session_t sess, term_t t1, unsigned i, term_t t3);
+  extern term_t addr(Session::session_t sess, vardecl_t, term_t invok);
+  extern term_t alloc(Session::session_t sess, exp_t, term_t nelts, term_t invok, type_opt_t);
+  extern term_t raw_alloc(Session::session_t sess, exp_t, int id, term_t nelts, term_t invok,
+                          type_opt_t);
+  extern term_t offsetf(Session::session_t sess, term_t t, unsigned i, type_opt_t);
+  extern term_t offseti(Session::session_t sess, term_t t, term_t i, type_opt_t);
 
   // some special term constructions:
-  extern term_t numelts_term(term_t t);
-  extern term_t plus(term_t t1, term_t t2, type_opt_t);
-  extern term_t minus(term_t t1, term_t t2, type_opt_t);
-  extern term_t struct_aggr(List::list_t<term_t, `H>, type_opt_t tp);
-  extern term_t datatype_aggr(unsigned tag, List::list_t<term_t, `H>, type_opt_t tp);
-  extern term_t union_aggr(unsigned tag, List::list_t<term_t, `H>, type_opt_t tp);
-  extern term_t fresh_var(vardecl_opt_t, type_opt_t);
+  extern term_t numelts_term(Session::session_t sess, term_t t);
+  extern term_t plus(Session::session_t sess, term_t t1, term_t t2, type_opt_t);
+  extern term_t minus(Session::session_t sess, term_t t1, term_t t2, type_opt_t);
+  extern term_t struct_aggr(Session::session_t sess, List::list_t<term_t, `H>, type_opt_t tp);
+  extern term_t datatype_aggr(Session::session_t sess, unsigned tag, List::list_t<term_t, `H>,
+                              type_opt_t tp);
+  extern term_t union_aggr(Session::session_t sess, unsigned tag, List::list_t<term_t, `H>,
+                           type_opt_t tp);
+  extern term_t fresh_var(Session::session_t sess, vardecl_opt_t, type_opt_t);
 
   // given an address term a, which could be a path of the form
   // offsetf(...offsetf(offsetf(r,i0,tp0),i1,tp1),...,in,tpn) where r is
@@ -200,9 +204,17 @@ namespace AssnDef {
   //  aggr_update(proj(a,i0),i1,...
   //       (aggr_update(proj(...proj(proj(a,i0),i1)...,in-1)...),in,v)
   // which will hopefully reduce down to something reasonable.
-  extern term_t apply_aggr_update(term_t a, List::list_t<$(int, type_opt_t) @> fields, term_t v);
+  extern term_t apply_aggr_update(Session::session_t sess, term_t a,
+                                  List::list_t<$(int, type_opt_t) @> fields, term_t v);
 
   extern type_opt_t get_term_type(term_t);
+  // A Uint holds 32 bits. In a type that is wider on some target, it stands
+  // for its sign extension.
+  extern bool fits_32_bits(type_opt_t);
+  // A type of a higher rank is at least as wide on every target. -1 for a
+  // type that isn't an integer, and for _Bool. intptr_t and size_t share a
+  // rank: they're as wide on every target we support.
+  extern int int_rank(type_opt_t);
   // data structure for a polynomial a1*t1 + a2*t2 + ... + an*tn
   // used in 1) normalizing a term.
   //         2) generating matrix for Gaussian elimination
@@ -238,21 +250,21 @@ namespace AssnDef {
 
   int assncmp(datatype Assn @`r1 _a1, datatype Assn @`r2 _a2);
 
-  extern string_t assn2dag(assn_t);
-  extern string_t assn2string(datatype Assn @);
+  extern string_t assn2dag(Session::session_t sess, assn_t);
+  extern string_t assn2string(Session::session_t sess, datatype Assn @);
   extern datatype Assn.True true_assn;
   extern datatype Assn.False false_assn;
 
-  extern assn_t and (assn_t a1, assn_t a2);
-  extern assn_t or (assn_t a1, assn_t a2);
-  extern assn_t not(assn_t a);
-  extern assn_t prim(term_t t1, prim_reln_t p, term_t t2);
-  extern assn_t eq(term_t, term_t);
-  extern assn_t neq(term_t, term_t);
-  extern assn_t slt(term_t, term_t);
-  extern assn_t slte(term_t, term_t);
-  extern assn_t ult(term_t, term_t);
-  extern assn_t ulte(term_t, term_t);
+  extern assn_t and (Session::session_t sess, assn_t a1, assn_t a2);
+  extern assn_t or (Session::session_t sess, assn_t a1, assn_t a2);
+  extern assn_t not(Session::session_t sess, assn_t a);
+  extern assn_t prim(Session::session_t sess, term_t t1, prim_reln_t p, term_t t2);
+  extern assn_t eq(Session::session_t sess, term_t, term_t);
+  extern assn_t neq(Session::session_t sess, term_t, term_t);
+  extern assn_t slt(Session::session_t sess, term_t, term_t);
+  extern assn_t slte(Session::session_t sess, term_t, term_t);
+  extern assn_t ult(Session::session_t sess, term_t, term_t);
+  extern assn_t ulte(Session::session_t sess, term_t, term_t);
 
   // AssnFn definitions and utility functions
   struct AssnFn {
@@ -268,7 +280,7 @@ namespace AssnDef {
     term_set_t existvars;
   } @existassnfn_t;
 
-  extern string_t existassnfn2string(existassnfn_t);
+  extern string_t existassnfn2string(Session::session_t sess, existassnfn_t);
   // a mapping from a program variable to a term,
   // you may consider this as a special kind of assertion:
   // x == t1 /\ y == t2 /\ .... for all x,y,... in the dict
@@ -283,46 +295,51 @@ namespace AssnDef {
 
   // given an assnmap, extract bound vars corresponding
   // to vds, and turn it into an bound existassnfn
-  extern existassnfn_t assnmap2existassnfn(assn_map_t am, List::list_t<vardecl_opt_t> vds);
+  extern existassnfn_t assnmap2existassnfn(Session::session_t sess, assn_map_t am,
+                                           List::list_t<vardecl_opt_t> vds);
 
   // given a list of terms and an assn a
   // return exist us. lambda vs.a/\vi==ti(i=0,...n)
-  extern existassnfn_t bound_ts_in_assn(assn_t a, List::list_t<term_t, `H> vs);
+  extern existassnfn_t bound_ts_in_assn(Session::session_t sess, assn_t a,
+                                        List::list_t<term_t, `H> vs);
 
-  extern assn_t existassnfn2assn(existassnfn_t eaf, List::list_t<term_t> terms);
+  extern assn_t existassnfn2assn(Session::session_t sess, existassnfn_t eaf,
+                                 List::list_t<term_t> terms);
   // given an assertion, expand it with an empty map
   // and generate a new assnmap
   extern assn_map_t false_assnmap();
   extern assn_map_t true_assnmap();
-  extern string_t map2string(nonescvar_map_t);
-  extern string_t assnmap2dag(assn_map_t);
-  extern string_t assnmap2string(assn_map_t);
+  extern string_t map2string(Session::session_t sess, nonescvar_map_t);
+  extern string_t assnmap2dag(Session::session_t sess, assn_map_t);
+  extern string_t assnmap2string(Session::session_t sess, assn_map_t);
 
   // given a nonescvar's vardecl, retrieve its value from the mapping
-  extern $(term_t, assn_map_t) lookup_var_map(vardecl_t, assn_map_t);
-  extern assn_map_t update_var_map(vardecl_t, term_t, assn_map_t);
+  extern $(term_t, assn_map_t) lookup_var_map(Session::session_t sess, vardecl_t, assn_map_t);
+  extern assn_map_t update_var_map(Session::session_t sess, vardecl_t, term_t, assn_map_t);
 
-  extern $(assn_t, assn_t, nonescvar_map_t) unify_var_maps(assn_map_t, assn_map_t);
-  extern $(assn_t, assn_t, nonescvar_map_t) unify_var_maps_subst(assn_map_t, assn_map_t);
-  extern assn_map_t canonical_assnmap(assn_map_t);
-  extern assn_map_t force_canonical(vardecl_set_t vd, assn_map_t am);
+  extern $(assn_t, assn_t, nonescvar_map_t)
+      unify_var_maps(Session::session_t sess, assn_map_t, assn_map_t);
+  extern $(assn_t, assn_t, nonescvar_map_t)
+      unify_var_maps_subst(Session::session_t sess, assn_map_t, assn_map_t);
+  extern assn_map_t canonical_assnmap(Session::session_t sess, assn_map_t);
+  extern assn_map_t force_canonical(Session::session_t sess, vardecl_set_t vd, assn_map_t am);
   // merging (or) two assertions with nonescvar mapping.
   // (A /\ x == t1) \/ (B /\ x == t2) merge into
   // (A /\ v == t1 \/ B /\ v == t2) /\ x == v
-  extern assn_map_t or_assnmap_assnmap(assn_map_t am1, assn_map_t am2);
+  extern assn_map_t or_assnmap_assnmap(Session::session_t sess, assn_map_t am1, assn_map_t am2);
   //  extern assn_t widen(assn_t);
-  extern assn_map_t widen_assnmap(assn_map_t);
+  extern assn_map_t widen_assnmap(Session::session_t sess, assn_map_t);
   // get a new assnmap where its assn is or-combined with
   // some new assertion.
-  extern assn_map_t or_assnmap_assn(assn_map_t, assn_t);
+  extern assn_map_t or_assnmap_assn(Session::session_t sess, assn_map_t, assn_t);
   // get a new assnmap where its assn is and-combined with
   // some new assertion
-  extern assn_map_t and_assnmap_assn(assn_map_t, assn_t);
+  extern assn_map_t and_assnmap_assn(Session::session_t sess, assn_map_t, assn_t);
 
   // Try to show ctxt ==> a.  The simple prover is very fast but stupid.
   // The better prover invokes the constraint solver.
-  extern bool simple_prove(assn_t ctxt, assn_t a);
-  extern bool better_prove(assn_t ctxt, assn_t a);
+  extern bool simple_prove(Session::session_t sess, assn_t ctxt, assn_t a);
+  extern bool better_prove(Session::session_t sess, assn_t ctxt, assn_t a);
 
   // given two assertion_map a1, a2, where the nonescvarmap
   // only maps vardecls to logical vars of the form:
@@ -332,8 +349,8 @@ namespace AssnDef {
   // a2 = assn2(vi/ui) yi = ui for each xi=vi in a1.
   // this function is used when we are comparing two
   // function signatures (such as subtyping or type equivalence)
-  extern assn_t merge_assnmaps(List::list_t<vardecl_opt_t> vds1, assn_map_t a1,
-                               List::list_t<vardecl_opt_t> vds2, assn_map_t a2);
+  extern assn_t merge_assnmaps(Session::session_t sess, List::list_t<vardecl_opt_t> vds1,
+                               assn_map_t a1, List::list_t<vardecl_opt_t> vds2, assn_map_t a2);
 
   // given an assertion_map of the form
   // a1 = assn1, x1 = v1, x2 = v2, ...xn = vn
@@ -343,7 +360,7 @@ namespace AssnDef {
   // this function is used when we are creating a
   // new function signature that has the same type
   // as the old function signature
-  extern assn_map_t *subst_vardecls(List::list_t<vardecl_opt_t> vds1,
+  extern assn_map_t *subst_vardecls(Session::session_t sess, List::list_t<vardecl_opt_t> vds1,
                                     List::list_t<vardecl_opt_t> vds2, assn_map_t *a);
 
   // given an assnmap that was part of a function's signature
@@ -351,36 +368,42 @@ namespace AssnDef {
   // and the actual function argument t1,t2,...
   // return the assertion assn[ti/vi]
   // this function is used during vcgen for function calls
-  extern assn_t subst_args(List::list_t<vardecl_opt_t> args, vardecl_opt_t res,
-                           List::list_t<term_t> actual_args, term_opt_t actual_res, term_t mem,
-                           assn_map_t am);
+  extern assn_t subst_args(Session::session_t sess, List::list_t<vardecl_opt_t> args,
+                           vardecl_opt_t res, List::list_t<term_t> actual_args,
+                           term_opt_t actual_res, term_t mem, assn_map_t am);
 
   // factors out common primitive assertions that hold in a
-  extern assn_set_opt_t widen_it(assn_t a);
-  extern assn_t widen(assn_t a);
+  extern assn_set_opt_t widen_it(Session::session_t sess, assn_t a);
+  extern assn_t widen(Session::session_t sess, assn_t a);
 
   // basic substitution routines for assertions and terms
   typedef Dict::dict_t<term_t, term_t> term_dict_t;
   extern term_dict_t empty_term_dict();
-  extern term_t subst_t(term_dict_t dict, term_t t);
-  extern assn_t subst_a(term_dict_t dict, assn_t a);
+  extern term_t subst_t(Session::session_t sess, term_dict_t dict, term_t t);
+  extern assn_t subst_a(Session::session_t sess, term_dict_t dict, assn_t a);
 
   // ditto but using a hash-table instead
   typedef Hashtable::table_t<term_t, term_t> term_table_t;
   extern term_table_t empty_term_table();
-  extern term_t subst_table(term_table_t table, term_t t);
+  extern term_t subst_table(Session::session_t sess, term_table_t table, term_t t);
 
   // calculate free logic variables of terms and asserts
-  extern term_set_t term_fr_logicvar(term_t t);
-  extern term_set_t assn_fr_logicvar(assn_t a);
+  extern term_set_t term_fr_logicvar(Session::session_t sess, term_t t);
+  extern term_set_t assn_fr_logicvar(Session::session_t sess, assn_t a);
 
   // returns the set of non-escaping program variables whose value
   // might change in a given piece of code.
   extern vardecl_set_t calc_changed_vars_stmt(stmt_t s);
   extern vardecl_set_t calc_changed_vars_exp(exp_t e);
 
-  void reset_hash_cons_table(void);
-  int sizeof_hash_cons_table(void);
+  // The tables that intern the terms and the assertions, so that two equal
+  // ones are the same value.
+  extern struct Tables;
+  typedef struct Tables @tables_t;
+  tables_t new_tables();
+
+  void reset_hash_cons_table(Session::session_t sess);
+  int sizeof_hash_cons_table(Session::session_t sess);
 }  // namespace AssnDef
 
 #endif

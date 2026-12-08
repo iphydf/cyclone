@@ -43,7 +43,7 @@ void end() {}
  */
 static mstring_t<`r> MDPrint(region_t r, MD5_CTX *mdContext) {
   int i;
-  char ?buf = rmalloc(r, 34);
+  char ?buf = rcalloc(r, 34, sizeof(char));
   for (i = 0; i < 16; i++) {
     sprintf(&buf[i * 2], "%02x", mdContext->digest[i]);
   }
@@ -55,7 +55,7 @@ static mstring_t<`r> MDPrint(region_t r, MD5_CTX *mdContext) {
  */
 static void MDString(char ?inString, unsigned int n, string_t expectedDigest) {
   MD5_CTX mdContext;
-  unsigned int len = strlen(inString);
+  unsigned int len = (unsigned int)strlen(inString);
 
   MD5Init(&mdContext);
   for (unsigned i = 0; i < n; i++) {

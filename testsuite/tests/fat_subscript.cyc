@@ -1,0 +1,39 @@
+#include "cyclone/library/std/core.h"
+#include "cyclone/testsuite/cyctest.h"
+
+// A fat pointer may be indexed below the element it points at. The prover
+// took a passed check to mean the index was not negative, so after p[k] with
+// k < 0 it saw the rest of the block as dead and dropped its checks.
+
+CT_SUITE_BEGIN(FatSubscript)
+
+void begin() { }
+void end() { }
+
+static int after_negative(int ?p, int k) {
+  if (k < 0) {
+    int x = p[k];
+    return x + p[5];
+  }
+  return 0;
+}
+
+void test_checks_after_negative_index() {
+  int ?a = new {for i < 3 : 0};
+  try {
+    after_negative(a + 1, -1);
+    CT_FAIL();
+  } catch {
+    case &Array_bounds:
+      CT_OK();
+      break;
+  }
+}
+
+CT_SUITE_INIT
+CT_ADD_TEST(test_checks_after_negative_index)
+CT_SUITE_END
+
+CT_MAIN_BEGIN(print_level)
+CT_SUITE_REGISTER(FatSubscript);
+CT_MAIN_END(print_level)

@@ -1,0 +1,5 @@
+// Check insertion (`insert_checks.cyc`) in a global initialiser, which stops
+// the checks for the functions.
+
+int array[4];
+int *`H toplevel_thin = (int *)((int ?)array);  // expect-error {{cannot coerce fat-pointer to thin-pointer at toplevel}}

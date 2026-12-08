@@ -76,7 +76,7 @@ namespace Lexing {
       int(@`H read_fun)(mstring_t<`H>, int,`b), `b);
 
   extern Lexbuf<Function_lexbuf_state<FILE @`r>> from_file(FILE @`r);
-  extern Lexbuf<intptr_t> from_string(mstring_t);
+  extern Lexbuf<int> from_string(mstring_t);
 
   extern mstring_t<`r> rlexeme(region_t<`r>, Lexbuf<`a>);
   extern mstring_t lexeme(Lexbuf);

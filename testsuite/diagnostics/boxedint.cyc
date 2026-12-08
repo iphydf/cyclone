@@ -1,0 +1,44 @@
+/* Regression tests for integers in generic code. A type variable of kind B is
+ * a void * in C, and any integer up to __intptr_t can stand for one. Generic
+ * code reads a type variable used by reference (kind P) as a word in memory,
+ * so an int * isn't an `a @ or an __intptr_t *.
+ */
+struct Box<`a::B> {
+  `a v;
+};
+
+`a get(`a @p) { return *p; }
+
+void f1() {
+  int a[2] = {1, 2};
+  __intptr_t @p = &a[0];  // expect-error {{p was declared with type __intptr_t @`f1 but initialized with type int ?`f1 __intptr_t and int are not compatible. (different type constructors)}}
+}
+
+int f2() {
+  int a[2] = {1, 2};
+  return get(&a[0]);  // expect-error {{actual argument has type int ?`f2 but formal has type `EP1 @`f2}}
+}
+
+void f3() {
+  struct Box<int> b;
+}
+
+void f4() {
+  struct Box<long> b;
+}
+
+// tag_t is an unsigned int in C.
+void f6(tag_t<`i> t) {
+  struct Box<tag_t<`i>> b;  // expect-error {{type tag_t<`i> has kind M but as used here needs kind B}}
+}
+
+// Not errors: an int can stand for a type variable of kind B.
+__intptr_t f5() {
+  let b = Box(1);
+  return b.v;
+}
+
+// Generic code keeps the field of a Box<char> in a word.
+char *@nozeroterm`r f7(struct Box<char> @`r b) {
+  return &b->v;  // expect-error {{cannot take the address of a field of type char: generic code keeps it in a word}}
+}

@@ -1,0 +1,50 @@
+#include "cyclone/library/std/core.h"
+#include "cyclone/library/std/list.h"
+#include <stddef.h>
+#include "cyclone/testsuite/cyctest.h"
+
+// Tests for size_t and ptrdiff_t, which are built into Cyclone and as wide as
+// a pointer.
+
+CT_SUITE_BEGIN(SizeType)
+
+void begin() { }
+void end() { }
+
+void test_size() {
+  CT_EQ(sizeof(size_t), sizeof(void *));
+  CT_EQ(sizeof(ptrdiff_t), sizeof(void *));
+}
+
+void test_wide_value() {
+  if (sizeof(size_t) == sizeof(int))
+    return;  // a size_t can't hold 2^40
+  size_t n = (size_t)1 << 40;
+  CT_EQ(n >> 40, 1);
+  ptrdiff_t d = -(ptrdiff_t)n;
+  CT_ASSERT(d < 0);
+}
+
+// C compares an intptr_t with a size_t as unsigned.
+void test_size_and_intptr() {
+  intptr_t a = -1;
+  size_t b   = 1;
+  CT_ASSERT(!(a < b));
+}
+
+void test_generic() {
+  size_t n = (size_t)-1;
+  List::list_t<size_t> l = new List::List(n, NULL);
+  CT_ASSERT(l->hd == n);
+}
+
+CT_SUITE_INIT
+CT_ADD_TEST(test_generic)
+CT_ADD_TEST(test_size)
+CT_ADD_TEST(test_size_and_intptr)
+CT_ADD_TEST(test_wide_value)
+CT_SUITE_END
+
+CT_MAIN_BEGIN(print_level)
+CT_SUITE_REGISTER(SizeType);
+CT_MAIN_END(print_level)

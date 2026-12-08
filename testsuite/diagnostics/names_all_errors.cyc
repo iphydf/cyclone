@@ -1,0 +1,6 @@
+// `-Werror` makes every warning an error.
+// flags: -Werror
+
+int narrow(int ?a) {
+  return numelts(a);  // expect-error {{integral size mismatch; __size_t -> int conversion supplied [-Werror=size-mismatch]}}
+}
