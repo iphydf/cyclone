@@ -2753,6 +2753,9 @@ static list_t<type_t,`r2> substs(Session::session_t sess, region_t<`r>,
                                  list_t<type_t,`r2>);
 static list_t<exp_t,`H> substs_exps(Session::session_t sess, region_t<`r>,
                                     list_t<$(tvar_t, type_t) @`r,`r>, list_t<exp_t,`H>);
+static list_t<$(list_t<designator_t,`H>, exp_t) @`H,`H> substs_fields(
+    Session::session_t sess, region_t<`r>, list_t<$(tvar_t, type_t) @`r,`r>,
+    list_t<$(list_t<designator_t,`H>, exp_t) @`H,`H>);
 // used to copy an expression during substitution
 
 // used to copy an expression during substitution
@@ -2897,13 +2900,32 @@ exp_t rsubsexp(Session::session_t sess, region_t<`r> r, list_t<$(tvar_t, type_t)
     case &Assert_false_e(e1):
       let new_e1 = rsubsexp(sess, r, inst, e1);
       return (new_e1 == e1) ? e : copye(e, new Assert_false_e(new_e1));
-    case &Array_e(...):                // FIX: should be added
+    case &Array_e(fs):
+      let new_fs = substs_fields(sess, r, inst, fs);
+      return (new_fs == fs) ? e : copye(e, new Array_e(new_fs));
+    case &Aggregate_e(n, ts, fs, ad):
+      let new_ts = substs(sess, r, inst, heap_region, ts);
+      let new_fs = substs_fields(sess, r, inst, fs);
+      if (new_ts == ts && new_fs == fs)
+        return e;
+      return copye(e, new Aggregate_e(n, new_ts, new_fs, ad));
+    case &AnonStruct_e(t, is_tuple, fs):
+      let new_t  = (t == NULL) ? NULL : rsubstitute(sess, r, inst, t);
+      let new_fs = substs_fields(sess, r, inst, fs);
+      if (new_t == t && new_fs == fs)
+        return e;
+      return copye(e, new AnonStruct_e(new_t, is_tuple, new_fs));
+    case &CompoundLit_e(&$(v, tq, t), fs):
+      let new_t  = rsubstitute(sess, r, inst, t);
+      let new_fs = substs_fields(sess, r, inst, fs);
+      if (new_t == t && new_fs == fs)
+        return e;
+      return copye(e, new CompoundLit_e(new $(v, tq, new_t), new_fs));
+    case &Datatype_e(es, dd, df):
+      let new_es = substs_exps(sess, r, inst, es);
+      return (new_es == es) ? e : copye(e, new Datatype_e(new_es, dd, df));
     case &Comprehension_e(...):        // FIX: should be added
-    case &Aggregate_e(...):            // FIX: should be added
-    case &AnonStruct_e(...):           // FIX: should be added
-    case &Datatype_e(...):             // FIX: should be added
     case &ComprehensionNoinit_e(...):  // FIX: should be added?
-    case &CompoundLit_e(...):
     case &StmtExp_e(...):  // FIX: should be added?
     case &Malloc_e(...):
     case &New_e(...):
@@ -2928,6 +2950,21 @@ static list_t<exp_t,`H> substs_exps(Session::session_t sess, region_t<`r> rgn,
   if (old_hd == new_hd && old_tl == new_tl)
     return es;
   return (new List(new_hd, new_tl));
+}
+
+// The designators are constants, so only the expressions can have types in
+// them.
+static list_t<$(list_t<designator_t,`H>, exp_t) @`H,`H> substs_fields(
+    Session::session_t sess, region_t<`r> rgn, list_t<$(tvar_t, type_t) @`r,`r> inst,
+    list_t<$(list_t<designator_t,`H>, exp_t) @`H,`H> fs) {
+  if (fs == NULL)
+    return NULL;
+  let $(ds, old_e) = *fs->hd;
+  let new_e  = rsubsexp(sess, rgn, inst, old_e);
+  let new_tl = substs_fields(sess, rgn, inst, fs->tl);
+  if (old_e == new_e && fs->tl == new_tl)
+    return fs;
+  return new List(new $(ds, new_e), new_tl);
 }
 
 static exp_opt_t rsubs_exp_opt(Session::session_t sess, region_t<`r> r,

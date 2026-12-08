@@ -866,6 +866,8 @@ static int cmp_exp(Session::session_opt_t sess, exp_t e1, exp_t e2) {
     case $(&Or_e(e11, e12), &Or_e(e21, e22)):
       fallthru(e11, e12, e21, e22);
     case $(&SeqExp_e(e11, e12), &SeqExp_e(e21, e22)):
+      fallthru(e11, e12, e21, e22);
+    case $(&Subscript_e(e11, e12), &Subscript_e(e21, e22)):
       let c1 = cmp_exp(sess, e11, e21);
       if (c1 != 0)
         return c1;
@@ -935,7 +937,27 @@ static int cmp_exp(Session::session_opt_t sess, exp_t e1, exp_t e2) {
       return list_cmp_c(unify_and_cmp, sess, t1, t2);
 
     case $(&Address_e(e1), &Address_e(e2)):
+      fallthru(e1, e2);
+    case $(&Deref_e(e1), &Deref_e(e2)):
+      fallthru(e1, e2);
+    case $(&Assert_false_e(e1), &Assert_false_e(e2)):
       return cmp_exp(sess, e1, e2);
+
+    case $(&Assert_e(e1, s1, _), &Assert_e(e2, s2, _)):
+      let c1 = (int)s1 - (int)s2;
+      if (c1 != 0)
+        return c1;
+      return cmp_exp(sess, e1, e2);
+
+    case $(&AggrMember_e(e1, f1, ...), &AggrMember_e(e2, f2, ...)):
+      fallthru(e1, f1, e2, f2);
+    case $(&AggrArrow_e(e1, f1, ...), &AggrArrow_e(e2, f2, ...)):
+      fallthru(e1, f1, e2, f2);
+    case $(&Tagcheck_e(e1, f1), &Tagcheck_e(e2, f2)):
+      let c1 = cmp_exp(sess, e1, e2);
+      if (c1 != 0)
+        return c1;
+      return strptrcmp(f1, f2);
 
     case $(&ComprehensionNoinit_e(e1, t1, b1), &ComprehensionNoinit_e(e2, t2, b2)):
       let c1 = (b1 - b2);
@@ -958,6 +980,12 @@ static int cmp_exp(Session::session_opt_t sess, exp_t e1, exp_t e2) {
         return c1;
       fallthru(des1, des2);
     case $(&Array_e(des1), &Array_e(des2)):
+      return list_cmp_c(designator_exp_cmp, sess, des1, des2);
+
+    case $(&CompoundLit_e(&$(_, _, t1), des1), &CompoundLit_e(&$(_, _, t2), des2)):
+      let c1 = unify_and_cmp(sess, t1, t2);
+      if (c1 != 0)
+        return c1;
       return list_cmp_c(designator_exp_cmp, sess, des1, des2);
 
     case $(&Aggregate_e(_, ts1, des1, ad1), &Aggregate_e(_, ts2, des2, ad2)):

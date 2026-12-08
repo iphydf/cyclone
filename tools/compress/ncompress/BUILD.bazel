@@ -2,12 +2,12 @@ load("//cyclone:build_defs.bzl", "cyc_binary")
 
 cyc_binary(
     name = "compress42",
-    # An old tool with warnings we haven't fixed.
-    cycopts = ["-Wno-error"],
     srcs = [
         "compress42.cyc",
         "patchlevel.h",
     ],
+    # An old tool with warnings we haven't fixed.
+    cycopts = ["-Wno-error"],
     visibility = ["//visibility:public"],
     deps = ["//cyclone/library/std"],
 )

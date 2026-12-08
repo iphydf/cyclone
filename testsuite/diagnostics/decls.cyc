@@ -145,3 +145,43 @@ extern "C" {
 }
 
 void format_vararg_no_pointer(const char ?fmt, ... int args) __attribute__((format(printf, 1, 2)));  // expect-error {{format attribute and vararg types don't match}}
+
+// A redeclaration compares the expressions in the types.
+struct Bound { unsigned a; unsigned b; };
+@tagged union TaggedBound { unsigned a; int b; };
+datatype BoundD { BoundA(unsigned); };
+extern struct Bound bound;
+extern struct Bound *@notnull bound_ptr;
+extern unsigned *@notnull bound_count;
+extern unsigned *@numelts(2) @notnull bound_counts;
+extern union TaggedBound tagged_bound;
+
+extern void bound_member(int *@numelts(bound.b) p);
+void bound_member(int *@numelts(bound.b) p) {}
+extern void bound_member_differs(int *@numelts(bound.a) p);
+void bound_member_differs(int *@numelts(bound.b) p) {}  // expect-error {{function bound_member_differs was declared}}
+extern void bound_arrow(int *@numelts(bound_ptr->b) p);
+void bound_arrow(int *@numelts(bound_ptr->b) p) {}
+extern void bound_deref(int *@numelts(*bound_count) p);
+void bound_deref(int *@numelts(*bound_count) p) {}
+extern void bound_subscript(int *@numelts(bound_counts[1]) p);
+void bound_subscript(int *@numelts(bound_counts[1]) p) {}
+extern void bound_tagcheck_differs(int *@numelts(tagcheck(tagged_bound.a) ? 1 : 2) p);
+void bound_tagcheck_differs(int *@numelts(tagcheck(tagged_bound.b) ? 1 : 2) p) {}  // expect-error {{function bound_tagcheck_differs was declared}}
+extern void bound_assert_differs(int *@numelts(@assert(bound.b > 0)) p);
+void bound_assert_differs(int *@numelts(assert(bound.b > 0)) p) {}  // expect-error {{function bound_assert_differs was declared}}
+extern void bound_assert_false(int *@numelts(@assert_false(bound.b > 0)) p);
+void bound_assert_false(int *@numelts(@assert_false(bound.b > 0)) p) {}
+
+extern void bound_literal(int x[Bound{.a = 1, .b = 2}.b]);
+void bound_literal(int x[Bound{.a = 1, .b = 2}.b]) {}
+extern void bound_literal_differs(int x[Bound{.a = 1, .b = 2}.b]);
+void bound_literal_differs(int x[Bound{.a = 1, .b = 3}.b]) {}  // expect-error {{function bound_literal_differs was declared}}
+extern void bound_literal_valueof(tag_t<valueof_t(Bound{.a = 1, .b = 2}.b)> x);
+void bound_literal_valueof(tag_t<valueof_t(Bound{.a = 1, .b = 2}.b)> x) {}
+extern void bound_tuple(int x[$(1U, 2U)[1]]);
+void bound_tuple(int x[$(1U, 2U)[1]]) {}
+extern void bound_compound(int x[((struct Bound){.a = 1, .b = 2}).b]);
+void bound_compound(int x[((struct Bound){.a = 1, .b = 2}).b]) {}
+extern void bound_datatype_value(int x[sizeof(BoundA(1U))]);
+void bound_datatype_value(int x[sizeof(BoundA(1U))]) {}
