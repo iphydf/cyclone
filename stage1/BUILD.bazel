@@ -10,6 +10,9 @@ cyc_same_c_test(
     # The host compiler gets the link options of the target configuration,
     # which are for Windows when the target is.
     target_compatible_with = ["@platforms//os:linux"],
+    # Under msan, the link options name the libc++ built with msan, which only
+    # the msan toolchain has.
+    tags = ["no-msan"],
     deps = [
         "//cyclone/stage1/tools/bison",
         "//cyclone/stage1/tools/buildlib",
